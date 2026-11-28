@@ -754,7 +754,11 @@ when that pull request is marked ready to merge
 ([§12.1](#121-continuous-integration-and-deploys)). That run is the evidence the change
 works. Every earlier push runs the scenarios tagged `@smoke`, and the author runs the
 scenarios the change touches while working. A deploy may run the same `@smoke` subset
-against the deployed app; the full run before merge still applies.
+against the deployed app; the full run before merge still applies. Where the trunk
+deploys nothing to users, the full run moves to the promotion pull request into the
+deploying branch, and each push into the trunk also runs the scenarios of the
+features the change touches
+([§12.1](#121-continuous-integration-and-deploys)).
 
 **One scenario per distinct thing a user sees; variations go in a faster test.** A
 behavior earns its own scenario when it is a distinct screen or flow, a distinct
@@ -872,7 +876,8 @@ change as the code it describes.
 - **Every commit leaves the automated gate green.** `check`, `lint`, `typecheck`,
   and `test` pass ([§2](#2-formatting-lint-and-types-automated)). A change is not
   ready to merge until its behavior is in a feature file and the full `test:e2e`
-  suite passes on its head commit ([§11.1](#111-end-to-end-coverage),
+  suite passes on its head commit, or, where the trunk deploys nothing to users, on
+  the promotion pull request that carries it ([§11.1](#111-end-to-end-coverage),
   [§12.1](#121-continuous-integration-and-deploys)).
 - **Record cross-cutting decisions as ADRs** in the repository, so the reasoning is
   durable and these standards and the code stay consistent as the app grows.
@@ -892,8 +897,14 @@ secret, and a deploy runs only from the branch that deploys it.
 | a push to a pull request into the trunk | a secret scan of its commits, the four per-commit gate steps (`test` on a throwaway database), the production builds, and the `@smoke` scenarios when application code changed | 10 min    | the merge                   |
 | a pull request marked ready to merge    | the full `test:e2e` on its head commit, when application code changed                                                                                        | 15 min    | the merge                   |
 | the release pull request                  | both lanes above, with the full `test:e2e` always, plus a summary of what changed in the CI, deploy, and test configuration since the last release                           | 15 min    | the release                 |
+| a promotion pull request, where the trunk deploys nothing to users¹ | the full `test:e2e` always, and the gates that need the whole suite's output, such as coverage thresholds and change-risk (CRAP) scores | 15 min    | the promotion               |
 | a push to a deploying branch              | build, migrate, deploy, then a smoke check of the deployed app                                                                                               | 10 min    | the rest of that deploy     |
 | a schedule on the trunk, nightly by default | the full `test:e2e`, report-only measurements such as coverage and slow suites, and a dry run of the deploy path that publishes nothing                                              | no limit  | the next release, while red |
+
+¹ An opt-in variant for a trunk that deploys nothing to users: the full suite runs at
+promotion, a pull request into the trunk needs no mark, and its push run also runs the
+tests the change touches. See the rule below. Every other repository keeps the full
+run once per merge.
 
 - **One required check.** The pull-request workflow's required check comes from one
   job that passes only when every check its run needed passed, and branch protection
@@ -912,9 +923,10 @@ secret, and a deploy runs only from the branch that deploys it.
   check itself, named by an expression from the first job, with no gate job after it.
   A run adds a job only for work that runs beside it, such as a shard of the full
   suite.
-- **The full suite runs once per merge.** A pull request is marked ready to merge by
-  entering the merge queue where the CI service has one, and by a label or a manual
-  trigger where it does not. The mark starts the full `test:e2e` on the head commit.
+- **The full suite runs once per merge**, except where the trunk deploys nothing to
+  users (the next rule). A pull request is marked ready to merge by entering the
+  merge queue where the CI service has one, and by a label or a manual trigger where
+  it does not. The mark starts the full `test:e2e` on the head commit.
   Only the full run, and a change to documentation alone, reports the required check.
   A push run of a code change reports the same last job under another name (such as
   `push-ok`), green when the push jobs passed, so the pull request waits for the
@@ -932,6 +944,31 @@ secret, and a deploy runs only from the branch that deploys it.
   before marking, so the CI run confirms a result instead of finding a failure. While
   the mark is on, every push runs the full suite, so remove the mark before pushing
   more. A pull request that changes documentation alone needs no mark.
+- **Where the trunk deploys nothing to users, the full suite runs at promotion.** A
+  repository whose trunk deploys nothing to users may run the full `test:e2e` on the
+  promotion pull request into a deploying branch, instead of once per merge into the
+  trunk. A deploying branch is one promoted from the trunk by pull request, such as
+  `beta` or `prod`. A merge into a trunk that deploys nothing breaks no user, and the
+  promotion run catches the break before it ships. A repository whose trunk deploys
+  users' production keeps the full run once per merge. Under this variant:
+  - **A pull request into the trunk needs no ready-to-merge mark.** Its push run
+    reports the required check.
+  - **The push run into the trunk tests what the change touches:** the unit and
+    integration tests related to the changed files, chosen by the test runner's own
+    related or changed mode through its import graph; the `@smoke` scenarios; and the
+    scenarios of the features the change touches, through a mapping the repository
+    keeps from source paths to feature files.
+  - **A change the mapping cannot place runs the whole tier.** A shared module, a
+    dependency file, the schema, or a migration falls back to every test of the tier
+    it reaches. When unsure, run more. The promotion run catches what a stale mapping
+    misses.
+  - **Gates that need the whole suite's output run on the promotion pull request and
+    the nightly run, never on the push run.** Coverage thresholds and change-risk
+    (CRAP) scores are such gates.
+  - **Promote on a cadence, and run the nightly full run whenever the trunk has new
+    commits.** A red promotion then points at the few merges since the last green
+    run. A self-hosted pool that bills no minutes removes the cost reason for a
+    weekly run.
 - **A label other than the mark starts nothing and cancels nothing.** GitHub cannot
   filter the `labeled` trigger by label name, so any label starts a run, and the pull
   request's cancel-in-progress concurrency group then cancels the run in flight. A run
@@ -961,8 +998,9 @@ secret, and a deploy runs only from the branch that deploys it.
   lockfile, the package manifest, a Dockerfile, a migration, an environment example).
   A change spanning areas runs the union. A repository with no list keeps the two
   classes above. The scheduled full run and the release pull request ignore areas
-  and run everything, so a wrong list shows within a week. A service change never
-  narrows to the scenarios thought to call it: that hand-kept map goes stale silently.
+  and run everything, so a wrong list shows within a week. Except where the trunk
+  deploys nothing to users (the promotion rule above), a service change never narrows
+  to the scenarios thought to call it: that hand-kept map goes stale silently.
 - **A push that changes nothing the app ships does not deploy.** The deploy trigger on
   a deploying branch excludes the same documentation files, plus the pull-request CI's
   own configuration, so a documentation change or a standards sync builds and deploys
@@ -986,14 +1024,15 @@ secret, and a deploy runs only from the branch that deploys it.
 - **Size the scheduled full run to its cost.** Nightly is the default, and a scheduled
   run skips when the trunk has no new commit since the last one. Where a full run
   costs enough that a nightly one would rival the month's pull-request checks, run it
-  weekly, and record the choice and the figures in the repository's CI notes.
+  weekly, and record the choice and the figures in the repository's CI notes. A
+  repository that runs the full suite at promotion keeps the nightly run.
 - **Know what a run costs.** Shards shorten the wait and bill the same total, plus
   each shard's own setup. Record the billed minutes of one push run and one full run in
   the repository's CI notes, and measure again when the suite has grown by half. A full
   run on every push multiplies that figure by every push; the lanes above run it once
-  per merge. Push a branch when its commits are ready to be checked, not after each
-  commit: every push bills a run, and a run the next push cancels still bills the
-  minutes it used.
+  per merge, or once per promotion. Push a branch when its commits are ready to be
+  checked, not after each commit: every push bills a run, and a run the next push
+  cancels still bills the minutes it used.
   Batch related changes into one pull request, since every merge bills a push run
   and a full run: a note about a change (a handoff, an ADR amendment, a roadmap line)
   goes in the pull request it describes, never in a follow-up of its own.
@@ -1146,10 +1185,11 @@ agent attention on the rest.
     ([§11.1](#111-end-to-end-coverage)).
 13. **CI and secrets?** No secret reaches the CI that runs pull-request checks, no
     report-only work runs on a pull request, no path filter starts a required check,
-    the full `test:e2e` runs once per merge behind the one check that branch
-    protection requires, and every action and runner image is pinned. The push lane is
-    one job, another label runs nothing, and the trunk fills the caches. A new deploy
-    secret sits in a store with a branch check and is read only by the branch that deploys
+    the full `test:e2e` runs once per merge (or once per promotion, where the trunk
+    deploys nothing to users) behind the one check that branch protection requires,
+    and every action and runner image is pinned. The push lane is one job, another
+    label runs nothing, and the trunk fills the caches. A new deploy secret sits in a
+    store with a branch check and is read only by the branch that deploys
     ([§12.1](#121-continuous-integration-and-deploys)).
 <!-- profile: 14 -->
 14. **Smell pass** — walk [§13](#13-code-smell-baseline) and flag findings as

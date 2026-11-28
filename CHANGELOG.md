@@ -7,6 +7,15 @@ change, with the commit tagged `v<version>`. `MAJOR` = a rule changed or was rem
 in a way that could fail existing code review; `MINOR` = a rule added; `PATCH` =
 wording, examples, or typo fixes with no change in what passes.
 
+## 4.3.0 — 2026-11-28
+
+- Core §12.1: under the promotion variant, an end-to-end change the mapping cannot
+  place runs the `@smoke` scenarios on the push run into the trunk, never the full
+  suite; the promotion and nightly full runs catch what `@smoke` misses. The unit and
+  integration tier still falls back to the whole tier, and a change to the
+  pull-request CI's own configuration still runs every lane. A separately built
+  service's change follows the same rule.
+
 ## 4.2.0 — 2026-11-28
 
 - Core §12.1, §11.1, §12, §14: an opt-in lane variant for a trunk that deploys

@@ -958,10 +958,16 @@ run once per merge.
     related or changed mode through its import graph; the `@smoke` scenarios; and the
     scenarios of the features the change touches, through a mapping the repository
     keeps from source paths to feature files.
-  - **A change the mapping cannot place runs the whole tier.** A shared module, a
-    dependency file, the schema, or a migration falls back to every test of the tier
-    it reaches. When unsure, run more. The promotion run catches what a stale mapping
-    misses.
+  - **An end-to-end change the mapping cannot place runs the `@smoke` scenarios.** A
+    shared module, the app's shell, a dependency file, the schema, or a migration
+    names no feature, so the push run runs `@smoke` alone, never the full suite. The
+    trunk deploys nothing, and the promotion and nightly full runs catch what `@smoke`
+    misses, so a push run into the trunk stays fast.
+  - **The unit and integration tier falls back to the whole tier.** A changed file
+    the import graph cannot scope, such as a dependency file, the schema, a migration,
+    or a service the tests call, runs every test of that tier, which is cheap without
+    coverage. A change to the pull-request CI's own configuration runs every lane, so
+    it tests itself.
   - **Gates that need the whole suite's output run on the promotion pull request and
     the nightly run, never on the push run.** Coverage thresholds and change-risk
     (CRAP) scores are such gates.
@@ -998,9 +1004,10 @@ run once per merge.
   lockfile, the package manifest, a Dockerfile, a migration, an environment example).
   A change spanning areas runs the union. A repository with no list keeps the two
   classes above. The scheduled full run and the release pull request ignore areas
-  and run everything, so a wrong list shows within a week. Except where the trunk
-  deploys nothing to users (the promotion rule above), a service change never narrows
-  to the scenarios thought to call it: that hand-kept map goes stale silently.
+  and run everything, so a wrong list shows within a week. A service change never
+  narrows to the scenarios thought to call it: that hand-kept map goes stale silently.
+  Where the trunk deploys nothing to users, its push run is `@smoke`, as for any
+  change the mapping cannot place (the promotion rule above).
 - **A push that changes nothing the app ships does not deploy.** The deploy trigger on
   a deploying branch excludes the same documentation files, plus the pull-request CI's
   own configuration, so a documentation change or a standards sync builds and deploys

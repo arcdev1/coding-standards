@@ -7,6 +7,21 @@ change, with the commit tagged `v<version>`. `MAJOR` = a rule changed or was rem
 in a way that could fail existing code review; `MINOR` = a rule added; `PATCH` =
 wording, examples, or typo fixes with no change in what passes.
 
+## 4.2.0 — 2026-11-28
+
+- Core §12.1, §11.1, §12, §14: an opt-in lane variant for a trunk that deploys
+  nothing to users. The full `test:e2e` runs on the promotion pull request into a
+  deploying branch (such as `beta` or `prod`) instead of once per merge into the
+  trunk; a pull request into the trunk needs no ready-to-merge mark, and its push run
+  reports the required check. That push run tests what the change touches: related
+  unit and integration tests through the runner's import graph, the `@smoke`
+  scenarios, and the scenarios of the touched features through a path-to-feature
+  mapping, falling back to the whole tier for a change the mapping cannot place.
+  Whole-suite gates (coverage thresholds, CRAP scores) run at promotion and nightly.
+  Promote on a cadence and keep the nightly full run. A repository whose trunk
+  deploys users' production keeps the full run once per merge, so no consumer
+  changes on sync.
+
 ## 4.1.0 — 2026-11-26
 
 - TanStack Start §11: Vitest's `globalSetup` creates and migrates the worker

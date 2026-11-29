@@ -460,56 +460,49 @@ env loading, and ordering behind it are free to change in one place and every ca
 
 ### 7.5 Round trips and connections
 
-What a user waits for is mostly round trips made one after another, not server CPU.
-Each sequential hop (the browser to the server, the server to the database, the
-server to a third party) adds its whole latency, and the hops multiply: in one app,
-four sequential guard calls per navigation, fourteen overhead statements around
-each read, and a pool that reconnected after ten seconds idle made every press feel
-slow on a database server that never passed 25 % CPU. These rules keep a user action to few, chunky calls over warm
-connections. The mechanics of a specific database and data-access library are in
-the reference files listed under
-[The stack these standards assume](#the-stack-these-standards-assume).
+What a user waits for is mostly round trips made one after another, not server CPU:
+each sequential hop (browser to server, server to database, server to a third party)
+adds its whole latency, and a slow app is usually one that makes too many of them.
+These rules keep a user action to few, chunky calls over warm connections. The
+mechanics of a specific database and data-access library are in the reference files
+listed under [The stack these standards assume](#the-stack-these-standards-assume).
 
-- **Every user action has a round-trip budget, and a test holds it.** A navigation
-  or a press makes **one level** of server calls: every call it needs starts at
-  once, and none waits on another's result. A call that needs another's output is
-  merged with it into one server call, and a write returns what the screen shows
-  after it, so no re-read follows it. On the server, the number of statements a request issues is a constant that does not grow
-  with the rows it touches. Each repository names its representative requests (the
-  main read and the main write of each feature) and an integration test asserts each
-  one's statement count, counted at the driver, so an N+1 or an extra transaction
-  fails a test instead of reaching users. Why: a budget nobody measures is not kept,
-  and a statement count is deterministic where a timing is not
-  ([§11](#11-testing)).
+- **A user action makes one level of server calls, and tests hold the budget.** A
+  navigation or a press starts every server call it needs at once. A call that needs
+  another's output is merged with it into one server call, and a write returns what
+  the screen shows after it, so no re-read follows. On the server, the number of
+  statements a request issues is a constant that does not grow with the rows it
+  touches. Each repository names its representative requests (the main read and the
+  main write of each feature); an integration test asserts each one's statement
+  count, counted at the driver, and a browser scenario of the main journey asserts
+  the server calls each navigation makes. Why: a budget nobody measures is not kept,
+  and a count is deterministic where a timing is not ([§11](#11-testing)).
 - **Independent awaits start together.** Two calls where neither needs the other's
-  result are issued concurrently, or merged into one call, never awaited one after
-  the other. This holds for client-to-server calls, statements outside a
-  transaction, and calls to other services alike. Inside one transaction the
-  statements share one connection and run in turn, so there the fix is fewer
-  statements, not concurrency. Why: sequential independent calls cost the sum of
-  their latencies where concurrent ones cost the slowest.
-- **A layout or guard gets what it needs from one call.** A check that several
-  facts gate (signed in, second factor enrolled, account active, terms accepted) is
-  answered by one server call that returns them together, and a check the server
-  already enforces on every call it serves is not repeated by the client as a call
-  of its own. Why: a chatty interface pays a round trip per fact; a chunky one pays
-  one per screen.
+  result are issued concurrently or merged, never awaited one after the other:
+  client-to-server calls, statements outside a transaction, and calls to other
+  services alike. Inside one transaction the statements share one connection and run
+  in turn, so there the fix is fewer statements. A layout or guard that several
+  facts gate (signed in, second factor, account active, terms accepted) gets them
+  from one call, and a check the server already enforces on every call is not
+  repeated by the client as a call of its own. Why: sequential independent calls cost
+  the sum of their latencies where concurrent ones cost the slowest.
 - **No query in a loop.** Related rows load in the same statement (a join, or the
   data-access library's eager load that compiles to one), or in one batched query by
-  key (`WHERE id = ANY($1)`) mapped in memory. Many rows are written by one
-  multi-row statement or a set-based update, never one statement per row. Why: a
-  statement per row makes the request's cost grow with the data, the N+1 shape.
+  key (`WHERE id = ANY($1)`) mapped in memory. Many rows are written by one multi-row
+  statement or a set-based update, never one statement per row. Why: a statement per
+  row makes the request's cost grow with the data, the N+1 shape.
 - **The database filters, sorts, counts, and pages; the app reads only what it
-  shows.** A predicate, a sort, a count, or an existence check runs in SQL, never as
-  a fetch-all followed by filtering in app code. A query selects the columns its
-  caller uses, not every column of a wide table. Why: rows fetched and discarded
-  cost transfer, memory, and time on both ends.
-- **Every list query is bounded.** A query that returns a list carries a limit. A
-  list a person pages through uses keyset pagination (`WHERE (sort_key, id) >
-  ($last_key, $last_id) ORDER BY sort_key, id LIMIT n`) on an indexed, unique
-  ordering; an offset is fine only for a short list that stays short. Why: an
-  unbounded query is fast until the table grows, and the database still computes
-  every row an offset skips.
+  shows.** A predicate, a sort, a count, or an existence check runs in SQL, never as a
+  fetch-all followed by filtering in app code, and a query selects the columns its
+  caller uses. Why: rows fetched and discarded cost transfer, memory, and time on both
+  ends.
+- **A list that grows with use is paged or capped.** A query over rows that users or
+  the system keep adding carries a limit, and a list a person pages through uses
+  keyset pagination on an indexed, unique ordering; an offset is fine only for a list
+  that stays short. A collection bounded by its parent (an order's lines) or by a key
+  set the caller already limited needs no limit of its own. Why: an unbounded query
+  is fast until the table grows, and the database still computes every row an offset
+  skips.
 - **Every predicate a frequent query filters, joins, or sorts on has an index,**
   foreign-key columns included, and the plan is checked on realistic data before a
   new query on a large or growing table merges. Why: a missing index is invisible on
@@ -517,60 +510,48 @@ the reference files listed under
 - **One transaction per unit of work, not per helper.** The checks a request runs
   (the tenant gate, a rate-limit spend) and the work they guard share the request's
   transaction when they must be consistent with it, through the enlist-or-open
-  `context.tx` of [§7.2](#72-data-access-modules-repositories); a helper never opens
-  a transaction of its own around one statement. A read that needs no consistency
-  across statements runs without an explicit transaction. Why: each `BEGIN` and
+  `context.tx` of [§7.2](#72-data-access-modules-repositories); a helper never opens a
+  transaction of its own around one statement. A read that needs no consistency
+  across statements runs without an explicit transaction, unless a transaction-local
+  setting (a row-level-security tenant id) requires one. Why: each `BEGIN` and
   `COMMIT` is a round trip, and a chain of short transactions loses the atomicity a
   single one would give.
-- **No network I/O inside a database transaction.** Mail, HTTP calls to other
-  services, PDF rendering, object storage, and queue publishes run after the
-  transaction commits, never between `BEGIN` and `COMMIT`. A side effect that must
-  happen exactly when the write commits is recorded as an outbox row inside the
-  transaction and sent from that row afterwards. Why: an open transaction holds a
-  pooled connection and its row locks for as long as the remote call takes, and a
-  rollback cannot unsend an email.
-- **Work the user does not wait on runs after the response.** An email, a webhook,
-  a best-effort audit row, or a cache warm-up is handed to the app's after-response
-  queue (the one register a test can drain, [§11](#11-testing)) or a job, and the
-  response returns once the request's own write commits. Work whose failure must fail
-  the action (a fail-closed audit row, a payment capture) stays on the request path,
-  and the action says so in a comment. A send that fails after the response surfaces
-  where someone can act on it (a status the user or an operator sees, a retry
-  queue), never only in a log. Why: the user pays for every millisecond the request
-  holds them, and most side effects need not be part of it.
-- **Connections are pooled and kept warm.**
+- **No call to another system inside a database transaction.** Mail, HTTP calls,
+  rendering on another service (a PDF service), object storage, and queue publishes
+  run after the transaction commits, never between `BEGIN` and `COMMIT`. A side
+  effect that must happen exactly when the write commits is recorded as an outbox row
+  inside the transaction and sent from that row afterwards. Why: an open transaction
+  holds a pooled connection and its row locks for as long as the remote call takes,
+  and a rollback cannot unsend an email.
+- **Work the user does not wait on runs after the response.** An email, a webhook, a
+  best-effort audit row, or a cache warm-up runs after the request's own write
+  commits, never on the request path. Work that may be lost with the process goes to
+  the app's after-response register (the one a test drains, [§11](#11-testing)),
+  which takes a failure handler that records a status the user or an operator sees or
+  enqueues a retry, never only a log line. Work that must not be lost goes through an
+  outbox row or a job. Work whose failure must fail the action (a fail-closed audit
+  row, a payment capture) stays on the request path, and a comment says so. Why: the
+  user pays for every millisecond the request holds them, and most side effects need
+  not be part of it.
+- **Connections are pooled, budgeted, and kept warm.**
   - **One pool per process per database role,** created once at module load and
-    shared, never a connection or a pool per request. A second pool exists only for
-    a separate role or a separate budget (an audit writer), and counts against the
-    same server limit.
-  - **The pool budget is written down.** The sum over every process that connects
-    (replicas, times pools, times each pool's maximum, plus migrations, jobs, and
-    admin sessions) stays below the server's connection limit, net of its reserved
-    slots, and the arithmetic lives in the repository's operations notes next to the
-    numbers it uses. Why: a scale-out that exceeds the limit fails new connections
-    under load, the worst moment to find out.
-  - **Idle connections outlive a person's think time.** The pool's idle timeout is
-    minutes, not seconds, so a person who reads a screen for a minute returns to a
-    warm connection, and TCP keepalive is on so the network path does not drop an
-    idle connection silently. Where the pool supports a floor, it keeps at least one
-    connection open. Why: a new connection costs a TCP and TLS handshake, an
-    authentication exchange (a token round trip, on a managed cloud identity), and a
-    new server process, which is tens to hundreds of milliseconds on the next press.
-  - **Waiting for a connection has a deadline.** Acquiring a connection times out
-    in seconds and fails with an error, never waits forever, and a statement has a
-    server-side timeout. Why: an exhausted pool should fail fast and visibly, not
-    hang every request behind it.
-  - **Behind a transaction-mode pooler, nothing outlives a transaction.** Session
-    settings are set per transaction (`SET LOCAL`, or the transaction-local form of
-    the setting function), no session-level lock or listener is held, and prepared
-    statements are used only where the pooler supports them. Why: the pooler hands
-    the next transaction a different server connection, so session state leaks to
-    another request or vanishes.
-- **Production records the shape of each request.** Each request logs its
-  duration, the server function or route it served, and the number of statements
-  it issued, and the database keeps a slow-statement log, so a regression in the
-  budget shows in production data and not only in a user's complaint. Why: without
-  per-request numbers a slow app can only be diagnosed by rebuilding it locally.
+    shared, never a connection or a pool per request. A second pool exists only for a
+    separate role or budget (an audit writer).
+  - **The connection budget is written down.** The sum over every process that
+    connects (replicas, times pools, times each pool's maximum, plus migrations,
+    jobs, and admin sessions) stays below the server's connection limit net of its
+    reserved slots, and the arithmetic lives in the repository's operations notes.
+    Why: a scale-out that exceeds the limit fails new connections under load.
+  - **Idle connections outlive a person's think time, acquiring one has a deadline,
+    and no session state outlives a transaction when a pooler sits in between.** The
+    reference file for the database gives the settings. Why: a new connection costs
+    a handshake, authentication, and a server process on the next press; an
+    exhausted pool should fail fast, not hang; and a pooler hands the next
+    transaction a different server connection.
+- **Production records the shape of each request.** Each request logs its duration,
+  the server function or route it served, and the number of statements it issued,
+  and the database keeps a slow-statement log. Why: without per-request numbers a
+  slow app can only be diagnosed by rebuilding it locally.
 
 <!-- profile: 7.5 -->
 
@@ -1285,10 +1266,10 @@ agent attention on the rest.
 8. **Round trips within budget?** A user action makes one level of server calls,
    independent awaits start together, no query runs in a loop, every list is
    bounded, a new predicate has an index, one transaction covers the unit of work
-   with no network call inside it, work the user does not wait on runs after the
-   response, and a representative request's statement count is asserted in a test.
-   A pool change keeps one pool per process, an idle timeout in minutes, keepalive
-   on, and the written connection budget
+   with no call to another system inside it, work the user does not wait on runs
+   after the response with a failure handler, and a representative request's
+   statement count is asserted in a test. A pool change keeps one pool per process
+   and the written connection budget
    ([§7.5](#75-round-trips-and-connections)).
 9. **Errors?** Expected failures that end the request are app error codes, always
    4xx, with the status set in one place ([§9](#9-errors-and-middleware)). A `Result`

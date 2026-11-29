@@ -12,7 +12,13 @@
 //                                    assemble against the core, or a profile names
 //                                    a reference standard/references/ lacks
 
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -43,6 +49,11 @@ const loadReference = (name) => {
     throw new Error(`standard/references/${name}.md is named "${ref.name}"`)
   return ref
 }
+// Root reference copies the build no longer produces.
+const orphanReferences = () =>
+  readdirSync(ROOT).filter(
+    (f) => /^CODING_STANDARDS\.[\w-]+\.md$/.test(f) && !outputs.has(f),
+  )
 const referencesFor = (profiles) =>
   referenceNames({ profiles }).map(loadReference)
 
@@ -98,11 +109,22 @@ if (process.argv.includes('--check')) {
     )
     process.exit(1)
   }
+  const orphans = orphanReferences()
+  if (orphans.length > 0) {
+    console.error(
+      `${orphans.join(', ')} no longer built from standard/: delete and commit.`,
+    )
+    process.exit(1)
+  }
   console.log(
     `build:check OK — ${[...outputs.keys()].join(', ')} match standard/, and every profile assembles.`,
   )
 } else {
   for (const [file, text] of outputs) writeFileSync(join(ROOT, file), text)
+  for (const file of orphanReferences()) {
+    rmSync(join(ROOT, file))
+    console.log(`build — removed ${file}, which tanstack-start no longer names.`)
+  }
   console.log(
     `build — wrote ${[...outputs.keys()].join(', ')} (core + tanstack-start).`,
   )

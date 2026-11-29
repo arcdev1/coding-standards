@@ -69,7 +69,8 @@ Vendor these things into your repo once:
    ```
 
    `references` adds reference files beyond those your profiles name (a
-   `kotlin-spring` service that has a PostgreSQL database names `postgres`).
+   `kotlin-spring` service that has a PostgreSQL database names `postgres`); a local
+   profile may name them in its front matter (`references: postgres`) instead.
 
    A **local profile** is a file in your repo, written in the same slot format, for
    rules only your project has. When more than one profile fills a section, the
@@ -90,10 +91,11 @@ Then run `pnpm standards:sync` (or `node scripts/standards-sync.mjs`). It writes
 `CODING_STANDARDS.<name>.md` per reference, and a sibling `.standards-version` next to
 wherever it runs. Commit them all. A reference a later sync no longer names is removed.
 
-- **`standards:sync`** fetches the core, your profiles and `VERSION` at the canonical
-  `main` HEAD, pins the newest commit that touched any of them, and rewrites the
-  vendored copy only if that SHA differs from `.standards-version`, the file was
-  hand-edited, or a local profile changed. The banner carries the version and short
+- **`standards:sync`** fetches the core, your profiles, the references they (or your
+  config and local profiles) name, and `VERSION` at the canonical `main` HEAD, pins
+  the newest commit that touched any of them, and rewrites the vendored files only if
+  that SHA differs from `.standards-version`, a vendored file was hand-edited or is
+  missing, or a local profile changed. The banner carries the version and short
   SHA but **no timestamp**, so identical inputs produce identical bytes and re-syncs
   never create false diffs. The volatile `syncedAt` lives only in
   `.standards-version`.

@@ -465,10 +465,13 @@ budget and the pooler.
   the same per-call overhead (a gate transaction, a rate-limit spend, an audit row)
   are one server function returning the screen's data together, which pays the
   overhead once.
-- **The after-response register is `afterResponse(work)`** (in `src/lib/`): it starts
-  the work without awaiting it, logs a failure with the request's id, and is the
-  register a test drains ([§11](#11-testing)). Mail, webhooks, and best-effort audit
-  rows go through it, after the request's transaction commits.
+- **The after-response register is `afterResponse(work, { onFailure })`** (in
+  `src/lib/`): it starts the work without awaiting it and, when the work fails, calls
+  `onFailure`, which records a status the user or an operator sees or enqueues a
+  retry; the failure is also logged with the request's id. It is the register a test
+  drains ([§11](#11-testing)). It runs in the server process, so its work is lost on
+  a deploy or a scale-in: mail and best-effort audit rows go through it, and work that
+  must not be lost goes through an outbox row written in the request's transaction.
 - **Request shape is logged by global middleware** in `src/start.ts`: a request
   middleware records each request's duration, a function middleware names the server
   function, and the Drizzle logger counts statements into an `AsyncLocalStorage`

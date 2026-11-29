@@ -37,9 +37,6 @@ const pool = new Pool({
   keepAliveInitialDelayMillis: 60_000,
   // pg's default is 0, wait forever; fail fast when the pool is exhausted.
   connectionTimeoutMillis: 5_000,
-  // Server-side backstops; pg sends them as startup parameters.
-  statement_timeout: 10_000,
-  idle_in_transaction_session_timeout: 10_000,
 })
 
 // An idle client can still emit an error; without a listener, node crashes.
@@ -58,9 +55,16 @@ export const db = drizzle({ client: pool, schema })
 | `maxLifetimeSeconds`        | 0 (off)               | off, unless credentials must be re-checked |
 | `allowExitOnIdle`           | off                   | scripts and tests only                   |
 
-`min` keeps connections once opened; it does not open them at boot. Behind a
-transaction-mode pooler, the idle timeout must stay under the pooler's
-`server_idle_timeout` (600 s by default).
+`min` keeps connections once opened; it does not open them at boot. Behind a pooler,
+the idle timeout stays under the pooler's `client_idle_timeout` when an operator sets
+one (PgBouncer leaves it off).
+
+**Server-side timeouts** (`statement_timeout`, `lock_timeout`,
+`idle_in_transaction_session_timeout`) belong to the app's database role, set once in
+a tracked migration (`ALTER ROLE app SET statement_timeout = '10s'`). `pg` can send
+them as pool options, but it sends them as startup parameters, which PgBouncer
+rejects unless they are listed in its `ignore_startup_parameters`, and then ignores;
+use the pool options only on a direct connection.
 
 **Managed identity (Entra, IAM).** `password` takes a function, which `pg` calls in
 each new client's connect handshake, so it runs once per new physical connection.
@@ -114,6 +118,8 @@ const rows = await db
   .from(order)
   .innerJoin(orderLine, eq(orderLine.orderId, order.id))
   .where(eq(order.ownerId, ownerId))
+  .orderBy(desc(order.createdAt), desc(order.id), asc(orderLine.position))
+  .limit(500)
 ```
 
 When the parents come from elsewhere (another module, an earlier step), fetch the
@@ -171,7 +177,7 @@ and one multi-row `INSERT`, never a statement per child.
   db.select({
     ...getTableColumns(project),
     openTasks: db.$count(task, and(eq(task.projectId, project.id), eq(task.status, 'open'))),
-  }).from(project)
+  }).from(project).orderBy(asc(project.name), asc(project.id)).limit(50)
   ```
 
 - **Test existence** with `limit(1)` on a selected key, or `exists()` in a `where`,
@@ -247,15 +253,22 @@ An index on a populated table is built `CONCURRENTLY` in a tracked custom migrat
 
   ```ts
   export async function placeOrder({ context, input }: PlaceOrderArgs) {
-    const placed = await db.transaction(async (tx) => {
+    // Enlists in a caller's context.tx, or opens the one transaction.
+    const placed = await inTransaction(context, async (tx) => {
       const ctx = { ...context, tx }
       await assertAccountActive(ctx)          // runs on tx, opens nothing
       await spendRateLimit(ctx, 'place-order') // runs on tx, opens nothing
       return insertOrder({ context: ctx, query: { input } })
     })
-    afterResponse(() => notifyOrderPlaced({ context, query: { orderId: placed.id } }))
+    afterResponse(() => notifyOrderPlaced({ context, query: { orderId: placed.id } }), {
+      onFailure: (err) => markNotificationFailed({ context, query: { orderId: placed.id, err } }),
+    })
     return placed
   }
+
+  `afterResponse` is called once the transaction has returned, so the send starts
+  after the commit. A service that runs inside a caller's transaction (its `context`
+  already holds `tx`) leaves the scheduling to the caller that opened it.
   ```
 
 - **Nothing in the callback leaves the process.** No `await mail.send`, no `fetch`,
@@ -271,7 +284,8 @@ An index on a populated table is built `CONCURRENTLY` in a tracked custom migrat
   from the callback does the same ([§5.2](CODING_STANDARDS.md#52-return-values)).
   Nested `tx.transaction(…)` is a savepoint [8].
 - **A single statement needs no transaction.** `db.transaction` around one `insert`
-  adds a `begin` and a `commit`, two round trips.
+  adds a `begin` and a `commit`, two round trips. The exception is a transaction-local
+  setting the statement depends on (the row-level security tenant id above).
 
 ## 8. Concurrency and round trips
 
@@ -326,18 +340,22 @@ export const db = drizzle({ client: testPool, schema, logger: counter })
 ```
 
 ```ts
-it('loads an order page in three statements whatever its line count', async () => {
+it('loads an order page in four statements whatever its line count', async () => {
   const { context, orderId } = await seedOrder({ lines: 25 })
+  await drainAfterResponse() // the seed's after-response work is not this request's
   counter.reset()
 
   await getOrderPage({ context, query: { orderId } })
 
-  // begin, the order with its lines, commit; a query per line would make 27.
-  expect(counter.statements).toHaveLength(3)
+  // begin, set_config(tenant), the order with its lines, commit;
+  // a query per line would make 28.
+  expect(counter.statements).toHaveLength(4)
 })
 ```
 
-Seed more than one child row, so an N+1 shows as a count that grows. A statement
+Seed more than one child row, so an N+1 shows as a count that grows. The counter is
+shared by the worker, so drain the after-response register before `reset()`, or
+work a previous step started is counted against this request. A statement
 issued outside Drizzle (a raw `pool.query`, a library with its own `pg` client) is
 not logged; count those at the `pg` client, or route them through `db.execute`.
 

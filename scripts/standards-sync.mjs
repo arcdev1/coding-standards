@@ -52,6 +52,7 @@ import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import {
   readFileSync,
+  readdirSync,
   writeFileSync,
   existsSync,
   realpathSync,
@@ -66,6 +67,7 @@ const STANDARD_PATH = 'CODING_STANDARDS.md'
 const CORE_PATH = 'standard/core.md'
 const PROFILE_DIR = 'standard/profiles'
 const REFERENCE_DIR = 'standard/references'
+const REFERENCE_FILE = /^CODING_STANDARDS\.[\w-]+\.md$/
 const VERSION_PATH = 'VERSION'
 const CONFIG_FILE = '.standards.json'
 const DEFAULT_PROFILES = ['tanstack-start']
@@ -375,6 +377,11 @@ function viaHttp() {
   }
 }
 
+// A configuration error no other fetch path would fix.
+function fatal(message) {
+  return Object.assign(new Error(message), { fatal: true })
+}
+
 /**
  * Fetches the core, the named profiles, and VERSION at one main HEAD, plus the
  * newest commit that touched any of them: the SHA this consumer pins.
@@ -395,9 +402,26 @@ async function fetchCanonical({ profiles, references, source }) {
       profiles: profileTexts.map((text) => parseProfile({ text })),
       extra: references,
     })
+    for (const name of names)
+      if (!/^[\w-]+$/.test(name))
+        throw fatal(`unknown reference name "${name}" (letters, digits, - and _ only)`)
     const referencePaths = names.map((n) => `${REFERENCE_DIR}/${n}.md`)
     const referenceTexts = await Promise.all(
-      referencePaths.map((p) => source.file(p, head)),
+      names.map(async (name, i) => {
+        let text
+        try {
+          text = await source.file(referencePaths[i], head)
+        } catch (err) {
+          throw new Error(
+            `reference "${name}" was not found in ${REFERENCE_DIR}/ at ${head.slice(0, 7)} ` +
+              `(${String(err.message || err).split('\n')[0]})`,
+          )
+        }
+        const got = parseReference({ text }).name
+        if (got !== name)
+          throw fatal(`${referencePaths[i]} names itself "${got}", not "${name}"`)
+        return text
+      }),
     )
     const paths = [CORE_PATH, ...profilePaths, ...referencePaths]
     const touched = await Promise.all(
@@ -420,9 +444,11 @@ async function fetchCanonical({ profiles, references, source }) {
   try {
     return await attempt(viaGh())
   } catch (ghErr) {
+    if (ghErr.fatal) throw ghErr
     try {
       return await attempt(viaHttp())
     } catch (httpErr) {
+      if (httpErr.fatal) throw httpErr
       const ghMsg = (ghErr.stderr || ghErr.message || '')
         .toString()
         .trim()
@@ -500,10 +526,16 @@ function runCheck(dest) {
 
 async function runSync({ dest, source }) {
   const config = readConfig(dest)
-  const { core, version, profileTexts, referenceTexts, sha, shortSha } =
-    await fetchCanonical({ ...config, source })
-  const references = referenceTexts.map((text) => parseReference({ text }))
   const locals = readLocalProfiles({ dest, local: config.local })
+  // A local profile may name canonical references in its front matter too.
+  const localRefs = locals.flatMap(({ text }) => parseProfile({ text }).references)
+  const { core, version, profileTexts, referenceTexts, sha, shortSha } =
+    await fetchCanonical({
+      ...config,
+      references: [...config.references, ...localRefs],
+      source,
+    })
+  const references = referenceTexts.map((text) => parseReference({ text }))
   const profiles = [
     ...config.profiles.map((p, i) =>
       parseProfile({ text: profileTexts[i], scope: p.scope }),
@@ -576,7 +608,18 @@ async function runSync({ dest, source }) {
   // A reference the last sync vendored and this one does not is removed, by the
   // exact name the last sync recorded.
   for (const file of Object.keys(local?.referenceHashes ?? {})) {
-    if (!(file in referenceHashes) && /^CODING_STANDARDS\.[\w-]+\.md$/.test(file))
+    if (!(file in referenceHashes) && REFERENCE_FILE.test(file))
+      rmSync(join(dest, file), { force: true })
+  }
+  // So is one no record names (a lost .standards-version), when its generated
+  // header says it is a vendored reference.
+  for (const file of readdirSync(dest)) {
+    if (file in referenceHashes || !REFERENCE_FILE.test(file)) continue
+    const text = lf(readFileSync(join(dest, file), 'utf8'))
+    if (
+      text.startsWith(HEADER_SIGNATURE) &&
+      text.includes(`· ${REFERENCE_DIR}/`)
+    )
       rmSync(join(dest, file), { force: true })
   }
   writeFileSync(

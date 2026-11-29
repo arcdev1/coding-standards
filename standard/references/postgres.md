@@ -103,6 +103,10 @@ another client. Never, under transaction mode [6]:
   `pg_advisory_xact_lock`.
 - `LISTEN`, `WITH HOLD` cursors, SQL-level `PREPARE` / `DEALLOCATE`, and temporary
   tables that outlive the transaction.
+- Startup parameters PgBouncer does not track, such as `statement_timeout` sent by a
+  driver at connect: PgBouncer refuses the connection unless the parameter is listed
+  in `ignore_startup_parameters` (Azure: `pgbouncer.ignore_startup_parameters`), and
+  then ignores it [5]. Set such limits on the role instead (§6).
 
 Protocol-level named prepared statements (what a driver sends when it prepares a
 query) work in transaction mode only when `max_prepared_statements` is above 0:
@@ -144,8 +148,11 @@ re-authenticated (secondary: Microsoft Q&A [S1]).
 
 - **Idle timeout in minutes.** A client pool's idle timeout is the time a person may
   read a screen before their next press pays for a new connection. Set it to 5 to 10
-  minutes, and keep it **below** any idle limit further along the path (a pooler's
-  `server_idle_timeout` closes its own side after 600 s by default [5]).
+  minutes. A pooler closes idle *client* connections only through
+  `client_idle_timeout`, off by default in PgBouncer, which "should be larger than
+  the client-side connection lifetime settings" [5]; if an operator sets it, keep the
+  app pool's idle timeout below it. (`server_idle_timeout` closes the pooler's own
+  idle server connections, and does not touch the app's.)
 - **TCP keepalive on, with an interval under the path's idle limit.** Azure load
   balancers, public IP outbound paths, and NAT gateways drop an idle TCP flow after 4
   minutes by default, and Microsoft recommends keepalives over longer timeouts [13]
@@ -155,6 +162,9 @@ re-authenticated (secondary: Microsoft Q&A [S1]).
   noticed by the client rather than at the next query.
 - **A floor of warm connections** where the pool supports one, so the first press
   after a quiet spell still finds an open connection.
+- **Acquiring a connection has a deadline** of a few seconds, after which the pool
+  throws. Many pools wait forever by default (node-postgres does), so an exhausted
+  pool hangs every request behind it instead of failing visibly.
 
 ## 6. Transactions
 
@@ -166,10 +176,12 @@ re-authenticated (secondary: Microsoft Q&A [S1]).
   "prevents vacuuming away recently-dead tuples that may be visible only to this
   transaction" and "can contribute to table bloat" [4]. This is the database half of
   the core's no-network-I/O-inside-a-transaction rule.
-- **Set server-side limits** as a backstop, per role or per connection:
+- **Set server-side limits** as a backstop on the app's role:
   `statement_timeout`, `lock_timeout`, and `idle_in_transaction_session_timeout`
-  (all off by default [4]). A value of a few seconds for the app role turns a hung
-  request into an error instead of a held lock.
+  (all off by default [4]), with `ALTER ROLE app SET …` in a tracked migration. A
+  value of a few seconds turns a hung request into an error instead of a held lock,
+  and a role setting works through a pooler where a startup parameter does not
+  (§3).
 
 ## 7. Fewer round trips per statement
 
@@ -248,8 +260,8 @@ The cost of a keyset is that a person cannot jump to page 7; offer "next" and
   transaction, rate-limit spend, read-audit insert) around 4 to 10 of real work; the
   pools kept node-postgres's 10 s idle default, so a person reading for 15 s returned
   to a cold TLS plus Entra connection on two pools; an invite email was sent inside
-  the request. Server CPU peaked at 25 % and the database had all its credits: the
-  cost was round trips. Navigations took 140 to 480 ms warm and up to 780 ms after a
+  the request. The database server's hourly CPU peaked at 25 % with every credit
+  left, and the app used 0.075 of its 0.5 cores: the cost was round trips. Navigations took 140 to 480 ms warm and up to 780 ms after a
   pause; running the gate calls concurrently cut modeled navigations to 150 to
   255 ms.
 - **[E2] Studio preview hosts.** The shared development Postgres's 100 default

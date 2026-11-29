@@ -37,7 +37,9 @@ wording, examples, or typo fixes with no change in what passes.
 - Runner: `standards-sync.mjs` vendors, hash-checks, and removes reference files
   (orphans included), pins the newest commit touching any of them, takes reference
   names from local profiles too, and rejects an invalid, missing, or misnamed
-  reference; `build.mjs` builds and checks the root copies and fails on an orphan. A consumer adds `CODING_STANDARDS.*.md` to its formatter's ignore file.
+  reference; `build.mjs` builds and checks the root copies and fails on an orphan. A
+  consumer adds `CODING_STANDARDS.*.md` to its formatter's ignore file. CI checks that
+  the scripts are prettier-clean under the consumers' config (`.prettierrc.json`).
 
 ## 4.3.0 — 2026-11-28
 

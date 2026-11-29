@@ -43,7 +43,9 @@ const loadProfile = (name) =>
 const loadReference = (name) => {
   const path = join(referenceDir, `${name}.md`)
   if (!existsSync(path))
-    throw new Error(`a profile names reference "${name}", but ${path} is missing`)
+    throw new Error(
+      `a profile names reference "${name}", but ${path} is missing`,
+    )
   const ref = parseReference({ text: readFileSync(path, 'utf8') })
   if (ref.name !== name)
     throw new Error(`standard/references/${name}.md is named "${ref.name}"`)
@@ -123,7 +125,9 @@ if (process.argv.includes('--check')) {
   for (const [file, text] of outputs) writeFileSync(join(ROOT, file), text)
   for (const file of orphanReferences()) {
     rmSync(join(ROOT, file))
-    console.log(`build — removed ${file}, which tanstack-start no longer names.`)
+    console.log(
+      `build — removed ${file}, which tanstack-start no longer names.`,
+    )
   }
   console.log(
     `build — wrote ${[...outputs.keys()].join(', ')} (core + tanstack-start).`,

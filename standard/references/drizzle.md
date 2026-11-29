@@ -113,17 +113,19 @@ const orders = await db.query.order.findMany({
 })
 ```
 
-or with a join, when the result is flat [2]:
+or with a join, when the result is flat and bounded by its parent [2]:
 
 ```ts
-const rows = await db
-  .select({ orderId: order.id, number: order.number, sku: orderLine.sku })
+const lines = await db
+  .select({ number: order.number, sku: orderLine.sku, quantity: orderLine.quantity })
   .from(order)
   .innerJoin(orderLine, eq(orderLine.orderId, order.id))
-  .where(eq(order.ownerId, ownerId))
-  .orderBy(desc(order.createdAt), desc(order.id), asc(orderLine.position))
-  .limit(500)
+  .where(and(eq(order.id, orderId), ownerClause(scope)))
+  .orderBy(asc(orderLine.position))
 ```
+
+A `limit` on a join counts joined rows, so it cuts the last parent's children short;
+to page parents with their children, limit the parents (the relational query above).
 
 When the parents come from elsewhere (another module, an earlier step), fetch the
 children for all of them in **one** query by key and group in memory:
@@ -257,22 +259,25 @@ An index on a populated table is built `CONCURRENTLY` in a tracked custom migrat
   ```ts
   export async function placeOrder({ context, input }: PlaceOrderArgs) {
     // Enlists in a caller's context.tx, or opens the one transaction.
+    const opened = !context.tx
     const placed = await inTransaction(context, async (tx) => {
       const ctx = { ...context, tx }
       await assertAccountActive(ctx)          // runs on tx, opens nothing
       await spendRateLimit(ctx, 'place-order') // runs on tx, opens nothing
       return insertOrder({ context: ctx, query: { input } })
     })
-    afterResponse(() => notifyOrderPlaced({ context, query: { orderId: placed.id } }), {
-      onFailure: (err) => markNotificationFailed({ context, query: { orderId: placed.id, err } }),
-    })
+    // Only the caller that opened the transaction knows it has committed.
+    if (opened)
+      afterResponse(() => notifyOrderPlaced({ context, query: { orderId: placed.id } }), {
+        onFailure: (err) => markNotificationFailed({ context, query: { orderId: placed.id, err } }),
+      })
     return placed
   }
-
-  `afterResponse` is called once the transaction has returned, so the send starts
-  after the commit. A service that runs inside a caller's transaction (its `context`
-  already holds `tx`) leaves the scheduling to the caller that opened it.
   ```
+
+  When `placeOrder` opened the transaction, `inTransaction` has committed by the time
+  it returns, so the send starts after the commit. When it enlisted in a caller's
+  transaction, that caller schedules the send after its own commit.
 
 - **Nothing in the callback leaves the process.** No `await mail.send`, no `fetch`,
   no PDF render inside `db.transaction(…)`. The callback holds a pooled client and

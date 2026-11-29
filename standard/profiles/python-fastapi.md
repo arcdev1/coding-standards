@@ -188,7 +188,9 @@ PostgreSQL mechanics: [`CODING_STANDARDS.postgres.md`](CODING_STANDARDS.postgres
   `with conn.pipeline():` (psycopg 3.1+, libpq 14+); merging them into one statement
   comes first.
 - **After-response work** that may be lost with the process (a notification email) is a
-  `BackgroundTasks` task, which FastAPI runs after sending the response. Work that must
+  `BackgroundTasks` task, which FastAPI runs after sending the response. FastAPI only
+  logs a task's exception, so the task wraps its work and records a failure (a status
+  row someone sees, or a retry enqueued), never only a log line. Work that must
   not be lost goes through an outbox row written in the request's transaction.
 - **The statement-count test** sets a counting `Cursor` subclass as the test pool's
   connections' `cursor_factory` (psycopg has no built-in counter), and asserts the count

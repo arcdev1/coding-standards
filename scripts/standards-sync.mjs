@@ -404,7 +404,9 @@ async function fetchCanonical({ profiles, references, source }) {
     })
     for (const name of names)
       if (!/^[\w-]+$/.test(name))
-        throw fatal(`unknown reference name "${name}" (letters, digits, - and _ only)`)
+        throw fatal(
+          `unknown reference name "${name}" (letters, digits, - and _ only)`,
+        )
     const referencePaths = names.map((n) => `${REFERENCE_DIR}/${n}.md`)
     const referenceTexts = await Promise.all(
       names.map(async (name, i) => {
@@ -412,14 +414,19 @@ async function fetchCanonical({ profiles, references, source }) {
         try {
           text = await source.file(referencePaths[i], head)
         } catch (err) {
-          throw new Error(
-            `reference "${name}" was not found in ${REFERENCE_DIR}/ at ${head.slice(0, 7)} ` +
-              `(${String(err.message || err).split('\n')[0]})`,
+          // Only a definite absence is fatal; a network error keeps its own message
+          // and the next fetch path.
+          const detail = `${err.code ?? ''} ${err.message ?? err} ${err.stderr ?? ''}`
+          if (!/ENOENT|HTTP 404|Not Found/.test(detail)) throw err
+          throw fatal(
+            `reference "${name}" does not exist in ${REFERENCE_DIR}/ at ${head.slice(0, 7)}`,
           )
         }
         const got = parseReference({ text }).name
         if (got !== name)
-          throw fatal(`${referencePaths[i]} names itself "${got}", not "${name}"`)
+          throw fatal(
+            `${referencePaths[i]} names itself "${got}", not "${name}"`,
+          )
         return text
       }),
     )
@@ -528,7 +535,9 @@ async function runSync({ dest, source }) {
   const config = readConfig(dest)
   const locals = readLocalProfiles({ dest, local: config.local })
   // A local profile may name canonical references in its front matter too.
-  const localRefs = locals.flatMap(({ text }) => parseProfile({ text }).references)
+  const localRefs = locals.flatMap(
+    ({ text }) => parseProfile({ text }).references,
+  )
   const { core, version, profileTexts, referenceTexts, sha, shortSha } =
     await fetchCanonical({
       ...config,
@@ -568,8 +577,9 @@ async function runSync({ dest, source }) {
   // matches). A hand-edit or a changed local profile leaves the SHA equal but the
   // body hash different, so this still repairs it — sync is self-healing.
   const referencesCurrent =
-    Object.keys(local?.referenceHashes ?? {}).sort().join() ===
-      Object.keys(referenceHashes).sort().join() &&
+    Object.keys(local?.referenceHashes ?? {})
+      .sort()
+      .join() === Object.keys(referenceHashes).sort().join() &&
     Object.entries(referenceHashes).every(([f, h]) => vendoredHash(f) === h)
   if (
     local &&

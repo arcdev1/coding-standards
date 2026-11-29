@@ -180,7 +180,9 @@ Once the service has a PostgreSQL database, add `"references": ["postgres"]` to
   idle drop.
 - **`@Transactional` sits on the service method** that owns the unit of work, never on a
   repository helper, and no remote call runs inside it. Mail and other side effects
-  listen with `@TransactionalEventListener`, whose default phase is after commit.
+  listen with `@TransactionalEventListener`, whose default phase is after commit; the
+  listener catches its own failure and records it (a status row someone sees, or a
+  retry enqueued), never only a log line.
 - **With JPA, set `spring.jpa.open-in-view=false`**, so no query runs lazily while the
   response is written, and load associations with a fetch join or `@EntityGraph`, never
   lazily in a loop. The statement-count test reads Hibernate's statistics

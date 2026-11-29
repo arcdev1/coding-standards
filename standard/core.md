@@ -1264,8 +1264,8 @@ agent attention on the rest.
    hand-edited; raw SQL only through a tracked custom migration
    ([§7.4](#74-migrations)).
 8. **Round trips within budget?** A user action makes one level of server calls,
-   independent awaits start together, no query runs in a loop, every list is
-   bounded, a new predicate has an index, one transaction covers the unit of work
+   independent awaits start together, no query runs in a loop, a list that grows
+   with use is paged or capped, a new predicate has an index, one transaction covers the unit of work
    with no call to another system inside it, work the user does not wait on runs
    after the response with a failure handler, and a representative request's
    statement count is asserted in a test. A pool change keeps one pool per process

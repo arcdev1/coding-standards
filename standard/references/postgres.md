@@ -256,14 +256,14 @@ The cost of a keyset is that a person cannot jump to page 7; offer "next" and
 ## Evidence
 
 - **[E1] 2257etc, 2026-11-29.** Every navigation made four sequential gate server
-  calls before its loaders; each read issued 14 overhead statements (gate
-  transaction, rate-limit spend, read-audit insert) around 4 to 10 of real work; the
-  pools kept node-postgres's 10 s idle default, so a person reading for 15 s returned
-  to a cold TLS plus Entra connection on two pools; an invite email was sent inside
-  the request. The database server's hourly CPU peaked at 25 % with every credit
-  left, and the app used 0.075 of its 0.5 cores: the cost was round trips. Navigations took 140 to 480 ms warm and up to 780 ms after a
-  pause; running the gate calls concurrently cut modeled navigations to 150 to
-  255 ms.
+  calls before its loaders; each read issued 14 overhead statements (gate transaction,
+  rate-limit spend, read-audit insert) around 4 to 10 of real work; the pools kept
+  node-postgres's 10 s idle default, so a person reading for 15 s returned to a cold
+  TLS plus Entra connection on two pools; an invite email was sent inside the request.
+  The database server's hourly CPU peaked at 25 % with every credit left, and the app
+  used 0.075 of its 0.5 cores: the cost was round trips. Navigations took 140 to 480
+  ms warm and up to 780 ms after a pause; running the gate calls concurrently cut
+  modeled navigations to 150 to 255 ms.
 - **[E2] Studio preview hosts.** The shared development Postgres's 100 default
   connections, not memory, is the binding limit on concurrent previews, so each
   preview's pool is capped.

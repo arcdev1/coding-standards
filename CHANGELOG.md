@@ -13,11 +13,11 @@ wording, examples, or typo fixes with no change in what passes.
   server calls, and tests assert the statement count of each representative request
   and the server calls of each main-journey navigation; independent awaits start
   together; a guard gets its facts from one call; no query in a loop; the database
-  filters, counts and pages, and every list is that grows with use is paged or capped,
-  with keyset pages; every frequent predicate and foreign key has an index; one
-  transaction per unit of work; no call to another system inside a transaction; work the user
-  does not wait on runs after the response, with a failure handler that someone can
-  see; one pool per process with a written connection budget, warm connections, a
+  filters, counts and pages, and a list that grows with use is paged or capped, with
+  keyset pages; every frequent predicate and foreign key has an index; one transaction
+  per unit of work; no call to another system inside a transaction; work the user does
+  not wait on runs after the response, with a failure handler that someone can see;
+  one pool per process with a written connection budget, warm connections, a
   connection deadline, and no session state behind a pooler (settings in the
   reference); production logs each request's duration and statement count. Raised by
   2257etc's beta latency diagnosis (sequential gate calls, 14 overhead statements per

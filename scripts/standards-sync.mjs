@@ -19,15 +19,25 @@
 // marker in the core with the matching `<!-- slot: ID -->` block of every profile, in
 // order, and labels the blocks when more than one profile fills a slot.
 //
+// A reference (standard/references/<name>.md) holds the mechanics of one technology
+// several stacks share (a database, an ORM), too detailed for the standard itself.
+// A profile names the references it uses in its front matter (`references: a, b`),
+// and .standards.json may add more (`"references": ["postgres"]`). Each one is
+// vendored beside the standard as CODING_STANDARDS.<name>.md, and the core's
+// `<!-- references -->` marker lists them, so a reader opens one only when the
+// change at hand touches that technology.
+//
 // Modes:
 //   (default)  Fetch VERSION, the core and the named profiles at the canonical main
 //              HEAD; if the local .standards-version SHA differs (or the file was
 //              hand-edited, or a local profile changed), write:
-//                <dest>/CODING_STANDARDS.md   generated header + body (no timestamp)
-//                <dest>/.standards-version    { version, sha, profiles, bodyHash, … }
-//   --check    Network-free: recompute the local body hash (and each local profile's
-//              hash) and compare them to .standards-version; fail if the vendored
-//              file was hand-edited or a local profile changed without a re-sync.
+//                <dest>/CODING_STANDARDS.md          generated header + body (no timestamp)
+//                <dest>/CODING_STANDARDS.<name>.md   one per reference, same header
+//                <dest>/.standards-version           { version, sha, profiles, bodyHash, … }
+//   --check    Network-free: recompute the local body hash (and each reference's and
+//              local profile's hash) and compare them to .standards-version; fail if a
+//              vendored file was hand-edited or a local profile changed without a
+//              re-sync.
 //
 // Fetch: uses `gh api` when available (authenticated — higher rate limit, and works
 // even if the canonical repo is private); otherwise falls back to unauthenticated
@@ -40,7 +50,14 @@
 
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { readFileSync, writeFileSync, existsSync, realpathSync } from 'node:fs'
+import {
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+  existsSync,
+  realpathSync,
+  rmSync,
+} from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -49,6 +66,8 @@ const DEFAULT_BRANCH = 'main'
 const STANDARD_PATH = 'CODING_STANDARDS.md'
 const CORE_PATH = 'standard/core.md'
 const PROFILE_DIR = 'standard/profiles'
+const REFERENCE_DIR = 'standard/references'
+const REFERENCE_FILE = /^CODING_STANDARDS\.[\w-]+\.md$/
 const VERSION_PATH = 'VERSION'
 const CONFIG_FILE = '.standards.json'
 const DEFAULT_PROFILES = ['tanstack-start']
@@ -61,7 +80,7 @@ const HEADER_SIGNATURE = '<!--\n  GENERATED — DO NOT EDIT.'
  * profile is { name, title, scope?, slots: Map<id, text> }. Throws when a profile
  * fills a slot the core does not have, so a typo can't drop rules silently.
  */
-export function assemble({ core, profiles }) {
+export function assemble({ core, profiles, references = [] }) {
   const markers = new Set(
     [...core.matchAll(/^<!-- profile: (\S+) -->$/gm)].map((m) => m[1]),
   )
@@ -75,7 +94,55 @@ export function assemble({ core, profiles }) {
     fillSlot({ id, profiles }),
   )
   const assembled = renumberChecklist(lf(body).replace(/\n{3,}/g, '\n\n'))
-  return assembled.replace(/^<!-- contents -->$/m, () => contentsFor(assembled))
+  return assembled
+    .replace(/^<!-- references -->$/m, () => referenceList(references))
+    .replace(/^<!-- contents -->$/m, () => contentsFor(assembled))
+}
+
+/** The file a reference is vendored to, beside the standard. */
+export function referenceFile(name) {
+  return `CODING_STANDARDS.${name}.md`
+}
+
+/**
+ * The reference names a set of profiles uses, plus any extras the consumer adds,
+ * deduplicated in first-seen order.
+ */
+export function referenceNames({ profiles, extra = [] }) {
+  return [...new Set([...profiles.flatMap((p) => p.references), ...extra])]
+}
+
+/** Parses a reference file: front matter (name, title, summary) and its body. */
+export function parseReference({ text }) {
+  const source = lf(text)
+  const front = source.match(/^---\n([\s\S]*?)\n---\n/)
+  const meta = front ? frontMatter(front[1]) : {}
+  if (!meta.name) throw new Error('reference has no `name` in its front matter')
+  return {
+    name: meta.name,
+    title: meta.title ?? meta.name,
+    summary: meta.summary ?? '',
+    body: source.slice(front ? front[0].length : 0).trim() + '\n',
+  }
+}
+
+function referenceList(references) {
+  if (references.length === 0) return '_None for this stack._'
+  return references
+    .map(
+      (r) =>
+        `- [\`${referenceFile(r.name)}\`](${referenceFile(r.name)}): **${r.title}.** ${r.summary}`,
+    )
+    .join('\n')
+}
+
+function frontMatter(block) {
+  const meta = {}
+  for (const line of block.split('\n')) {
+    const kv = line.match(/^(\w+):\s*(.*)$/)
+    if (kv) meta[kv[1]] = kv[2].trim()
+  }
+  return meta
 }
 
 /**
@@ -107,13 +174,7 @@ function anchorFor(title) {
 export function parseProfile({ text, scope }) {
   const source = lf(text)
   const front = source.match(/^---\n([\s\S]*?)\n---\n/)
-  const meta = {}
-  if (front) {
-    for (const line of front[1].split('\n')) {
-      const kv = line.match(/^(\w+):\s*(.*)$/)
-      if (kv) meta[kv[1]] = kv[2].trim()
-    }
-  }
+  const meta = front ? frontMatter(front[1]) : {}
   const slots = new Map()
   for (const m of source.matchAll(
     /^<!-- slot: (\S+) -->\n([\s\S]*?)\n<!-- \/slot -->$/gm,
@@ -126,6 +187,10 @@ export function parseProfile({ text, scope }) {
     name: meta.name ?? 'local',
     title: meta.title ?? 'Local rules',
     scope,
+    references: (meta.references ?? '')
+      .split(',')
+      .map((r) => r.trim())
+      .filter(Boolean),
     slots,
   }
 }
@@ -190,13 +255,16 @@ function stripHeader(fileText) {
   return idx === -1 ? text : text.slice(idx + HEADER_END.length)
 }
 
-function renderVendored({ body, version, shortSha, profileNames }) {
+function renderVendored({ body, version, shortSha, profileNames, reference }) {
+  const from = reference
+    ? `${REFERENCE_DIR}/${reference}.md`
+    : `standard/ (core + ${profileNames.join(', ')})`
   const header =
     `<!--\n` +
     `  GENERATED — DO NOT EDIT.\n` +
-    `  Source: ${CANONICAL_REPO} · standard/ (core + ${profileNames.join(', ')})\n` +
+    `  Source: ${CANONICAL_REPO} · ${from}\n` +
     `  Version: ${version} · commit: ${shortSha}\n` +
-    `  Edit upstream (${CANONICAL_REPO}), or this repo's local profile, and re-run\n` +
+    `  Edit upstream (${CANONICAL_REPO})${reference ? '' : ", or this repo's local profile,"} and re-run\n` +
     `  \`pnpm standards:sync\`. Local edits here are overwritten on the next sync.\n` +
     `-->\n\n`
   return header + body
@@ -213,7 +281,8 @@ function readConfig(dest) {
   const local = []
     .concat(raw.local ?? [])
     .map((entry) => (typeof entry === 'string' ? { path: entry } : entry))
-  return { profiles, local }
+  const references = [].concat(raw.references ?? [])
+  return { profiles, local, references }
 }
 
 function readLocalProfiles({ dest, local }) {
@@ -308,23 +377,60 @@ function viaHttp() {
   }
 }
 
+// A configuration error no other fetch path would fix.
+function fatal(message) {
+  return Object.assign(new Error(message), { fatal: true })
+}
+
 /**
  * Fetches the core, the named profiles, and VERSION at one main HEAD, plus the
  * newest commit that touched any of them: the SHA this consumer pins.
  */
-async function fetchCanonical({ profiles, source }) {
-  const paths = [
-    CORE_PATH,
-    ...profiles.map((p) => `${PROFILE_DIR}/${p.name}.md`),
-  ]
+async function fetchCanonical({ profiles, references, source }) {
+  const profilePaths = profiles.map((p) => `${PROFILE_DIR}/${p.name}.md`)
   const attempt = async (source) => {
     const head = await source.head()
     if (!head) throw new Error('empty main HEAD SHA')
     const [core, version, ...profileTexts] = await Promise.all([
       source.file(CORE_PATH, head),
       source.file(VERSION_PATH, head),
-      ...paths.slice(1).map((p) => source.file(p, head)),
+      ...profilePaths.map((p) => source.file(p, head)),
     ])
+    // The references come from the profiles' front matter, so they are fetched
+    // once the profiles are in, at the same HEAD.
+    const names = referenceNames({
+      profiles: profileTexts.map((text) => parseProfile({ text })),
+      extra: references,
+    })
+    for (const name of names)
+      if (!/^[\w-]+$/.test(name))
+        throw fatal(
+          `unknown reference name "${name}" (letters, digits, - and _ only)`,
+        )
+    const referencePaths = names.map((n) => `${REFERENCE_DIR}/${n}.md`)
+    const referenceTexts = await Promise.all(
+      names.map(async (name, i) => {
+        let text
+        try {
+          text = await source.file(referencePaths[i], head)
+        } catch (err) {
+          // Only a definite absence is fatal; a network error keeps its own message
+          // and the next fetch path.
+          const detail = `${err.code ?? ''} ${err.message ?? err} ${err.stderr ?? ''}`
+          if (!/ENOENT|HTTP 404|Not Found/.test(detail)) throw err
+          throw fatal(
+            `reference "${name}" does not exist in ${REFERENCE_DIR}/ at ${head.slice(0, 7)}`,
+          )
+        }
+        const got = parseReference({ text }).name
+        if (got !== name)
+          throw fatal(
+            `${referencePaths[i]} names itself "${got}", not "${name}"`,
+          )
+        return text
+      }),
+    )
+    const paths = [CORE_PATH, ...profilePaths, ...referencePaths]
     const touched = await Promise.all(
       paths.map((p) => source.lastCommit(p, head)),
     )
@@ -336,6 +442,7 @@ async function fetchCanonical({ profiles, source }) {
       core,
       version: version.trim(),
       profileTexts,
+      referenceTexts,
       sha: newest.sha,
       shortSha: newest.sha.slice(0, 7),
     }
@@ -344,9 +451,11 @@ async function fetchCanonical({ profiles, source }) {
   try {
     return await attempt(viaGh())
   } catch (ghErr) {
+    if (ghErr.fatal) throw ghErr
     try {
       return await attempt(viaHttp())
     } catch (httpErr) {
+      if (httpErr.fatal) throw httpErr
       const ghMsg = (ghErr.stderr || ghErr.message || '')
         .toString()
         .trim()
@@ -393,6 +502,19 @@ function runCheck(dest) {
     )
     process.exit(1)
   }
+  for (const [file, hash] of Object.entries(meta.referenceHashes ?? {})) {
+    const path = join(dest, file)
+    const got = existsSync(path)
+      ? `sha256:${sha256(stripHeader(readFileSync(path, 'utf8')))}`
+      : null
+    if (got !== hash) {
+      console.error(
+        `standards:check FAILED — ${file} is ${got ? 'hand-edited (body hash mismatch)' : 'missing'}.\n` +
+          `This file is generated; edit upstream (${CANONICAL_REPO}) and re-run \`pnpm standards:sync\`.`,
+      )
+      process.exit(1)
+    }
+  }
   const { local } = readConfig(dest)
   const recorded = meta.localHashes ?? {}
   for (const { entry, hash } of readLocalProfiles({ dest, local })) {
@@ -411,11 +533,18 @@ function runCheck(dest) {
 
 async function runSync({ dest, source }) {
   const config = readConfig(dest)
-  const { core, version, profileTexts, sha, shortSha } = await fetchCanonical({
-    ...config,
-    source,
-  })
   const locals = readLocalProfiles({ dest, local: config.local })
+  // A local profile may name canonical references in its front matter too.
+  const localRefs = locals.flatMap(
+    ({ text }) => parseProfile({ text }).references,
+  )
+  const { core, version, profileTexts, referenceTexts, sha, shortSha } =
+    await fetchCanonical({
+      ...config,
+      references: [...config.references, ...localRefs],
+      source,
+    })
+  const references = referenceTexts.map((text) => parseReference({ text }))
   const profiles = [
     ...config.profiles.map((p, i) =>
       parseProfile({ text: profileTexts[i], scope: p.scope }),
@@ -424,8 +553,17 @@ async function runSync({ dest, source }) {
       parseProfile({ text, scope: entry.scope }),
     ),
   ]
-  const body = assemble({ core, profiles })
+  const body = assemble({ core, profiles, references })
   const expectedBodyHash = `sha256:${sha256(body)}`
+  const referenceHashes = Object.fromEntries(
+    references.map((r) => [referenceFile(r.name), `sha256:${sha256(r.body)}`]),
+  )
+  const vendoredHash = (file) => {
+    const path = join(dest, file)
+    return existsSync(path)
+      ? `sha256:${sha256(stripHeader(readFileSync(path, 'utf8')))}`
+      : null
+  }
   const localHashes = Object.fromEntries(
     locals.map(({ entry, hash }) => [entry.path, hash]),
   )
@@ -438,7 +576,17 @@ async function runSync({ dest, source }) {
   // Skip only when the file is BOTH current (SHA matches) AND untampered (body
   // matches). A hand-edit or a changed local profile leaves the SHA equal but the
   // body hash different, so this still repairs it — sync is self-healing.
-  if (local && local.sha === sha && currentBodyHash === expectedBodyHash) {
+  const referencesCurrent =
+    Object.keys(local?.referenceHashes ?? {})
+      .sort()
+      .join() === Object.keys(referenceHashes).sort().join() &&
+    Object.entries(referenceHashes).every(([f, h]) => vendoredHash(f) === h)
+  if (
+    local &&
+    local.sha === sha &&
+    currentBodyHash === expectedBodyHash &&
+    referencesCurrent
+  ) {
     console.log(
       `standards:sync — already up to date (v${version}, ${shortSha}). No changes.`,
     )
@@ -452,6 +600,7 @@ async function runSync({ dest, source }) {
     shortSha,
     profiles: profileNames,
     bodyHash: expectedBodyHash,
+    referenceHashes,
     localHashes,
     source: CANONICAL_REPO,
     syncedAt: new Date().toISOString(),
@@ -460,6 +609,29 @@ async function runSync({ dest, source }) {
     mdPath,
     renderVendored({ body, version, shortSha, profileNames }),
   )
+  for (const r of references) {
+    writeFileSync(
+      join(dest, referenceFile(r.name)),
+      renderVendored({ body: r.body, version, shortSha, reference: r.name }),
+    )
+  }
+  // A reference the last sync vendored and this one does not is removed, by the
+  // exact name the last sync recorded.
+  for (const file of Object.keys(local?.referenceHashes ?? {})) {
+    if (!(file in referenceHashes) && REFERENCE_FILE.test(file))
+      rmSync(join(dest, file), { force: true })
+  }
+  // So is one no record names (a lost .standards-version), when its generated
+  // header says it is a vendored reference.
+  for (const file of readdirSync(dest)) {
+    if (file in referenceHashes || !REFERENCE_FILE.test(file)) continue
+    const text = lf(readFileSync(join(dest, file), 'utf8'))
+    if (
+      text.startsWith(HEADER_SIGNATURE) &&
+      text.includes(`· ${REFERENCE_DIR}/`)
+    )
+      rmSync(join(dest, file), { force: true })
+  }
   writeFileSync(
     join(dest, '.standards-version'),
     JSON.stringify(meta, null, 2) + '\n',
@@ -469,8 +641,11 @@ async function runSync({ dest, source }) {
   if (!local) action = `wrote v${version} (${shortSha})`
   else if (local.sha !== sha) action = `updated ${local.shortSha} → ${shortSha}`
   else action = `rebuilt (v${version}, ${shortSha})`
+  const refs = references.length
+    ? `, and ${references.map((r) => referenceFile(r.name)).join(', ')}`
+    : ''
   console.log(
-    `standards:sync — ${action} with ${profileNames.join(' + ')} in ${dest}.`,
+    `standards:sync — ${action} with ${profileNames.join(' + ')} in ${dest}${refs}.`,
   )
 }
 

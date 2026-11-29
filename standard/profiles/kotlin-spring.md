@@ -167,6 +167,27 @@ sealed class OrderMatchFailure(override val code: String) : Failure {
 data-access approach and shows how it meets §7.1 to §7.4, including what §7.4's migrations
 are generated from (Flyway alone runs hand-written SQL, which §7.4 rules out).
 <!-- /slot -->
+<!-- slot: 7.5 -->
+Once the service has a PostgreSQL database, add `"references": ["postgres"]` to
+`.standards.json` to vendor [`CODING_STANDARDS.postgres.md`](CODING_STANDARDS.postgres.md).
+
+- **HikariCP is the pool** (Spring Boot picks it whenever it is present), set through
+  `spring.datasource.hikari.*`. Keep it fixed-size (`minimum-idle` unset, so it equals
+  `maximum-pool-size`, as HikariCP recommends), which keeps every connection warm; set
+  `maximum-pool-size` from the connection budget, `connection-timeout` to a few seconds
+  (default 30 s), and `max-lifetime` a few seconds under any limit the network path or
+  the credentials impose. `keepalive-time` (default 2 minutes) stays under the path's
+  idle drop.
+- **`@Transactional` sits on the service method** that owns the unit of work, never on a
+  repository helper, and no remote call runs inside it. Mail and other side effects
+  listen with `@TransactionalEventListener`, whose default phase is after commit; the
+  listener catches its own failure and records it (a status row someone sees, or a
+  retry enqueued), never only a log line.
+- **With JPA, set `spring.jpa.open-in-view=false`**, so no query runs lazily while the
+  response is written, and load associations with a fetch join or `@EntityGraph`, never
+  lazily in a loop. The statement-count test reads Hibernate's statistics
+  (`hibernate.generate_statistics`) or counts at the `DataSource`.
+<!-- /slot -->
 
 <!-- slot: 8 -->
 - **Bean Validation on the `*Payload` data class is the shared schema.** `@Valid @RequestBody`

@@ -7,6 +7,40 @@ change, with the commit tagged `v<version>`. `MAJOR` = a rule changed or was rem
 in a way that could fail existing code review; `MINOR` = a rule added; `PATCH` =
 wording, examples, or typo fixes with no change in what passes.
 
+## 4.4.0 — 2026-11-29
+
+- Core §7.5 (new), §14: round trips and connections. A user action makes one level of
+  server calls, and tests assert the statement count of each representative request
+  and the server calls of each main-journey navigation; independent awaits start
+  together; a guard gets its facts from one call; no query in a loop; the database
+  filters, counts and pages, and a list that grows with use is paged or capped, with
+  keyset pages; every frequent predicate and foreign key has an index; one transaction
+  per unit of work; no call to another system inside a transaction; work the user does
+  not wait on runs after the response, with a failure handler that someone can see;
+  one pool per process with a written connection budget, warm connections, a
+  connection deadline, and no session state behind a pooler (settings in the
+  reference); production logs each request's duration and statement count. Raised by
+  2257etc's beta latency diagnosis (sequential gate calls, 14 overhead statements per
+  read, a 10 s pool idle timeout, an email sent inside a request).
+- New reference files, vendored beside the standard as `CODING_STANDARDS.<name>.md`:
+  `postgres` (connection cost and budget, PgBouncer and Azure's built-in pooler,
+  Entra tokens, keepalive, transactions, indexes, pagination, measuring) and
+  `drizzle` (the node-postgres pool module, eager loading, multi-row writes, counts,
+  keyset pages, transactions, a statement-counting test). `tanstack-start` names
+  both and `python-fastapi` names `postgres`; `.standards.json` may add more under
+  `references`.
+- Profiles §7.5: TanStack Start (`beforeLoad` serial and `loader` parallel, one guard
+  call, loader prefetch, `afterResponse`, request-shape middleware), FastAPI
+  (`psycopg_pool`, keepalive conninfo, pooler prepared statements, pipeline mode,
+  `BackgroundTasks`), Kotlin on Spring (HikariCP, `@Transactional` and
+  `@TransactionalEventListener`, `open-in-view=false`).
+- Runner: `standards-sync.mjs` vendors, hash-checks, and removes reference files
+  (orphans included), pins the newest commit touching any of them, takes reference
+  names from local profiles too, and rejects an invalid, missing, or misnamed
+  reference; `build.mjs` builds and checks the root copies and fails on an orphan. A
+  consumer adds `CODING_STANDARDS.*.md` to its formatter's ignore file. CI checks that
+  the scripts are prettier-clean under the consumers' config (`.prettierrc.json`).
+
 ## 4.3.0 — 2026-11-28
 
 - Core §12.1: under the promotion variant, an end-to-end change the mapping cannot

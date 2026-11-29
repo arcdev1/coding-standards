@@ -2,6 +2,7 @@
 name: tanstack-start
 title: TanStack Start
 summary: Full-stack React on TanStack Start, with Drizzle over PostgreSQL, Better Auth, shadcn/ui, Vitest and playwright-bdd.
+references: postgres, drizzle
 ---
 
 <!-- slot: stack -->
@@ -439,6 +440,39 @@ snapshot. For SQL the schema DSL can't express, generate an empty, tracked migra
 with `pnpm db:generate --custom`. Go through the package scripts (`db:generate`,
 `db:migrate`, `db:push`, `db:studio`, …), never the bare CLI, `pnpm exec`, or
 `pnpm dlx`.
+<!-- /slot -->
+<!-- slot: 7.5 -->
+Mechanics: [`CODING_STANDARDS.drizzle.md`](CODING_STANDARDS.drizzle.md) for the pool
+module, queries, transactions, and the statement-counting test, and
+[`CODING_STANDARDS.postgres.md`](CODING_STANDARDS.postgres.md) for the connection
+budget and the pooler.
+
+- **`beforeLoad` is serial; `loader` is parallel.** TanStack Router runs each matched
+  route's `beforeLoad` in turn, parent first, on every navigation, and starts the
+  loaders together only after the last one finishes. A layout's `beforeLoad` makes at
+  most **one** server call, a guard function that returns every fact the guard needs
+  (session, second factor, account state, terms owed) in one response, read through
+  `queryClient.ensureQueryData` with a `staleTime`, so a navigation inside the layout
+  reuses it instead of calling again. A fact every server function already checks on
+  the server is not re-checked by the client: the call fails with its app error and
+  the auth interrupt redirects ([§9](#9-errors-and-middleware)).
+- **A route's loader prefetches everything its component reads.** The loader starts
+  every query of the screen together (`Promise.all` over `ensureQueryData`) and the
+  component reads them with `useSuspenseQuery`, so no query starts after render and
+  no second level appears. A query that needs another's result moves into the server
+  function that produces the first, so the pair is one call.
+- **Each server function call is one HTTP request.** Several reads that each repeat
+  the same per-call overhead (a gate transaction, a rate-limit spend, an audit row)
+  are one server function returning the screen's data together, which pays the
+  overhead once.
+- **The after-response register is `afterResponse(work)`** (in `src/lib/`): it starts
+  the work without awaiting it, logs a failure with the request's id, and is the
+  register a test drains ([§11](#11-testing)). Mail, webhooks, and best-effort audit
+  rows go through it, after the request's transaction commits.
+- **Request shape is logged by global middleware** in `src/start.ts`: a request
+  middleware records each request's duration, a function middleware names the server
+  function, and the Drizzle logger counts statements into an `AsyncLocalStorage`
+  store the middleware opens.
 <!-- /slot -->
 
 <!-- slot: 8 -->

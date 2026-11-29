@@ -15,6 +15,19 @@ mechanics for one stack, filling the core's `<!-- profile: ID -->` slots with
 | `python-fastapi` | Python HTTP backend on FastAPI and PostgreSQL                            |
 | `rust-cli`       | Rust command-line tool                                                   |
 
+Each file in [`standard/references/`](standard/references) holds the mechanics of one
+technology several stacks share, too detailed for the standard itself:
+
+| Reference  | Technology                                 | Named by                           |
+| ---------- | ------------------------------------------ | ---------------------------------- |
+| `postgres` | PostgreSQL, poolers, Azure Flexible Server | `tanstack-start`, `python-fastapi` |
+| `drizzle`  | Drizzle ORM on node-postgres               | `tanstack-start`                   |
+
+A profile names the references it uses in its front matter (`references: a, b`). Each
+one is vendored beside the standard as `CODING_STANDARDS.<name>.md`, and the standard
+lists them under "The stack these standards assume", so a reader or agent opens one
+only when the change at hand touches that technology.
+
 Projects that follow the standard carry a **generated, vendored** copy of it at their
 own root (machine-synced from here, never hand-edited), assembled from the core plus
 the profiles that project uses. A banner at the top of each vendored copy says so, and
@@ -50,9 +63,13 @@ Vendor these things into your repo once:
    ```json
    {
      "profiles": [{ "name": "python-fastapi", "scope": "backend/" }],
-     "local": [{ "path": "docs/standards/frontend.md", "scope": "frontend/" }]
+     "local": [{ "path": "docs/standards/frontend.md", "scope": "frontend/" }],
+     "references": ["postgres"]
    }
    ```
+
+   `references` adds reference files beyond those your profiles name (a
+   `kotlin-spring` service that has a PostgreSQL database names `postgres`).
 
    A **local profile** is a file in your repo, written in the same slot format, for
    rules only your project has. When more than one profile fills a section, the
@@ -63,13 +80,15 @@ Vendor these things into your repo once:
 
    ```
    CODING_STANDARDS.md
+   CODING_STANDARDS.*.md
    .standards-version
    scripts/standards-sync.mjs
    ```
 
 Then run `pnpm standards:sync` (or `node scripts/standards-sync.mjs`). It writes
-`CODING_STANDARDS.md` (a generated banner + the assembled body) and a sibling
-`.standards-version` next to wherever it runs. Commit both.
+`CODING_STANDARDS.md` (a generated banner + the assembled body), one
+`CODING_STANDARDS.<name>.md` per reference, and a sibling `.standards-version` next to
+wherever it runs. Commit them all. A reference a later sync no longer names is removed.
 
 - **`standards:sync`** fetches the core, your profiles and `VERSION` at the canonical
   `main` HEAD, pins the newest commit that touched any of them, and rewrites the
@@ -79,8 +98,8 @@ Then run `pnpm standards:sync` (or `node scripts/standards-sync.mjs`). It writes
   never create false diffs. The volatile `syncedAt` lives only in
   `.standards-version`.
 - **`standards:check`** (network-free, for CI) recomputes the hash of the vendored
-  body and of each local profile, and fails if the file was hand-edited or a local
-  profile changed without a re-sync.
+  body, of each reference file, and of each local profile, and fails if a vendored
+  file was hand-edited or is missing, or a local profile changed without a re-sync.
 
 The runner needs **no dependencies** and **no auth**: it uses the `gh` CLI when one is
 installed and authenticated (higher rate limit), and otherwise falls back to plain
@@ -95,24 +114,30 @@ local checkout of this repo.
 ## Changing the standard
 
 1. On a branch, edit [`standard/core.md`](standard/core.md) for a rule every stack
-   follows, or a file in [`standard/profiles/`](standard/profiles) for one stack.
-2. Run `node scripts/build.mjs` to rebuild the root `CODING_STANDARDS.md`. CI runs
-   `node scripts/build.mjs --check`, which fails when the root file is stale or a
-   profile fills a slot the core doesn't have.
+   follows, a file in [`standard/profiles/`](standard/profiles) for one stack, or a
+   file in [`standard/references/`](standard/references) for one shared technology.
+2. Run `node scripts/build.mjs` to rebuild the root `CODING_STANDARDS.md` and the
+   `CODING_STANDARDS.<name>.md` files of the references `tanstack-start` names. CI
+   runs `node scripts/build.mjs --check`, which fails when a root file is stale, a
+   profile fills a slot the core doesn't have, or a profile names a reference that
+   doesn't exist.
 3. Bump [`VERSION`](VERSION) (semver — see [`CHANGELOG.md`](CHANGELOG.md) for what
    MAJOR/MINOR/PATCH mean) and add a `CHANGELOG.md` entry.
 4. Open a PR and merge it.
 5. Tag the merge commit `v<VERSION>` and push the tag.
 
 Consumers pick the change up on their next `standards:sync`. A profile change reaches
-only the projects that use that profile.
+only the projects that use that profile, and a reference change only the projects
+whose profiles or config name it.
 
 ## Files
 
 ```
 standard/core.md           the rules every stack follows
 standard/profiles/*.md     one file per stack, filling the core's slots
+standard/references/*.md   one file per shared technology, vendored beside the standard
 CODING_STANDARDS.md        build output: core + tanstack-start
+CODING_STANDARDS.*.md      build output: the references tanstack-start names
 VERSION                    semver, bumped on every content change
 CHANGELOG.md               one entry per version
 scripts/standards-sync.mjs the vendored, self-contained sync/check runner

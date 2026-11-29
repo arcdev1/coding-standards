@@ -28,7 +28,7 @@ in this file's prose._
 - [4. Project structure](#4-project-structure)
 - [5. Module organization](#5-module-organization) · [5.1 Function signatures](#51-function-signatures) · [5.2 Return values](#52-return-values)
 - [6. Server / client boundary](#6-server--client-boundary)
-- [7. Data layer](#7-data-layer) · [7.1 Schema and data modeling](#71-schema-and-data-modeling) · [7.2 Data-access modules (repositories)](#72-data-access-modules-repositories) · [7.3 Optimistic locking](#73-optimistic-locking) · [7.4 Migrations](#74-migrations)
+- [7. Data layer](#7-data-layer) · [7.1 Schema and data modeling](#71-schema-and-data-modeling) · [7.2 Data-access modules (repositories)](#72-data-access-modules-repositories) · [7.3 Optimistic locking](#73-optimistic-locking) · [7.4 Migrations](#74-migrations) · [7.5 Round trips and connections](#75-round-trips-and-connections)
 - [8. Domain / service layer and validation](#8-domain--service-layer-and-validation)
 - [9. Errors and middleware](#9-errors-and-middleware)
 - [10. User experience and UI](#10-user-experience-and-ui) · [List reordering](#list-reordering)
@@ -76,6 +76,14 @@ stack rules under each section are specific to it.
 - **Tests:** Vitest (unit and integration), Playwright with playwright-bdd (E2E).
 - **Tooling:** ESLint, Prettier, pnpm.
 
+**Reference files.** The mechanics of a technology several stacks share (a
+database, a data-access library) are too detailed for this file, so each one this
+project uses is vendored beside it, generated from the same canonical source. Open
+one when the change at hand touches that technology:
+
+- [`CODING_STANDARDS.postgres.md`](CODING_STANDARDS.postgres.md): **PostgreSQL.** Connection cost, pool sizing against `max_connections`, poolers (PgBouncer, Azure's built-in one) and their transaction-mode limits, managed identity tokens, transactions, indexes, pagination, and how to measure statements. Read it when a change opens a connection, configures a pool, writes a query, or adds a transaction.
+- [`CODING_STANDARDS.drizzle.md`](CODING_STANDARDS.drizzle.md): **Drizzle ORM on node-postgres.** The pool module, eager loading and joins instead of N+1, batched reads and multi-row writes, partial selects, counts, keyset pages, indexes in the schema, transactions with `context.tx`, concurrency limits, and a statement-counting test, with code for drizzle-orm 0.45 on `pg`. Read it when a change writes a query, a data-access module, a transaction, or the database client.
+
 ## How to use this document
 
 - **Writing code:** read [§0](#0-first-principle-idiomatic-stack-first) and the
@@ -87,7 +95,8 @@ stack rules under each section are specific to it.
   | a transport edge (server function, handler, command)    | §5.1, §6, §8, §9        |
   | a service, rule, or validator                           | §5, §8, §11             |
   | the schema or a migration                               | §7.1, §7.4              |
-  | a data-access module                                    | §7.2, §7.3              |
+  | a data-access module                                    | §7.2, §7.3, §7.5        |
+  | a query, a transaction, a pool, or a route's data loads | §7.5 + reference files  |
   | a test                                                  | §11, §11.1              |
   | CI, a deploy pipeline, or a secret                      | §12, §12.1              |
   | anything                                                | §0, §2, §12, §14        |
@@ -846,6 +855,152 @@ snapshot. For SQL the schema DSL can't express, generate an empty, tracked migra
 with `pnpm db:generate --custom`. Go through the package scripts (`db:generate`,
 `db:migrate`, `db:push`, `db:studio`, …), never the bare CLI, `pnpm exec`, or
 `pnpm dlx`.
+
+### 7.5 Round trips and connections
+
+What a user waits for is mostly round trips made one after another, not server CPU.
+Each sequential hop (the browser to the server, the server to the database, the
+server to a third party) adds its whole latency, and the hops multiply: in one app,
+four sequential guard calls per navigation, fourteen overhead statements around
+each read, and a pool that reconnected after ten seconds idle made every press feel
+slow on a database server that never passed 25 % CPU. These rules keep a user action to few, chunky calls over warm
+connections. The mechanics of a specific database and data-access library are in
+the reference files listed under
+[The stack these standards assume](#the-stack-these-standards-assume).
+
+- **Every user action has a round-trip budget, and a test holds it.** A navigation
+  or a press makes **one level** of server calls: every call it needs starts at
+  once, and none waits on another's result. A call that needs another's output is
+  merged with it into one server call, and a write returns what the screen shows
+  after it, so no re-read follows it. On the server, the number of statements a request issues is a constant that does not grow
+  with the rows it touches. Each repository names its representative requests (the
+  main read and the main write of each feature) and an integration test asserts each
+  one's statement count, counted at the driver, so an N+1 or an extra transaction
+  fails a test instead of reaching users. Why: a budget nobody measures is not kept,
+  and a statement count is deterministic where a timing is not
+  ([§11](#11-testing)).
+- **Independent awaits start together.** Two calls where neither needs the other's
+  result are issued concurrently, or merged into one call, never awaited one after
+  the other. This holds for client-to-server calls, statements outside a
+  transaction, and calls to other services alike. Inside one transaction the
+  statements share one connection and run in turn, so there the fix is fewer
+  statements, not concurrency. Why: sequential independent calls cost the sum of
+  their latencies where concurrent ones cost the slowest.
+- **A layout or guard gets what it needs from one call.** A check that several
+  facts gate (signed in, second factor enrolled, account active, terms accepted) is
+  answered by one server call that returns them together, and a check the server
+  already enforces on every call it serves is not repeated by the client as a call
+  of its own. Why: a chatty interface pays a round trip per fact; a chunky one pays
+  one per screen.
+- **No query in a loop.** Related rows load in the same statement (a join, or the
+  data-access library's eager load that compiles to one), or in one batched query by
+  key (`WHERE id = ANY($1)`) mapped in memory. Many rows are written by one
+  multi-row statement or a set-based update, never one statement per row. Why: a
+  statement per row makes the request's cost grow with the data, the N+1 shape.
+- **The database filters, sorts, counts, and pages; the app reads only what it
+  shows.** A predicate, a sort, a count, or an existence check runs in SQL, never as
+  a fetch-all followed by filtering in app code. A query selects the columns its
+  caller uses, not every column of a wide table. Why: rows fetched and discarded
+  cost transfer, memory, and time on both ends.
+- **Every list query is bounded.** A query that returns a list carries a limit. A
+  list a person pages through uses keyset pagination (`WHERE (sort_key, id) >
+  ($last_key, $last_id) ORDER BY sort_key, id LIMIT n`) on an indexed, unique
+  ordering; an offset is fine only for a short list that stays short. Why: an
+  unbounded query is fast until the table grows, and the database still computes
+  every row an offset skips.
+- **Every predicate a frequent query filters, joins, or sorts on has an index,**
+  foreign-key columns included, and the plan is checked on realistic data before a
+  new query on a large or growing table merges. Why: a missing index is invisible on
+  a hundred rows and a sequential scan at a million.
+- **One transaction per unit of work, not per helper.** The checks a request runs
+  (the tenant gate, a rate-limit spend) and the work they guard share the request's
+  transaction when they must be consistent with it, through the enlist-or-open
+  `context.tx` of [§7.2](#72-data-access-modules-repositories); a helper never opens
+  a transaction of its own around one statement. A read that needs no consistency
+  across statements runs without an explicit transaction. Why: each `BEGIN` and
+  `COMMIT` is a round trip, and a chain of short transactions loses the atomicity a
+  single one would give.
+- **No network I/O inside a database transaction.** Mail, HTTP calls to other
+  services, PDF rendering, object storage, and queue publishes run after the
+  transaction commits, never between `BEGIN` and `COMMIT`. A side effect that must
+  happen exactly when the write commits is recorded as an outbox row inside the
+  transaction and sent from that row afterwards. Why: an open transaction holds a
+  pooled connection and its row locks for as long as the remote call takes, and a
+  rollback cannot unsend an email.
+- **Work the user does not wait on runs after the response.** An email, a webhook,
+  a best-effort audit row, or a cache warm-up is handed to the app's after-response
+  queue (the one register a test can drain, [§11](#11-testing)) or a job, and the
+  response returns once the request's own write commits. Work whose failure must fail
+  the action (a fail-closed audit row, a payment capture) stays on the request path,
+  and the action says so in a comment. A send that fails after the response surfaces
+  where someone can act on it (a status the user or an operator sees, a retry
+  queue), never only in a log. Why: the user pays for every millisecond the request
+  holds them, and most side effects need not be part of it.
+- **Connections are pooled and kept warm.**
+  - **One pool per process per database role,** created once at module load and
+    shared, never a connection or a pool per request. A second pool exists only for
+    a separate role or a separate budget (an audit writer), and counts against the
+    same server limit.
+  - **The pool budget is written down.** The sum over every process that connects
+    (replicas, times pools, times each pool's maximum, plus migrations, jobs, and
+    admin sessions) stays below the server's connection limit, net of its reserved
+    slots, and the arithmetic lives in the repository's operations notes next to the
+    numbers it uses. Why: a scale-out that exceeds the limit fails new connections
+    under load, the worst moment to find out.
+  - **Idle connections outlive a person's think time.** The pool's idle timeout is
+    minutes, not seconds, so a person who reads a screen for a minute returns to a
+    warm connection, and TCP keepalive is on so the network path does not drop an
+    idle connection silently. Where the pool supports a floor, it keeps at least one
+    connection open. Why: a new connection costs a TCP and TLS handshake, an
+    authentication exchange (a token round trip, on a managed cloud identity), and a
+    new server process, which is tens to hundreds of milliseconds on the next press.
+  - **Waiting for a connection has a deadline.** Acquiring a connection times out
+    in seconds and fails with an error, never waits forever, and a statement has a
+    server-side timeout. Why: an exhausted pool should fail fast and visibly, not
+    hang every request behind it.
+  - **Behind a transaction-mode pooler, nothing outlives a transaction.** Session
+    settings are set per transaction (`SET LOCAL`, or the transaction-local form of
+    the setting function), no session-level lock or listener is held, and prepared
+    statements are used only where the pooler supports them. Why: the pooler hands
+    the next transaction a different server connection, so session state leaks to
+    another request or vanishes.
+- **Production records the shape of each request.** Each request logs its
+  duration, the server function or route it served, and the number of statements
+  it issued, and the database keeps a slow-statement log, so a regression in the
+  budget shows in production data and not only in a user's complaint. Why: without
+  per-request numbers a slow app can only be diagnosed by rebuilding it locally.
+
+Mechanics: [`CODING_STANDARDS.drizzle.md`](CODING_STANDARDS.drizzle.md) for the pool
+module, queries, transactions, and the statement-counting test, and
+[`CODING_STANDARDS.postgres.md`](CODING_STANDARDS.postgres.md) for the connection
+budget and the pooler.
+
+- **`beforeLoad` is serial; `loader` is parallel.** TanStack Router runs each matched
+  route's `beforeLoad` in turn, parent first, on every navigation, and starts the
+  loaders together only after the last one finishes. A layout's `beforeLoad` makes at
+  most **one** server call, a guard function that returns every fact the guard needs
+  (session, second factor, account state, terms owed) in one response, read through
+  `queryClient.ensureQueryData` with a `staleTime`, so a navigation inside the layout
+  reuses it instead of calling again. A fact every server function already checks on
+  the server is not re-checked by the client: the call fails with its app error and
+  the auth interrupt redirects ([§9](#9-errors-and-middleware)).
+- **A route's loader prefetches everything its component reads.** The loader starts
+  every query of the screen together (`Promise.all` over `ensureQueryData`) and the
+  component reads them with `useSuspenseQuery`, so no query starts after render and
+  no second level appears. A query that needs another's result moves into the server
+  function that produces the first, so the pair is one call.
+- **Each server function call is one HTTP request.** Several reads that each repeat
+  the same per-call overhead (a gate transaction, a rate-limit spend, an audit row)
+  are one server function returning the screen's data together, which pays the
+  overhead once.
+- **The after-response register is `afterResponse(work)`** (in `src/lib/`): it starts
+  the work without awaiting it, logs a failure with the request's id, and is the
+  register a test drains ([§11](#11-testing)). Mail, webhooks, and best-effort audit
+  rows go through it, after the request's transaction commits.
+- **Request shape is logged by global middleware** in `src/start.ts`: a request
+  middleware records each request's duration, a function middleware names the server
+  function, and the Drizzle logger counts statements into an `AsyncLocalStorage`
+  store the middleware opens.
 
 ---
 
@@ -1689,19 +1844,27 @@ agent attention on the rest.
    the named script; the generated SQL and its metadata are committed but not
    hand-edited; raw SQL only through a tracked custom migration
    ([§7.4](#74-migrations)).
-8. **Errors?** Expected failures that end the request are app error codes, always
+8. **Round trips within budget?** A user action makes one level of server calls,
+   independent awaits start together, no query runs in a loop, every list is
+   bounded, a new predicate has an index, one transaction covers the unit of work
+   with no network call inside it, work the user does not wait on runs after the
+   response, and a representative request's statement count is asserted in a test.
+   A pool change keeps one pool per process, an idle timeout in minutes, keepalive
+   on, and the written connection budget
+   ([§7.5](#75-round-trips-and-connections)).
+9. **Errors?** Expected failures that end the request are app error codes, always
    4xx, with the status set in one place ([§9](#9-errors-and-middleware)). A `Result`
    appears only where the direct caller branches on the failure, and is never
    returned from a transport edge or a data-access module, nor used to abort a
    transaction ([§5.2](#52-return-values)).
-9. **Validation home?** A lenient pure validator shared with the form; cleaning and
-   normalization owned by the service; owner from context, not payload
-   ([§8](#8-domain--service-layer-and-validation)).
-10. **Module order, signatures & returns?** Doc comment, then exports, then helpers
+10. **Validation home?** A lenient pure validator shared with the form; cleaning and
+    normalization owned by the service; owner from context, not payload
+    ([§8](#8-domain--service-layer-and-validation)).
+11. **Module order, signatures & returns?** Doc comment, then exports, then helpers
     stepping down; the named-argument form for any multi-argument function you
     write, deferring to framework-owned signatures; a named object for a multi-value
     return, never a tuple ([§5](#5-module-organization)).
-11. **Tests at the right seam?** Behavior through the exported API against an
+12. **Tests at the right seam?** Behavior through the exported API against an
     isolated test database, not internals, and every new test fails with the
     behavior it names broken: none asserts its own mock, computes its expectation
     with the code under test, or repeats another test. A tier the run skipped says so
@@ -1711,7 +1874,7 @@ agent attention on the rest.
     change imports a clock, a random source, or a transport that `context` should
     supply ([§8](#8-domain--service-layer-and-validation),
     [§11](#11-testing)).
-12. **Behavior covered end to end?** Every user-observable behavior the diff adds,
+13. **Behavior covered end to end?** Every user-observable behavior the diff adds,
     changes, or fixes appears in a `.feature` scenario written in domain language.
     Removed behavior has had its scenarios deleted, no scenario is skipped, only
     unbuilt behavior carries `@pending`, and the full `test:e2e` suite passes
@@ -1721,7 +1884,7 @@ agent attention on the rest.
     unit or integration test that asserts the sentence shown, and every `Then` would
     fail with the feature removed
     ([§11.1](#111-end-to-end-coverage)).
-13. **CI and secrets?** No secret reaches the CI that runs pull-request checks, no
+14. **CI and secrets?** No secret reaches the CI that runs pull-request checks, no
     report-only work runs on a pull request, no path filter starts a required check,
     the full `test:e2e` runs once per merge (or once per promotion, where the trunk
     deploys nothing to users) behind the one check that branch protection requires,
@@ -1729,12 +1892,12 @@ agent attention on the rest.
     label runs nothing, and the trunk fills the caches. A new deploy secret sits in a
     store with a branch check and is read only by the branch that deploys
     ([§12.1](#121-continuous-integration-and-deploys)).
-14. **TanStack specifics?** Secret-holding leaf modules carry Start's `server-only`
+15. **TanStack specifics?** Secret-holding leaf modules carry Start's `server-only`
    marker, and no new barrel merges a server/client pair
    ([§6](#6-server--client-boundary)); hoisted helpers written as `function`
    declarations ([§5](#5-module-organization)); the error status set by the
    function middleware ([§9](#9-errors-and-middleware)); migrations through
    `db:generate` and `db:migrate`, custom SQL only via `db:generate --custom`
    ([§7.4](#74-migrations)).
-15. **Smell pass** — walk [§13](#13-code-smell-baseline) and flag findings as
+16. **Smell pass** — walk [§13](#13-code-smell-baseline) and flag findings as
     judgement calls, not hard violations.

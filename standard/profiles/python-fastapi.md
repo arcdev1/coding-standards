@@ -2,6 +2,7 @@
 name: python-fastapi
 title: Python on FastAPI
 summary: A Python HTTP backend on FastAPI and PostgreSQL (psycopg 3), with pydantic, a Drizzle-owned schema, pytest, ruff, pyright and uv. Usually the server half of an app whose UI is a separate frontend.
+references: postgres
 ---
 
 <!-- slot: stack -->
@@ -167,6 +168,31 @@ The Drizzle package in `db/` owns the schema, so the core rule applies as writte
 its scripts (`pnpm --dir db generate`, `pnpm --dir db migrate`). Python issues no DDL. Drizzle
 Kit generates no down migrations, and a hand-written one breaks the rule above, so a
 rollback is a new generated forward migration.
+<!-- /slot -->
+<!-- slot: 7.5 -->
+PostgreSQL mechanics: [`CODING_STANDARDS.postgres.md`](CODING_STANDARDS.postgres.md).
+
+- **One `psycopg_pool.ConnectionPool` per process,** in `app/core/db.py`, opened in the
+  FastAPI lifespan (`open=False`, then `pool.open()` and `pool.wait()`, so a bad
+  configuration fails at boot) and closed there. psycopg_pool's defaults already keep
+  connections warm (`min_size=4`, `max_idle=600` s, `max_lifetime=3600` s); set
+  `max_size` from the connection budget, `timeout` to a few seconds (default 30), and
+  `check=ConnectionPool.check_connection`, since the pool does not test a connection
+  before handing it out.
+- **TCP keepalive through the conninfo:** `keepalives=1 keepalives_idle=60
+  keepalives_interval=10`, under the 4-minute idle drop of cloud network paths.
+- **Behind a transaction-mode pooler,** set `prepare_threshold=None`, unless the pooler
+  is PgBouncer 1.22 or later with `max_prepared_statements` above 0 and libpq is 17 or
+  later.
+- **Independent statements in one transaction can share a round trip** with
+  `with conn.pipeline():` (psycopg 3.1+, libpq 14+); merging them into one statement
+  comes first.
+- **After-response work** that may be lost with the process (a notification email) is a
+  `BackgroundTasks` task, which FastAPI runs after sending the response. Work that must
+  not be lost goes through an outbox row written in the request's transaction.
+- **The statement-count test** sets a counting `Cursor` subclass as the test pool's
+  connections' `cursor_factory` (psycopg has no built-in counter), and asserts the count
+  of each representative request.
 <!-- /slot -->
 
 <!-- slot: 8 -->

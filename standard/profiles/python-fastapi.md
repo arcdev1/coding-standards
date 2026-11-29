@@ -87,7 +87,7 @@ Slices are packages under `app/`, on a thin core. The module suffix names the la
 
 <!-- slot: 5 -->
 Python resolves a global name when the line reading it runs, and a function body runs at
-call time, so a helper may sit below its caller. Every module opens with a docstring.
+call time, so a helper may sit below its caller.
 
 - **Names read at import time go above their first use.** That covers a constant another
   top-level statement reads, a default argument value, a decorator argument, a base class,

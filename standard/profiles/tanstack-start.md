@@ -217,12 +217,8 @@ The fixed homes for cross-cutting code:
 TypeScript hoists `function` declarations, so definition order is a free choice:
 
 ```ts
-/**
- * Domain service for the `order` aggregate. Owns the rules the data layer can't
- * express and stamps the owner from the caller's context. Server-only.
- */
 export async function placeOrder(opts: PlaceOrderOptions) {
-  const clean = cleanOrder(opts.input) // ↓ defined below its caller
+  const clean = cleanOrder(opts.input)
   return insertOrder({ context: opts.context, query: { input: clean } })
 }
 
@@ -264,8 +260,8 @@ The framework-owned signatures on this stack:
 
   ```ts
   export const placeOrderFn = createServerFn({ method: 'POST' })
-    .validator(orderCreateSchema) //          input arrives as `data`
-    .handler(({ data, context }) => //         the framework's shape, not ours
+    .validator(orderCreateSchema)
+    .handler(({ data, context }) =>
       placeOrder({ context, input: data }),
     )
   ```
@@ -291,7 +287,6 @@ Zod's `safeParse` is the model for a `Result`. Define the type once, client-safe
 in `src/lib/result.ts`:
 
 ```ts
-/** The outcome of a function whose failures are branches its caller handles. Client-safe. */
 export type Result<T, E extends { code: string }> =
   | { ok: true; value: T }
   | { ok: false; error: E }
@@ -400,7 +395,7 @@ single writes and `inTransaction(context, work)` for writers. A by-id lookup use
 type OwnerScope = { kind: 'owner'; ownerId: string } | { kind: 'all' }
 
 export function findByEmail(opts: {
-  context: { scope: OwnerScope; tx?: Transaction } // scope is required
+  context: { scope: OwnerScope; tx?: Transaction }
   query: { email: string }
 }) {
   /* … WHERE email = :email AND <owner-scope clause> */
@@ -483,7 +478,7 @@ The shared schema is Zod, with **no `.transform()`**, so the one schema drops in
 both the server-function validator and the form's `validators`:
 
 ```ts
-// No transform → input type = output type. The service still owns canonicalization.
+// The service still owns canonicalization.
 const email = z
   .string()
   .refine(
@@ -512,9 +507,9 @@ export type ErrorCode =
   | 'UNKNOWN' // no more specific reason — the 422 catch-all
   | 'VALIDATION' // well-formed input that breaks a domain rule
   | 'NOT_FOUND'
-  | 'NOT_AUTHENTICATED' // no valid session
+  | 'NOT_AUTHENTICATED'
   | 'FORBIDDEN' // authenticated, but the role lacks the permission
-  | 'CONFLICT' // the write conflicts with existing state
+  | 'CONFLICT'
 
 export class AppError extends Error {
   readonly code: ErrorCode

@@ -122,7 +122,7 @@ an offline device or a refused request is an ordinary branch for its controller.
 
 <!-- slot: 6 -->
 The server-only rule above binds the optional server tier. The client has four rings, each
-with a hard rule about what it may touch, and every module's doc comment names its ring.
+with a hard rule about what it may touch.
 
 **1. The pure core (`src/domain/`).** No DOM, no Dexie, no React, no `import.meta.env`, and
 no import from another `src/` folder. Its one platform API is Web Crypto, present in
@@ -184,7 +184,7 @@ writes Dexie, so every write rule lives in one file and one search finds every w
 ```ts
 export async function renameProject(opts: { id: string; name: string }) {
   await db.transaction('rw', db.projects, async () => {
-    const project = await db.projects.get(opts.id) // re-read inside the transaction
+    const project = await db.projects.get(opts.id)
     if (!project) throw new AppError('NOT_FOUND', PROJECT_MISSING_MESSAGE)
     await db.projects.put(stampUpdated({ ...project, name: cleanName(opts.name) }))
   })

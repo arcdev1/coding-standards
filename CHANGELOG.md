@@ -7,6 +7,22 @@ change, with the commit tagged `v<version>`. `MAJOR` = a rule changed or was rem
 in a way that could fail existing code review; `MINOR` = a rule added; `PATCH` =
 wording, examples, or typo fixes with no change in what passes.
 
+## 4.5.0 — 2026-11-29
+
+- Core §5.3 (new), §5, §14: comments. A comment carries only what the code cannot
+  say; one a reader could deduce from the code is never written and is deleted when
+  found; a comment that would justify breaking a rule waits until no compliant
+  solution exists; a comment excusing bad code prompts a fix that lets it be deleted.
+  A module doc comment is optional, written only where the module's name, place, and
+  exports leave its purpose unclear, after a rename or restructure is considered. §5
+  no longer requires a module to open with a doc comment, and checklist item 11 checks
+  comments.
+- Profiles: Python drops the mandatory module docstring; Rust drops the mandatory `//!`
+  and `///` comments; Kotlin's file KDoc is written only where §5.3 calls for one;
+  Capacitor's module doc comment no longer names its ring. Examples in the
+  `tanstack-start`, `kotlin-spring`, and `capacitor-pwa` profiles and the `drizzle`
+  reference lose the comments that restated their code.
+
 ## 4.4.0 — 2026-11-29
 
 - Core §7.5 (new), §14: round trips and connections. A user action makes one level of

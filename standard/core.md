@@ -201,13 +201,11 @@ at runtime means one is misfiled.
 **Read top-down: exports first, helpers beneath, leaves last.** Choose the order
 that puts a module's purpose before its mechanism.
 
-A module opens with its doc comment, then its **exported entry points, highest
-level first**, then each helper **directly beneath the function that first calls
+A module opens with its **exported entry points, highest level first**, then each
+helper **directly beneath the function that first calls
 it**, down to leaf helpers at the foot. A reader moving top to bottom meets what
 the module does before how it does it.
 
-- **Every module opens with a doc comment** stating what it does, and — for a
-  server-only module — its boundary.
 - **Scope.** This governs modules that carry logic (service, data-access, and
   library layers). UI component files keep their framework's component-first idiom,
   which is already top-down. Test files are exempt.
@@ -298,6 +296,28 @@ and throwing everywhere else keeps the app on the error path that its framework 
 the error mapping already handle.
 
 <!-- profile: 5.2 -->
+
+### 5.3 Comments
+
+**A comment carries what the code cannot say:** a fact from outside it (a library
+default, a platform limit), the reason an obvious alternative fails, or a constraint
+the types do not show. Comments are current-state
+([above](#how-this-standard-relates-to-a-projects-own-docs)).
+
+- **Never write a comment a reader could deduce from the code, and delete one you
+  find.** Why: it doubles the reading, nothing checks it, and it goes stale with the
+  next change to the code it restates.
+- **Before writing a comment that justifies breaking a rule or deviating from this
+  standard, look for a solution that complies.** Why: a compliant solution needs no
+  comment, and the justification keeps the deviation in the code.
+- **A comment that excuses bad code is a prompt to fix the code.** Bring the code in
+  line so the comment can be deleted. Why: the excuse records a known defect and
+  leaves it in place.
+- **A module doc comment is optional.** Write one only where the module's name, place,
+  and exports leave unclear what it does, and first consider whether a rename or a
+  restructure would make it clear. Why: a module that needs a paragraph to explain it
+  is often misnamed or does two things ([§13](#13-code-smell-baseline), Mysterious
+  Name, Divergent Change), and a rename clears up every call site as well.
 
 ---
 
@@ -1279,10 +1299,12 @@ agent attention on the rest.
 10. **Validation home?** A lenient pure validator shared with the form; cleaning and
     normalization owned by the service; owner from context, not payload
     ([§8](#8-domain--service-layer-and-validation)).
-11. **Module order, signatures & returns?** Doc comment, then exports, then helpers
+11. **Module order, signatures, returns & comments?** Exports first, then helpers
     stepping down; the named-argument form for any multi-argument function you
     write, deferring to framework-owned signatures; a named object for a multi-value
-    return, never a tuple ([§5](#5-module-organization)).
+    return, never a tuple; no comment the code already says, and no comment excusing
+    code the change could fix ([§5](#5-module-organization),
+    [§5.3](#53-comments)).
 12. **Tests at the right seam?** Behavior through the exported API against an
     isolated test database, not internals, and every new test fails with the
     behavior it names broken: none asserts its own mock, computes its expectation

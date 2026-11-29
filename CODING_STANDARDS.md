@@ -26,7 +26,7 @@ in this file's prose._
 - [2. Formatting, lint, and types (automated)](#2-formatting-lint-and-types-automated)
 - [3. Naming](#3-naming)
 - [4. Project structure](#4-project-structure)
-- [5. Module organization](#5-module-organization) · [5.1 Function signatures](#51-function-signatures) · [5.2 Return values](#52-return-values)
+- [5. Module organization](#5-module-organization) · [5.1 Function signatures](#51-function-signatures) · [5.2 Return values](#52-return-values) · [5.3 Comments](#53-comments)
 - [6. Server / client boundary](#6-server--client-boundary)
 - [7. Data layer](#7-data-layer) · [7.1 Schema and data modeling](#71-schema-and-data-modeling) · [7.2 Data-access modules (repositories)](#72-data-access-modules-repositories) · [7.3 Optimistic locking](#73-optimistic-locking) · [7.4 Migrations](#74-migrations) · [7.5 Round trips and connections](#75-round-trips-and-connections)
 - [8. Domain / service layer and validation](#8-domain--service-layer-and-validation)
@@ -403,13 +403,11 @@ The fixed homes for cross-cutting code:
 **Read top-down: exports first, helpers beneath, leaves last.** Choose the order
 that puts a module's purpose before its mechanism.
 
-A module opens with its doc comment, then its **exported entry points, highest
-level first**, then each helper **directly beneath the function that first calls
+A module opens with its **exported entry points, highest level first**, then each
+helper **directly beneath the function that first calls
 it**, down to leaf helpers at the foot. A reader moving top to bottom meets what
 the module does before how it does it.
 
-- **Every module opens with a doc comment** stating what it does, and — for a
-  server-only module — its boundary.
 - **Scope.** This governs modules that carry logic (service, data-access, and
   library layers). UI component files keep their framework's component-first idiom,
   which is already top-down. Test files are exempt.
@@ -417,12 +415,8 @@ the module does before how it does it.
 TypeScript hoists `function` declarations, so definition order is a free choice:
 
 ```ts
-/**
- * Domain service for the `order` aggregate. Owns the rules the data layer can't
- * express and stamps the owner from the caller's context. Server-only.
- */
 export async function placeOrder(opts: PlaceOrderOptions) {
-  const clean = cleanOrder(opts.input) // ↓ defined below its caller
+  const clean = cleanOrder(opts.input)
   return insertOrder({ context: opts.context, query: { input: clean } })
 }
 
@@ -491,8 +485,8 @@ The framework-owned signatures on this stack:
 
   ```ts
   export const placeOrderFn = createServerFn({ method: 'POST' })
-    .validator(orderCreateSchema) //          input arrives as `data`
-    .handler(({ data, context }) => //         the framework's shape, not ours
+    .validator(orderCreateSchema)
+    .handler(({ data, context }) =>
       placeOrder({ context, input: data }),
     )
   ```
@@ -568,7 +562,6 @@ Zod's `safeParse` is the model for a `Result`. Define the type once, client-safe
 in `src/lib/result.ts`:
 
 ```ts
-/** The outcome of a function whose failures are branches its caller handles. Client-safe. */
 export type Result<T, E extends { code: string }> =
   | { ok: true; value: T }
   | { ok: false; error: E }
@@ -613,6 +606,28 @@ Why the edge rules bite here: TanStack Query caches a server function's
 `{ ok: false }` as a successful response, the router's `errorComponent` never sees
 it, and the [§9](#9-errors-and-middleware) middleware maps no status; Drizzle rolls
 back only when the `inTransaction` callback throws.
+
+### 5.3 Comments
+
+**A comment carries what the code cannot say:** a fact from outside it (a library
+default, a platform limit), the reason an obvious alternative fails, or a constraint
+the types do not show. Comments are current-state
+([above](#how-this-standard-relates-to-a-projects-own-docs)).
+
+- **Never write a comment a reader could deduce from the code, and delete one you
+  find.** Why: it doubles the reading, nothing checks it, and it goes stale with the
+  next change to the code it restates.
+- **Before writing a comment that justifies breaking a rule or deviating from this
+  standard, look for a solution that complies.** Why: a compliant solution needs no
+  comment, and the justification keeps the deviation in the code.
+- **A comment that excuses bad code is a prompt to fix the code.** Bring the code in
+  line so the comment can be deleted. Why: the excuse records a known defect and
+  leaves it in place.
+- **A module doc comment is optional.** Write one only where the module's name, place,
+  and exports leave unclear what it does, and first consider whether a rename or a
+  restructure would make it clear. Why: a module that needs a paragraph to explain it
+  is often misnamed or does two things ([§13](#13-code-smell-baseline), Mysterious
+  Name, Divergent Change), and a rename clears up every call site as well.
 
 ---
 
@@ -766,7 +781,7 @@ single writes and `inTransaction(context, work)` for writers. A by-id lookup use
 type OwnerScope = { kind: 'owner'; ownerId: string } | { kind: 'all' }
 
 export function findByEmail(opts: {
-  context: { scope: OwnerScope; tx?: Transaction } // scope is required
+  context: { scope: OwnerScope; tx?: Transaction }
   query: { email: string }
 }) {
   /* … WHERE email = :email AND <owner-scope clause> */
@@ -1081,7 +1096,7 @@ The shared schema is Zod, with **no `.transform()`**, so the one schema drops in
 both the server-function validator and the form's `validators`:
 
 ```ts
-// No transform → input type = output type. The service still owns canonicalization.
+// The service still owns canonicalization.
 const email = z
   .string()
   .refine(
@@ -1154,9 +1169,9 @@ export type ErrorCode =
   | 'UNKNOWN' // no more specific reason — the 422 catch-all
   | 'VALIDATION' // well-formed input that breaks a domain rule
   | 'NOT_FOUND'
-  | 'NOT_AUTHENTICATED' // no valid session
+  | 'NOT_AUTHENTICATED'
   | 'FORBIDDEN' // authenticated, but the role lacks the permission
-  | 'CONFLICT' // the write conflicts with existing state
+  | 'CONFLICT'
 
 export class AppError extends Error {
   readonly code: ErrorCode
@@ -1844,10 +1859,12 @@ agent attention on the rest.
 10. **Validation home?** A lenient pure validator shared with the form; cleaning and
     normalization owned by the service; owner from context, not payload
     ([§8](#8-domain--service-layer-and-validation)).
-11. **Module order, signatures & returns?** Doc comment, then exports, then helpers
+11. **Module order, signatures, returns & comments?** Exports first, then helpers
     stepping down; the named-argument form for any multi-argument function you
     write, deferring to framework-owned signatures; a named object for a multi-value
-    return, never a tuple ([§5](#5-module-organization)).
+    return, never a tuple; no comment the code already says, and no comment excusing
+    code the change could fix ([§5](#5-module-organization),
+    [§5.3](#53-comments)).
 12. **Tests at the right seam?** Behavior through the exported API against an
     isolated test database, not internals, and every new test fails with the
     behavior it names broken: none asserts its own mock, computes its expectation

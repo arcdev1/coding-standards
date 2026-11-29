@@ -94,8 +94,8 @@ A slice is a package under the root, and the file name says the layer:
 <!-- /slot -->
 
 <!-- slot: 5 -->
-- **The KDoc on a file's primary declaration is its doc comment.** It cites the ADR that
-  decided the type's shape, when one exists.
+- **A module doc comment, where [§5.3](#53-comments) calls for one, is the KDoc on the
+  file's primary declaration.**
 - **Members follow Kotlin's class layout.** Activate detekt's `ClassOrdering` to enforce it:
   properties and `init` blocks, secondary constructors, functions, then the companion
   object, so constants come last. Each private helper sits beneath its first caller.
@@ -129,7 +129,6 @@ declaration order, so reordering two properties of one type swaps them silently.
 and the caller narrows it with an exhaustive `when`.
 
 ```kotlin
-/** The outcome of a function whose failures are branches its caller handles. */
 sealed interface Result<out T, out E : Failure> {
     data class Ok<out T>(val value: T) : Result<T, Nothing>
     data class Err<out E : Failure>(val error: E) : Result<Nothing, E>

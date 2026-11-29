@@ -131,7 +131,7 @@ children for all of them in **one** query by key and group in memory:
 const lines = await db
   .select()
   .from(orderLine)
-  .where(inArray(orderLine.orderId, orderIds)) // one statement for every order
+  .where(inArray(orderLine.orderId, orderIds))
 const byOrder = Map.groupBy(lines, (l) => l.orderId)
 ```
 
@@ -255,12 +255,11 @@ An index on a populated table is built `CONCURRENTLY` in a tracked custom migrat
 
   ```ts
   export async function placeOrder({ context, input }: PlaceOrderArgs) {
-    // Enlists in a caller's context.tx, or opens the one transaction.
     const opened = !context.tx
     const placed = await inTransaction(context, async (tx) => {
       const ctx = { ...context, tx }
-      await assertAccountActive(ctx)          // runs on tx, opens nothing
-      await spendRateLimit(ctx, 'place-order') // runs on tx, opens nothing
+      await assertAccountActive(ctx)
+      await spendRateLimit(ctx, 'place-order')
       return insertOrder({ context: ctx, query: { input } })
     })
     // Only the caller that opened the transaction knows it has committed.

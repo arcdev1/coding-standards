@@ -83,11 +83,10 @@ rustc's naming lints enforce Rust's conventions (`snake_case`, `UpperCamelCase` 
 <!-- /slot -->
 
 <!-- slot: 5 -->
-**Every module opens with a `//!` comment**, `main.rs` and `src/bin/` files included, and
-every `pub` item has a `///` comment. Then come the `use` lines, the public types and
-functions highest level first, each `impl` beneath its type, each private helper beneath
-its first caller, and `mod tests` last. Rust resolves items in any order, so the order
-serves the reader alone.
+A module opens with its `use` lines, then the public types and functions highest level
+first, each `impl` beneath its type, each private helper beneath its first caller, and
+`mod tests` last. Rust resolves items in any order, so the order serves the reader alone.
+A `//!` or `///` comment is written only where [§5.3](#53-comments) calls for one.
 <!-- /slot -->
 
 <!-- slot: 5.1 -->

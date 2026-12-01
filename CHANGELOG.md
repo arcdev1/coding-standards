@@ -24,7 +24,7 @@ wording, examples, or typo fixes with no change in what passes.
 - Profiles §10.1: TanStack Start maps shadcn's semantic variables through
   `@theme inline` and bans arbitrary values, palette steps, and inline colors in
   components; `/design-system` renders the real components and reads live token
-  values; the four-size check runs in Playwright. The design-system route and the
+  values; the four-view check runs in Playwright. The design-system route and the
   token rule move from §10 to §10.1 and from the profile into the core.
 
 ## 4.5.0 — 2026-11-29

@@ -739,17 +739,17 @@ These rules bind every project that ships a user interface. A design skill or a
 designer sets the visual direction; these rules keep that direction written down,
 checkable in the running app, and owned by a person.
 
-- **Each app gets a direction of its own, taken from its domain and its users.** A
-  model's unprompted default is no direction. Without a design skill, current models
+- **Each app gets a direction of its own, taken from its domain and its users.**
+  Without a design skill, current models
   converge on one look: warm off-white paper, near-black ink, serif headings, and a
   single accent. A design skill run several times on the same app tends to return the
   same metaphor each time. A proposed visual system that matches that default, or
   another app's system, goes back for a new direction.
 - **The project owner judges the design.** The owner accepts or rejects a direction
   and a finished design by looking at it in the running app. A model's score,
-  ranking, or review of a design is input to that decision and never makes it. In the
-  2026 bake-off that set these rules, a blind model jury ranked first the design the
-  owner ranked last.
+  ranking, or review of a design may inform that decision. In the 2026 bake-off that
+  set these rules, a blind model jury scored joint first the design the owner judged
+  worst.
 - **The design system is recorded in `DESIGN.md` at the repository root, in the
   Google Stitch format** ([`google-labs-code/design.md`](https://github.com/google-labs-code/design.md)).
   The YAML front matter holds the tokens (colors, typography, rounded, spacing,
@@ -770,7 +770,7 @@ checkable in the running app, and owned by a person.
   `border`, `destructive`, and the like), never from a literal value or a raw palette
   step. Brand colors enter the system as the values of semantic tokens. Why: a theme
   change or a redesign edits the token definitions and no component.
-- **The author checks the rendered change at four sizes before review**: 1440px and
+- **The author checks the rendered change in four views before review**: 1440px and
   390px wide, each in light and dark. At each one, no page scrolls sideways, no text
   is clipped or overlapped, contrast meets WCAG AA, and the focus ring shows on
   every control. The pull request states that the four were checked and names any
@@ -784,8 +784,8 @@ checkable in the running app, and owned by a person.
   existing one, the author proposes two or three directions that differ in concept,
   typography, and color, each as a short written concept, a token sketch, and one
   representative screen rendered at 1440px. Work waits for the owner's pick. Why: a
-  design skill repeats one metaphor across runs, so a single proposal shows the
-  owner one option however many times it is generated.
+  design skill returns the same metaphor across runs, so the owner gets a real choice
+  only when the directions are required to differ.
 
 <!-- profile: 10.1 -->
 

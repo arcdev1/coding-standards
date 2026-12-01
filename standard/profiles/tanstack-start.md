@@ -579,7 +579,7 @@ export class AppError extends Error {
 - **`/design-system` is a file route** that renders the real components from
   `components/ui/` and reads token values from the CSS variables at run time, so the
   page cannot drift from the code.
-- **Check the four sizes with Playwright**: viewports of 1440×900 and 390×844, each
+- **Check the four views with Playwright**: viewports of 1440×900 and 390×844, each
   with `colorScheme: 'light'` and `'dark'`. Lint the design file with
   `pnpx @google/design.md lint DESIGN.md`.
 <!-- /slot -->

@@ -740,11 +740,11 @@ designer sets the visual direction; these rules keep that direction written down
 checkable in the running app, and owned by a person.
 
 - **Each app gets a direction of its own, taken from its domain and its users.**
-  Without a design skill, current models
-  converge on one look: warm off-white paper, near-black ink, serif headings, and a
-  single accent. A design skill run several times on the same app tends to return the
-  same metaphor each time. A proposed visual system that matches that default, or
-  another app's system, goes back for a new direction.
+  Without a design skill, current models converge on one look: warm off-white paper,
+  near-black ink, serif headings, and a single accent. A design skill run several
+  times on the same app tends to return the same metaphor each time. A proposed
+  visual system that matches that default, or another app's system, goes back for a
+  new direction.
 - **The project owner judges the design.** The owner accepts or rejects a direction
   and a finished design by looking at it in the running app. A model's score,
   ranking, or review of a design may inform that decision. In the 2026 bake-off that

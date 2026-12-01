@@ -1258,12 +1258,17 @@ checkable in the running app, and owned by a person.
   The file passes `@google/design.md lint`. Why: an agent or a designer reads one
   file to learn the system before touching the UI, and a file that matches the code
   can be trusted without opening the stylesheet.
-- **The app presents its system on a public `/design-system` page.** The page shows
-  every token with its name and value (color, type scale, radius, spacing, shadow,
-  motion) and every component the app uses in each of its states (default, hover,
-  focus, disabled, invalid, loading), with the theme toggle. A change that adds a
-  token or a component adds it to the page. Why: one page shows whether the system
-  holds together in both themes, and the owner reviews a direction there.
+- **The app presents its system on a `/design-system` page.** The page shows every
+  token with its name and value (color, type scale, radius, spacing, shadow, motion)
+  and every component the app uses in each of its states (default, hover, focus,
+  disabled, invalid, loading), with the theme toggle. A change that adds a token or a
+  component adds it to the page. Why: one page shows whether the system holds
+  together in both themes, and the owner reviews a direction there.
+- **The `/design-system` page is non-production and proves it.** Development,
+  integration, and preview environments serve it. The route sits behind a flag that
+  every environment except production sets, answers not-found when the flag is
+  absent, and has an HTTP-level test showing that not-found, built like the seeding
+  guard in [§11.1](#111-end-to-end-coverage).
 - **Components read semantic tokens.** A color, radius, shadow, or font in a
   component comes from a named semantic token (`background`, `primary`, `muted`,
   `border`, `destructive`, and the like), never from a literal value or a raw palette
@@ -1278,8 +1283,7 @@ checkable in the running app, and owned by a person.
   or scrolls by itself; an opacity fade may remain. No content depends on an
   animation finishing to become visible or usable
   ([§11.1](#111-end-to-end-coverage) runs the browser suite this way).
-- **Optional, for the owner to accept or drop: propose directions before building a
-  new visual system.** Before the first visual system of an app, or a redesign of an
+- **Propose directions before building a new visual system.** Before the first visual system of an app, or a redesign of an
   existing one, the author proposes two or three directions that differ in concept,
   typography, and color, each as a short written concept, a token sketch, and one
   representative screen rendered at 1440px. Work waits for the owner's pick. Why: a
@@ -1305,7 +1309,10 @@ checkable in the running app, and owned by a person.
   `system`, so there is no flash on load.
 - **`/design-system` is a file route** that renders the real components from
   `components/ui/` and reads token values from the CSS variables at run time, so the
-  page cannot drift from the code.
+  page cannot drift from the code. Its `beforeLoad` reads the server-only flag through
+  a server function and throws `notFound()` when the flag is absent, so production
+  renders the root `notFoundComponent` with a 404 status. A Vitest test requests the
+  route from a server started without the flag and asserts the 404.
 - **Check the four views with Playwright**: viewports of 1440×900 and 390×844, each
   with `colorScheme: 'light'` and `'dark'`. Lint the design file with
   `pnpx @google/design.md lint DESIGN.md`.
@@ -1953,9 +1960,10 @@ agent attention on the rest.
     ([§11.1](#111-end-to-end-coverage)).
 14. **Design system kept?** A UI change reads semantic tokens only, updates
     `DESIGN.md` and the `/design-system` page with any token or component it adds,
-    honors reduced motion, and was checked at 1440px and 390px in light and dark. A
-    new visual system or redesign was accepted by the owner
-    ([§10.1](#101-visual-design)).
+    honors reduced motion, and was checked at 1440px and 390px in light and dark. The
+    `/design-system` page answers not-found without its flag, and a test proves it. A
+    new visual system or redesign was accepted by the owner after choosing from two or
+    three proposed directions ([§10.1](#101-visual-design)).
 15. **CI and secrets?** No secret reaches the CI that runs pull-request checks, no
     report-only work runs on a pull request, no path filter starts a required check,
     the full `test:e2e` runs once per merge (or once per promotion, where the trunk

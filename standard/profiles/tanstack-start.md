@@ -578,7 +578,10 @@ export class AppError extends Error {
   `system`, so there is no flash on load.
 - **`/design-system` is a file route** that renders the real components from
   `components/ui/` and reads token values from the CSS variables at run time, so the
-  page cannot drift from the code.
+  page cannot drift from the code. Its `beforeLoad` reads the server-only flag through
+  a server function and throws `notFound()` when the flag is absent, so production
+  renders the root `notFoundComponent` with a 404 status. A Vitest test requests the
+  route from a server started without the flag and asserts the 404.
 - **Check the four views with Playwright**: viewports of 1440×900 and 390×844, each
   with `colorScheme: 'light'` and `'dark'`. Lint the design file with
   `pnpx @google/design.md lint DESIGN.md`.

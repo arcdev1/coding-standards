@@ -65,7 +65,7 @@ one when the change at hand touches that technology:
 
   | When you change…                                        | Read                    |
   | ------------------------------------------------------- | ----------------------- |
-  | a page, component, or user flow                         | §10, §11.1              |
+  | a page, component, or user flow                         | §10, §10.1, §11.1       |
   | a transport edge (server function, handler, command)    | §5.1, §6, §8, §9        |
   | a service, rule, or validator                           | §5, §8, §11             |
   | the schema or a migration                               | §7.1, §7.4              |
@@ -733,6 +733,66 @@ machine-readable code; one global handler maps the code to an HTTP status.
 
 <!-- profile: 10 -->
 
+### 10.1 Visual design
+
+These rules bind every project that ships a user interface. A design skill or a
+designer sets the visual direction; these rules keep that direction written down,
+checkable in the running app, and owned by a person.
+
+- **Each app gets a direction of its own, taken from its domain and its users.**
+  Without a design skill, current models converge on one look: warm off-white paper,
+  near-black ink, serif headings, and a single accent. A design skill run several
+  times on the same app tends to return the same metaphor each time. A proposed
+  visual system that matches that default, or another app's system, goes back for a
+  new direction.
+- **The project owner judges the design.** The owner accepts or rejects a direction
+  and a finished design by looking at it in the running app. A model's score,
+  ranking, or review of a design may inform that decision. In the 2026 bake-off that
+  set these rules, a blind model jury scored joint first the design the owner judged
+  worst.
+- **The design system is recorded in `DESIGN.md` at the repository root, in the
+  Google Stitch format** ([`google-labs-code/design.md`](https://github.com/google-labs-code/design.md)).
+  The YAML front matter holds the tokens (colors, typography, rounded, spacing,
+  components), and the Markdown body gives the reason for each choice and how the
+  dark theme differs. Every value in the file equals the value the code defines for
+  that token, so a token change edits the code and `DESIGN.md` in the same commit.
+  The file passes `@google/design.md lint`. Why: an agent or a designer reads one
+  file to learn the system before touching the UI, and a file that matches the code
+  can be trusted without opening the stylesheet.
+- **The app presents its system on a `/design-system` page.** The page shows every
+  token with its name and value (color, type scale, radius, spacing, shadow, motion)
+  and every component the app uses in each of its states (default, hover, focus,
+  disabled, invalid, loading), with the theme toggle. A change that adds a token or a
+  component adds it to the page. Why: one page shows whether the system holds
+  together in both themes, and the owner reviews a direction there.
+- **The `/design-system` page is non-production and proves it.** Development,
+  integration, and preview environments serve it. The route sits behind a flag that
+  every environment except production sets, answers not-found when the flag is
+  absent, and has an HTTP-level test showing that not-found, built like the seeding
+  guard in [§11.1](#111-end-to-end-coverage).
+- **Components read semantic tokens.** A color, radius, shadow, or font in a
+  component comes from a named semantic token (`background`, `primary`, `muted`,
+  `border`, `destructive`, and the like), never from a literal value or a raw palette
+  step. Brand colors enter the system as the values of semantic tokens. Why: a theme
+  change or a redesign edits the token definitions and no component.
+- **The author checks the rendered change in four views before review**: 1440px and
+  390px wide, each in light and dark. At each one, no page scrolls sideways, no text
+  is clipped or overlapped, contrast meets WCAG AA, and the focus ring shows on
+  every control. The pull request states that the four were checked and names any
+  defect left for later.
+- **Motion honors `prefers-reduced-motion`.** Under `reduce`, nothing moves, scales,
+  or scrolls by itself; an opacity fade may remain. No content depends on an
+  animation finishing to become visible or usable
+  ([§11.1](#111-end-to-end-coverage) runs the browser suite this way).
+- **Propose directions before building a new visual system.** Before the first visual system of an app, or a redesign of an
+  existing one, the author proposes two or three directions that differ in concept,
+  typography, and color, each as a short written concept, a token sketch, and one
+  representative screen rendered at 1440px. Work waits for the owner's pick. Why: a
+  design skill returns the same metaphor across runs, so the owner gets a real choice
+  only when the directions are required to differ.
+
+<!-- profile: 10.1 -->
+
 ---
 
 ## 11. Testing
@@ -1325,7 +1385,13 @@ agent attention on the rest.
     unit or integration test that asserts the sentence shown, and every `Then` would
     fail with the feature removed
     ([§11.1](#111-end-to-end-coverage)).
-14. **CI and secrets?** No secret reaches the CI that runs pull-request checks, no
+14. **Design system kept?** A UI change reads semantic tokens only, updates
+    `DESIGN.md` and the `/design-system` page with any token or component it adds,
+    honors reduced motion, and was checked at 1440px and 390px in light and dark. The
+    `/design-system` page answers not-found without its flag, and a test proves it. A
+    new visual system or redesign was accepted by the owner after choosing from two or
+    three proposed directions ([§10.1](#101-visual-design)).
+15. **CI and secrets?** No secret reaches the CI that runs pull-request checks, no
     report-only work runs on a pull request, no path filter starts a required check,
     the full `test:e2e` runs once per merge (or once per promotion, where the trunk
     deploys nothing to users) behind the one check that branch protection requires,
@@ -1334,5 +1400,5 @@ agent attention on the rest.
     store with a branch check and is read only by the branch that deploys
     ([§12.1](#121-continuous-integration-and-deploys)).
 <!-- profile: 14 -->
-15. **Smell pass** — walk [§13](#13-code-smell-baseline) and flag findings as
+16. **Smell pass** — walk [§13](#13-code-smell-baseline) and flag findings as
     judgement calls, not hard violations.

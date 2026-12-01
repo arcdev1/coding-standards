@@ -7,6 +7,30 @@ change, with the commit tagged `v<version>`. `MAJOR` = a rule changed or was rem
 in a way that could fail existing code review; `MINOR` = a rule added; `PATCH` =
 wording, examples, or typo fixes with no change in what passes.
 
+## 4.6.0 — 2026-12-01
+
+- Core §10.1 (new), §14: visual design. Each app gets a direction of its own, and a
+  model's unprompted default look (warm paper, serif headings, one accent) or another
+  app's system is sent back. The project owner judges a design in the running app; a
+  model's score or ranking decides nothing. The system is recorded in `DESIGN.md` at
+  the repository root in the Google Stitch format, its values equal to the code's
+  tokens and lint-clean. A `/design-system` page shows every token and every
+  component state in both themes; it is served in every environment except
+  production, where it answers not-found behind a flag that production never sets,
+  and an HTTP-level test proves the not-found. Components read semantic tokens only.
+  The author checks a change at 1440px and 390px in light and dark before review, and
+  motion honors `prefers-reduced-motion`. Before a new visual system or a redesign,
+  the author proposes two or three distinct directions and waits for the owner's
+  pick. Checklist item 14 checks the design system. Raised by the 2026-11-30
+  design-skill bake-off.
+- Profiles §10.1: TanStack Start maps shadcn's semantic variables through
+  `@theme inline` and bans arbitrary values, palette steps, and inline colors in
+  components; `/design-system` renders the real components, reads live token
+  values, and throws `notFound()` without its flag; the four-view check runs in
+  Playwright. The design-system route and the token rule move from §10 to §10.1 and
+  from the profile into the core. The non-production rule replaces the profile's
+  former rule, which asked for a public design-system route.
+
 ## 4.5.0 — 2026-11-29
 
 - Core §5.3 (new), §5, §14: comments. A comment carries only what the code cannot

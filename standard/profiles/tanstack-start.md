@@ -540,18 +540,6 @@ export class AppError extends Error {
 <!-- /slot -->
 
 <!-- slot: 10 -->
-- **Ship a public design-system route.** Carry a `/design-system` route that shows
-  the app's tokens and components live, with the theme toggle, so both themes stay
-  checkable and the component set has one home.
-- **Theme resolves on the server, from a cookie.** Read the light/dark/system
-  choice from a first-party cookie plus the client's color-scheme hint, render the
-  resolved theme server-side, and add a pre-paint script as the fallback for
-  `system`, so there is no flash on load.
-- **Design tokens are CSS variables defined once per theme.** Components and app
-  code read the same variables, so a token change propagates everywhere. Derive
-  presentational values that can be derived (for example, a stable accent color
-  from a hash of a name) rather than storing them.
-
 ### List reordering
 
 - **Array order is the source of truth.** Hold an ordered collection as an array in
@@ -568,6 +556,32 @@ export class AppError extends Error {
 - **Use a maintained, accessible sortable library** (`@dnd-kit/core` +
   `@dnd-kit/sortable` on this stack); don't hand-roll drag state. Scope each
   sortable group to its own drag context so a drag only reorders within one group.
+<!-- /slot -->
+
+<!-- slot: 10.1 -->
+- **Tokens are shadcn's semantic variables, mapped through `@theme inline`.** The
+  entry CSS defines each value once per theme, on `:root` and on `.dark`, in OKLCH,
+  under shadcn's names (`--background`, `--foreground`, `--card`, `--popover`,
+  `--primary`, `--secondary`, `--muted`, `--accent`, `--destructive`, `--border`,
+  `--input`, `--ring`, `--chart-1` to `--chart-5`, `--sidebar-*`, each with its
+  `-foreground` pair, plus `--radius`). An `@theme inline` block maps each one to a
+  Tailwind token (`--color-primary: var(--primary)`), so components write
+  `bg-primary` and `text-muted-foreground`. A token the app adds (`--success`,
+  `--warning`) gets the same pair: a variable on `:root` and `.dark`, and an
+  `@theme inline` line. A component never uses an arbitrary value (`bg-[#1f6feb]`),
+  a palette step (`text-stone-500`), or an inline `style` color. Derive a
+  presentational value that can be derived (a stable accent from a hash of a name)
+  rather than storing it.
+- **Theme resolves on the server, from a cookie.** Read the light/dark/system
+  choice from a first-party cookie plus the client's color-scheme hint, render the
+  resolved theme server-side, and add a pre-paint script as the fallback for
+  `system`, so there is no flash on load.
+- **`/design-system` is a file route** that renders the real components from
+  `components/ui/` and reads token values from the CSS variables at run time, so the
+  page cannot drift from the code.
+- **Check the four sizes with Playwright**: viewports of 1440×900 and 390×844, each
+  with `colorScheme: 'light'` and `'dark'`. Lint the design file with
+  `pnpx @google/design.md lint DESIGN.md`.
 <!-- /slot -->
 
 <!-- slot: 11 -->

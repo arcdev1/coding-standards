@@ -16,12 +16,14 @@ mechanics for one stack, filling the core's `<!-- profile: ID -->` slots with
 | `rust-cli`       | Rust command-line tool                                                   |
 
 Each file in [`standard/references/`](standard/references) holds the mechanics of one
-technology several stacks share, too detailed for the standard itself:
+technology several stacks share, or material a rule draws on, too detailed for the
+standard itself:
 
-| Reference  | Technology                                 | Named by                           |
-| ---------- | ------------------------------------------ | ---------------------------------- |
-| `postgres` | PostgreSQL, poolers, Azure Flexible Server | `tanstack-start`, `python-fastapi` |
-| `drizzle`  | Drizzle ORM on node-postgres               | `tanstack-start`                   |
+| Reference           | Technology                                 | Named by                           |
+| ------------------- | ------------------------------------------ | ---------------------------------- |
+| `postgres`          | PostgreSQL, poolers, Azure Flexible Server | `tanstack-start`, `python-fastapi` |
+| `drizzle`           | Drizzle ORM on node-postgres               | `tanstack-start`                   |
+| `visual-directions` | A menu of visual directions (§10.1)        | `tanstack-start`, `capacitor-pwa`  |
 
 A profile names the references it uses in its front matter (`references: a, b`). Each
 one is vendored beside the standard as `CODING_STANDARDS.<name>.md`, and the standard

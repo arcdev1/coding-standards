@@ -2,6 +2,7 @@
 name: capacitor-pwa
 title: Offline-first PWA with Capacitor
 summary: The client of an offline-first app: a Vite React SPA on TanStack Router, installable as a PWA, wrapped by Capacitor, with domain data on the device in Dexie and an optional small server API.
+references: visual-directions
 ---
 
 <!-- slot: stack -->

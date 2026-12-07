@@ -2,7 +2,7 @@
 name: tanstack-start
 title: TanStack Start
 summary: Full-stack React on TanStack Start, with Drizzle over PostgreSQL, Better Auth, shadcn/ui, Vitest and playwright-bdd.
-references: postgres, drizzle
+references: postgres, drizzle, visual-directions
 ---
 
 <!-- slot: stack -->

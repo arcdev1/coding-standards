@@ -77,12 +77,14 @@ stack rules under each section are specific to it.
 - **Tooling:** ESLint, Prettier, pnpm.
 
 **Reference files.** The mechanics of a technology several stacks share (a
-database, a data-access library) are too detailed for this file, so each one this
-project uses is vendored beside it, generated from the same canonical source. Open
-one when the change at hand touches that technology:
+database, a data-access library), and material a rule draws on (the menu of visual
+directions), are too detailed for this file, so each one this project uses is
+vendored beside it, generated from the same canonical source. Open one when the
+change at hand touches it:
 
 - [`CODING_STANDARDS.postgres.md`](CODING_STANDARDS.postgres.md): **PostgreSQL.** Connection cost, pool sizing against `max_connections`, poolers (PgBouncer, Azure's built-in one) and their transaction-mode limits, managed identity tokens, transactions, indexes, pagination, and how to measure statements. Read it when a change opens a connection, configures a pool, writes a query, or adds a transaction.
 - [`CODING_STANDARDS.drizzle.md`](CODING_STANDARDS.drizzle.md): **Drizzle ORM on node-postgres.** The pool module, eager loading and joins instead of N+1, batched reads and multi-row writes, partial selects, counts, keyset pages, indexes in the schema, transactions with `context.tx`, concurrency limits, and a statement-counting test, with code for drizzle-orm 0.45 on `pg`. Read it when a change writes a query, a data-access module, a transaction, or the database client.
+- [`CODING_STANDARDS.visual-directions.md`](CODING_STANDARDS.visual-directions.md): **A menu of visual directions.** Sixteen visual directions that differ in concept, type, color, surface, motion, and layout, each with the apps it fits, where it fails, and how it holds up under reduced motion and in dark mode, plus the default looks that are never proposed. Read it when proposing the directions for a new visual system or a redesign (§10.1).
 
 ## How to use this document
 
@@ -1283,12 +1285,17 @@ checkable in the running app, and owned by a person.
   or scrolls by itself; an opacity fade may remain. No content depends on an
   animation finishing to become visible or usable
   ([§11.1](#111-end-to-end-coverage) runs the browser suite this way).
-- **Propose directions before building a new visual system.** Before the first visual system of an app, or a redesign of an
-  existing one, the author proposes two or three directions that differ in concept,
-  typography, and color, each as a short written concept, a token sketch, and one
-  representative screen rendered at 1440px. Work waits for the owner's pick. Why: a
-  design skill returns the same metaphor across runs, so the owner gets a real choice
-  only when the directions are required to differ.
+- **Propose directions before building a new visual system.** Before the first
+  visual system of an app, or a redesign of an existing one, the author proposes two
+  or three directions that differ in concept, typography, and color, each as a short
+  written concept, a token sketch, and one representative screen rendered at 1440px.
+  Each direction starts from a different entry of the visual directions menu
+  ([`CODING_STANDARDS.visual-directions.md`](CODING_STANDARDS.visual-directions.md))
+  and names it, and none is drawn from its "Do not propose" entry. The owner may ask
+  for a direction off the menu. Work waits for the owner's pick. Why: a design skill returns the same metaphor across runs,
+  and a model with no skill returns its default look, so the owner gets a real choice
+  only when each direction starts from a different named style. A project whose
+  profiles do not vendor the menu names `visual-directions` in `.standards.json`.
 
 - **Tokens are shadcn's semantic variables, mapped through `@theme inline`.** The
   entry CSS defines each value once per theme, on `:root` and on `.dark`, in OKLCH,
@@ -1963,7 +1970,8 @@ agent attention on the rest.
     honors reduced motion, and was checked at 1440px and 390px in light and dark. The
     `/design-system` page answers not-found without its flag, and a test proves it. A
     new visual system or redesign was accepted by the owner after choosing from two or
-    three proposed directions ([§10.1](#101-visual-design)).
+    three proposed directions, each from a different entry of the visual directions
+    menu ([§10.1](#101-visual-design)).
 15. **CI and secrets?** No secret reaches the CI that runs pull-request checks, no
     report-only work runs on a pull request, no path filter starts a required check,
     the full `test:e2e` runs once per merge (or once per promotion, where the trunk

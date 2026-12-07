@@ -7,6 +7,24 @@ change, with the commit tagged `v<version>`. `MAJOR` = a rule changed or was rem
 in a way that could fail existing code review; `MINOR` = a rule added; `PATCH` =
 wording, examples, or typo fixes with no change in what passes.
 
+## 4.7.0 — 2026-12-07
+
+- Reference `visual-directions` (new): a menu of sixteen visual directions (Swiss
+  grid, blueprint, ledger, wayfinding, industrial utility, color field, risograph,
+  raw web, deco geometry, cut paper, illustrated world, open canvas, kinetic type,
+  grain and glow, cinematic chapters, object in space), each with its type, color,
+  surface, motion, and layout, the apps it fits, where it fails, and how it holds
+  under reduced motion and in dark mode. Four entries are marked public pages only.
+  A "Do not propose" entry names the default looks: warm paper with a serif and one
+  accent, the shadcn default (slate, one indigo accent, Geist), near-black with one
+  neon, and the neo-brutalist kit, with the faces models reach for regardless of
+  brief. Named by the `tanstack-start` and `capacitor-pwa` profiles.
+- Core §10.1, §14: each of the two or three proposed directions starts from a
+  different entry of the menu and names it; none comes from "Do not propose"; the
+  owner may ask for one off the menu. Raised by the 2026-11-30 bake-off, where the
+  frontend-design skill returned one metaphor in three runs and the no-skill default
+  returned warm paper and a serif every time.
+
 ## 4.6.0 — 2026-12-01
 
 - Core §10.1 (new), §14: visual design. Each app gets a direction of its own, and a

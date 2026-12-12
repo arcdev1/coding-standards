@@ -128,7 +128,11 @@ local checkout of this repo.
 3. Bump [`VERSION`](VERSION) (semver — see [`CHANGELOG.md`](CHANGELOG.md) for what
    MAJOR/MINOR/PATCH mean) and add a `CHANGELOG.md` entry.
 4. Open a PR and merge it.
-5. Tag the merge commit `v<VERSION>` and push the tag.
+5. The `release-tag` workflow tags the release: on the push to `main` that changes
+   `VERSION`, it creates the annotated tag `v<VERSION>` on that merge commit. It
+   never moves a tag that exists. Check the tag appeared (`git ls-remote --tags
+   origin v<VERSION>`); if the workflow failed, rerun it, or tag by hand with
+   `git tag -a v<VERSION> -m v<VERSION> <merge-commit>` and push the tag.
 
 Consumers pick the change up on their next `standards:sync`. A profile change reaches
 only the projects that use that profile, and a reference change only the projects

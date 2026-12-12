@@ -1,0 +1,50 @@
+name: release-tag
+
+# Every released VERSION gets an annotated tag `v<VERSION>` on its release commit:
+# the newest first-parent commit on main that changed VERSION. Runs on each push to
+# main and creates the tag only when it is missing, so a rerun or a push that leaves
+# VERSION alone does nothing, and a tag that already exists is never moved.
+on:
+  push:
+    branches: [main]
+    paths: [VERSION]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-tag
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # Pushing a tag is this job's one write, so it alone gets contents: write.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - name: Tag the release commit
+        run: |
+          set -euo pipefail
+          version="$(tr -d '[:space:]' < VERSION)"
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "VERSION is not semver: '$version'" >&2
+            exit 1
+          fi
+          tag="v$version"
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            echo "$tag already exists at $(git rev-parse --short "$tag^{commit}"); nothing to do."
+            exit 0
+          fi
+          commit="$(git log --first-parent -1 --format=%H -- VERSION)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$tag" -m "$tag" "$commit"
+          git push origin "refs/tags/$tag"
+          echo "Tagged $tag at $(git rev-parse --short "$commit")."

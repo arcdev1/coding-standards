@@ -20,20 +20,34 @@ references: postgres, drizzle, visual-directions
 <!-- slot: 0 -->
 The blessed primitive for each concern on this stack:
 
-| Concern               | Use                          | Not                                             |
-| --------------------- | ---------------------------- | ----------------------------------------------- |
-| Routing               | TanStack Router (file-based) | a hand-rolled router or manual history wiring   |
-| Server data & caching | TanStack Query               | a bespoke fetch-and-cache layer                 |
-| Forms & field state   | TanStack Form                | manual `useState` form wiring                   |
-| Validation            | Zod schemas                  | ad-hoc `if` checks scattered across handlers    |
-| DB access             | Drizzle                      | raw SQL strings or a hand-built query builder   |
-| Auth                  | Better Auth                  | a hand-rolled session/password system           |
-| Endpoint auth         | framework middleware         | a guard function called by hand in each handler |
-| Server-only modules   | Start's `server-only` marker | a hand-rolled `import.meta.env.SSR` guard       |
-| UI components         | shadcn/ui over Radix         | hand-built dialogs, selects, menus              |
+| Concern               | Use                                                                                                | Not                                                                     |
+| --------------------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Routing               | TanStack Router (file-based)                                                                       | a hand-rolled router or manual history wiring                           |
+| Server data & caching | TanStack Query                                                                                     | a bespoke fetch-and-cache layer                                         |
+| Forms & field state   | TanStack Form                                                                                      | manual `useState` form wiring                                           |
+| Validation            | Zod schemas                                                                                        | ad-hoc `if` checks scattered across handlers                            |
+| DB access             | Drizzle                                                                                            | raw SQL strings or a hand-built query builder                           |
+| Auth                  | Better Auth                                                                                        | a hand-rolled session/password system                                   |
+| Endpoint auth         | framework middleware                                                                               | a guard function called by hand in each handler                         |
+| Server-only modules   | Start's `server-only` marker                                                                       | a hand-rolled `import.meta.env.SSR` guard                               |
+| UI components         | shadcn/ui over Radix                                                                               | hand-built dialogs, selects, menus                                      |
+| Dates and times       | date-fns, with `@date-fns/utc` or `@date-fns/tz` for calendar arithmetic, in `src/lib/datetime.ts` | `toLocaleDateString`, `Intl.DateTimeFormat`, arithmetic on milliseconds |
+| Counts and sizes      | `Intl.NumberFormat`, `pretty-bytes`, in `src/lib/numbers.ts`                                       | `toLocaleString`, `toFixed`, a hand-written byte formatter              |
+| Permissions           | Better Auth `createAccessControl` ([§8.1](#81-permissions-and-navigation))                         | role names compared in code                                             |
+
+The two wrappers take an optional locale and fall back to the app's default, never the
+runtime's, so the server render and the browser agree. Format dates with date-fns's
+`intlFormat`, which keeps each locale's own order and words; `format` with a
+locale's `PPP` writes ordinals ("November 14th"). A fixed span in milliseconds (a TTL,
+a retry window) is not calendar arithmetic and stays a constant where it is used.
 
 Install shadcn components with the generator (`pnpm dlx shadcn@latest add <name>`)
-rather than hand-authoring what it emits.
+rather than hand-authoring what it emits. **Never hand-edit a file in
+`components/ui/`**: the folder holds the generator's output and nothing else, so a
+component the app writes (a theme toggle) lives elsewhere in `components/`. Change a
+primitive by wrapping it (a `NavMenuButton` that renders `SidebarMenuButton` and
+passes its tooltip only where the tooltip shows), by its variants and `className`, or
+by the tokens in the entry CSS. Take a newer version with `add --overwrite`.
 
 The generator needs a **committed `components.json`** — a required, checked-in file,
 not a scaffolding by-product. Its canonical shape: `style: "new-york"`, `tsx: true`,
@@ -47,9 +61,8 @@ only when the tokens carry that base's hue. `baseColor` feeds token generation a
 its styling; this file states that app's choice, it does not standardize a palette.
 
 **Never run a fresh `shadcn init` on an app that already has `components/ui/`.**
-`init` re-scaffolds the base primitives — overwriting a customized
-`button`/`input`/`textarea` — and rewrites the Tailwind entry CSS, destroying
-hand-tuned tokens and any brand layer. Hand-write `components.json` instead, then use
+`init` re-scaffolds the base primitives and rewrites the Tailwind entry CSS,
+destroying hand-tuned tokens and any brand layer. Hand-write `components.json` instead, then use
 `add` only, run from the directory that contains `src/` — the repo root for a flat
 app, the app subfolder (e.g. `app/`) for a nested one.
 
@@ -145,6 +158,29 @@ The rule guards the submit path, not where each field's value lives: a form that
 submits through `form.handleSubmit()` but keeps its fields in `useState` passes it,
 and review still catches that. Errors a server returns after submit (a taken email)
 may live beside the form until the field is next edited; the field values may not.
+
+The wrappers of [§0](#0-first-principle-idiomatic-stack-first) are lint rules too,
+ignoring the wrapper modules and tests:
+
+```js
+'no-restricted-imports': ['error', { patterns: [{
+  group: ['date-fns', 'date-fns/*', '@date-fns/*'],
+  message: 'Dates go through #/lib/datetime.',
+}] }],
+'no-restricted-syntax': ['error',
+  { selector: 'CallExpression[callee.property.name=/^toLocale(Date|Time)?String$/]',
+    message: 'Format through #/lib/datetime or #/lib/numbers.' },
+  { selector: "MemberExpression[object.name='Intl'][property.name=/^(DateTimeFormat|RelativeTimeFormat|NumberFormat)$/]",
+    message: 'Format through #/lib/datetime or #/lib/numbers.' },
+  { selector: "CallExpression[callee.property.name='toFixed']",
+    message: 'Format a number for display through #/lib/numbers.' },
+],
+```
+
+Step code ([§11.1](#111-end-to-end-coverage)) gets a ban on
+`waitForLoadState('networkidle')` and `page.waitForTimeout`, as a
+`no-restricted-syntax` selector on the `networkidle` literal and the
+`waitForTimeout` call.
 
 The five steps are package scripts:
 
@@ -446,13 +482,21 @@ budget and the pooler.
   route's `beforeLoad` in turn, parent first, on every navigation, and starts the
   loaders together only after the last one finishes. A layout's `beforeLoad` makes at
   most **one** server call, a guard function that returns every fact the guard needs
-  (session, second factor, account state, terms owed) in one response, read through
-  `queryClient.ensureQueryData` with a `staleTime`, so a navigation inside the layout
-  reuses it instead of calling again. A fact every server function already checks on
-  the server is not re-checked by the client: the call fails with its app error and
-  the auth interrupt redirects ([§9](#9-errors-and-middleware)).
+  (session, second factor, account state, terms owed, the viewer's role) in one
+  response, read through `queryClient.query(guardQueryOptions())` with a `staleTime`
+  of a minute to a few, so a navigation inside the layout reuses it instead of
+  calling again. Use `query`, not `ensureQueryData`: `ensureQueryData` is deprecated
+  in current TanStack Query 5 and returns cached data however stale or invalidated
+  it is. Keep only an admitting answer: the guard removes the query
+  before it redirects, and sign-out and a tenant switch remove or invalidate it. The
+  layout passes the answer down through route context, so no component reads the
+  session again after hydration (`authClient.useSession()` is a second level). A fact
+  every server function already checks on the server is not re-checked by the client:
+  the call fails with its app error and the auth interrupt redirects
+  ([§9](#9-errors-and-middleware)).
 - **A route's loader prefetches everything its component reads.** The loader starts
-  every query of the screen together (`Promise.all` over `ensureQueryData`) and the
+  every query of the screen together (`Promise.all` over `ensureQueryData`, or
+  `query` with `staleTime: 'static'`, its replacement) and the
   component reads them with `useSuspenseQuery`, so no query starts after render and
   no second level appears. A query that needs another's result moves into the server
   function that produces the first, so the pair is one call.
@@ -496,6 +540,48 @@ type OrderLineInsert = /* … */ //                               one-table row 
 type OrderCreateWrite = /* … */ //                              aggregate write-request (root + lines)
 type OrderAggregate = /* … */ //                                fully-loaded read model
 ```
+<!-- /slot -->
+
+<!-- slot: 8.1 -->
+The matrix is `src/authorization/permissions.ts`, built with Better Auth's
+`createAccessControl` (`better-auth/plugins/access`), the code its `admin` and
+`organization` plugins check permissions with, whether or not either plugin is
+loaded. It imports nothing secret, so the middleware, the services, the route guards,
+and the navigation all import it.
+
+```ts
+const statement = { order: ['read', 'write', 'refund'] } as const
+const ac = createAccessControl(statement)
+const roles = {
+  owner: ac.newRole({ order: ['read', 'write', 'refund'] }),
+  member: ac.newRole({ order: ['read', 'write'] }),
+}
+export type Permissions = {
+  [R in keyof typeof statement]?: Array<(typeof statement)[R][number]>
+}
+
+/** An unknown or missing role grants nothing. */
+export function roleAuthorizes(role: string | null, request: Permissions): boolean {
+  const byName: Record<string, (typeof roles)[keyof typeof roles] | undefined> = roles
+  const definition = role ? byName[role] : undefined
+  return definition?.authorize(request).success ?? false
+}
+```
+
+- **`requirePermission(request)` is a function-middleware factory**
+  (`createMiddleware({ type: 'function' })`) that runs the session middleware, reads
+  the caller's role, and throws `AppError('FORBIDDEN')` unless `roleAuthorizes`
+  grants the request. A server function lists it alone:
+  `.middleware([requirePermission({ order: ['refund'] })])`.
+- **The census is a Vitest test** that reads every source file declaring
+  `createServerFn`, and fails a server function whose `.middleware([...])` names
+  neither `requirePermission` nor appears, by export name, in the test's list of
+  session-only and public functions with their reasons.
+- **The navigation is data.** One module lists the entries (label, route, icon, and
+  `requires`, the permission its page needs), and `navFor(role)` keeps the entries
+  `roleAuthorizes` grants. The signed-in layout's guard returns the viewer's role in
+  route context ([§7.5](#75-round-trips-and-connections)), and the layout renders
+  `navFor(role)`. A unit test shows a role with no grant sees no entry.
 <!-- /slot -->
 
 <!-- slot: 9 -->
@@ -587,6 +673,31 @@ export class AppError extends Error {
   `pnpx @google/design.md lint DESIGN.md`.
 <!-- /slot -->
 
+<!-- slot: 10.2 -->
+| File                                | Holds                                                                     |
+| ----------------------------------- | ------------------------------------------------------------------------- |
+| `src/lib/contrast.ts`               | Color parsing (hex, `oklch`), compositing a translucent color, WCAG ratio |
+| `src/styles.contrast.test.ts`       | The token pairs, each with what uses it, measured in each theme           |
+| `features/steps/a11y.ts`            | The browser check: page tracking, states, themes, widths, exemptions      |
+| `a11y-exemptions.json`              | `tokens` and `pages`, each entry with a `reason`                          |
+
+- **The token test reads `src/styles.css` as text** (`readFileSync`): Vitest stubs
+  stylesheet imports. It takes `:root` for light and `.dark` over it for dark, and
+  `vitest.config.ts` lists `styles.css` in `forceRerunTriggers`, so a token change
+  reruns it under a related-files run.
+- **The browser check is `@axe-core/playwright`** with
+  `.withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'])`,
+  run from an `AfterStep` hook in the shared steps file when the step's
+  `keywordType` is `'Outcome'` or the step is the scenario's last. An auto fixture
+  tracks every page the scenario opens, wrapping `browser.newContext` to see the
+  contexts a step opens and to mark one opened with `javaScriptEnabled: false`, whose
+  pages are skipped with a `test.info().annotations` entry. The check switches the
+  theme the way the app's toggle does (the theme cookie and the `.dark` class), holds
+  transitions still with a constructed stylesheet so no color is read mid-fade, sets
+  the viewport to 390×844 for a wider page, and puts the theme, the viewport, and the
+  focus back.
+<!-- /slot -->
+
 <!-- slot: 11 -->
 - **Set Vitest's `maxWorkers` explicitly** in `vitest.config.ts`, at eight or fewer:
   its run-mode default is one less than the machine's cores, and each worker gets its
@@ -600,6 +711,11 @@ export class AppError extends Error {
 - **The default test environment is `node`.** A test file that needs a DOM declares
   `// @vitest-environment jsdom` on its first line, and one that lacks it fails on
   its first run.
+- **The setup file pins the transports after it loads the environment.** It calls the
+  env loader, then swaps the mail seam's transport for the recording one, so a
+  `SMTP_HOST` in `.env.local` never reaches a test. The Playwright config pins each
+  app server's mail the same way, in the `webServer.env` it passes, which overrides
+  what `.env.local` put in the runner's environment.
 <!-- /slot -->
 
 <!-- slot: 11.1 -->
@@ -619,6 +735,18 @@ playwright-bdd compiles the feature files into Playwright specs with `bddgen`.
 - **Set `reducedMotion: 'reduce'`** in the Playwright `use` block.
 - **Seeded sessions come from the auth library's own sign-in**, called from a
   test-only route under `/api/test/`, which returns the cookies the pages would set.
+- **Wait on the response, armed before the action:**
+
+  ```ts
+  const saved = page.waitForResponse(
+    (r) => r.url().includes('/_serverFn/') && r.request().method() === 'POST',
+  )
+  await page.getByRole('button', { name: 'Save' }).click()
+  await saved
+  ```
+
+  Or assert on what the page shows, which Playwright's `expect` retries. Never
+  `waitForLoadState('networkidle')`, which Playwright itself discourages.
 - **Test-support code lives in `src/test-support/`**, not `src/test/`: it runs in the
   built server, behind the one guard, while `src/test/` holds code only the test runner
   loads. The route files under `src/routes/api/test/` stay thin and call into it.

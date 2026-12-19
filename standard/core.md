@@ -64,17 +64,17 @@ change at hand touches it:
 - **Writing code:** read [§0](#0-first-principle-idiomatic-stack-first) and the
   sections for the change at hand before you start:
 
-  | When you change…                                        | Read                    |
-  | ------------------------------------------------------- | ----------------------- |
-  | a page, component, or user flow                         | §10, §10.1, §11.1       |
-  | a transport edge (server function, handler, command)    | §5.1, §6, §8, §9        |
-  | a service, rule, or validator                           | §5, §8, §11             |
-  | the schema or a migration                               | §7.1, §7.4              |
-  | a data-access module                                    | §7.2, §7.3, §7.5        |
-  | a query, a transaction, a pool, or a route's data loads | §7.5 + reference files  |
-  | a test                                                  | §11, §11.1              |
-  | CI, a deploy pipeline, or a secret                      | §12, §12.1              |
-  | anything                                                | §0, §2, §12, §14        |
+  | When you change…                                        | Read                           |
+  | ------------------------------------------------------- | ------------------------------ |
+  | a page, component, or user flow                         | §8.1, §10, §10.1, §10.2, §11.1 |
+  | a transport edge (server function, handler, command)    | §5.1, §6, §8, §8.1, §9         |
+  | a service, rule, or validator                           | §5, §8, §11                    |
+  | the schema or a migration                               | §7.1, §7.4                     |
+  | a data-access module                                    | §7.2, §7.3, §7.5               |
+  | a query, a transaction, a pool, or a route's data loads | §7.5 + reference files         |
+  | a test                                                  | §11, §11.1                     |
+  | CI, a deploy pipeline, or a secret                      | §12, §12.1                     |
+  | anything                                                | §0, §2, §12, §14               |
 
 - **Reviewing code:** run the diff against the [review checklist](#14-review-checklist)
   and the [code-smell baseline](#13-code-smell-baseline), on top of the per-layer
@@ -100,6 +100,23 @@ one doesn't fit before building it.
 
 Why: one canonical way per concern means every part of the app reads the same, and a
 fix in the primitive reaches every caller.
+
+- **A well-known library over a hand-written one, behind one wrapper.** Formatting and
+  arithmetic the whole app shares (dates and times, counts, byte sizes, money) use a
+  well-known, maintained library or the platform's own formatter, never a hand-written
+  calculation. Each such library is imported by exactly one wrapper module the app
+  owns, and every other module calls the wrapper. Lint fails an import of the library
+  anywhere else, and fails the platform's display formatting outside the wrapper
+  (locale-string methods, the built-in date and number formatters, fixed-point
+  rounding for display). Why: the wrapper fixes the locale and the time zone once, so
+  a server render and a client render print the same text, and replacing the library
+  edits one file.
+- **Generated code is never hand-edited.** A file a generator writes (the UI
+  primitives a component generator adds, a route tree, an API client) changes only
+  when the generator runs again. To change how a generated component looks or
+  behaves, wrap it or compose it in a module of your own, outside the generator's
+  folder. Why: the next generator run overwrites a hand edit without warning, and a
+  reader cannot tell a generated file from a fork of it.
 
 <!-- profile: 0 -->
 
@@ -507,6 +524,15 @@ listed under [The stack these standards assume](#the-stack-these-standards-assum
   from one call, and a check the server already enforces on every call is not
   repeated by the client as a call of its own. Why: sequential independent calls cost
   the sum of their latencies where concurrent ones cost the slowest.
+- **Nothing a screen shows on arrival is fetched after it renders.** The route's
+  loading step starts every read the first view needs, the session included, and the
+  server sends the results with the page, so no component fetches on mount what its
+  route could have loaded. The guard's answer is kept in the client's query cache for
+  a short window (a minute to a few), so a navigation inside the signed-in area
+  reuses it. Only an answer that admits the person is kept; a refusal, a sign-out,
+  or a change of the active tenant drops it, and every server call still checks the
+  session and the permission itself. Why: a read that starts after render waits for the page, its script, and
+  hydration before its own round trip begins.
 - **No query in a loop.** Related rows load in the same statement (a join, or the
   data-access library's eager load that compiles to one), or in one batched query by
   key (`WHERE id = ANY($1)`) mapped in memory. Many rows are written by one multi-row
@@ -669,6 +695,33 @@ Where each concern lives:
 
 <!-- profile: 8 -->
 
+### 8.1 Permissions and navigation
+
+**One permission matrix decides who may do what.** It is one module, free of secrets
+and safe on the client, that maps each stored role onto the resources and actions it
+may use, built with the auth library's access-control primitive where the library has
+one. The edge guard, a service's own role rules, the route guards, and the navigation
+all ask it; no other code compares a role's name. Roles stay where they are stored, and
+a role the matrix does not know grants nothing. Why: a grant changes in one place, one
+table test (every role against every action) shows the change, and the menu cannot
+offer what the server refuses.
+
+- **Every transport edge names the permission it needs.** A server function, RPC, or
+  handler that reads or changes protected data declares its permission in its
+  middleware, which refuses the call with `FORBIDDEN` before the handler runs. One test
+  enumerates every edge and fails one that declares no permission. An edge that only
+  needs a signed-in caller (the caller's own sign-in settings) or none (a public read)
+  is listed in that test by name, with the reason. Why: a new edge cannot ship guarded
+  by sign-in alone because someone forgot.
+- **One signed-in shell for every role.** Every signed-in page renders under one
+  layout route with one guard and one navigation, whatever the person's role; a role
+  sees more or fewer entries, never a different app with its own root. Each navigation
+  entry declares the permission its page needs, and the shell shows the entries the
+  matrix grants the viewer. A control inside a page asks the matrix the same way.
+  Hiding an entry protects nothing: the edge refuses the call whatever the menu shows.
+
+<!-- profile: 8.1 -->
+
 ---
 
 ## 9. Errors and middleware
@@ -799,6 +852,47 @@ checkable in the running app, and owned by a person.
 
 <!-- profile: 10.1 -->
 
+### 10.2 Accessibility
+
+**Every page meets WCAG 2.2 Level AA in each theme the app ships, and the test suites
+check it.** Every page means each state of each page a user can reach, at every width
+from 320px. Level AAA is not a target.
+
+- **Contrast is measured on the design tokens.** A unit test reads the stylesheet the
+  app ships and measures, in each theme, every token pair the app sets text or a
+  control on: 4.5:1 for text, 3:1 for a control's boundary and its focus indicator. A
+  translucent token is measured laid over the surface under it, as the browser paints
+  it. Each pair in the test names what uses it, and a new pairing of tokens adds a
+  line. Why: a token change that breaks contrast fails before any page opens, and the
+  browser check reports text over a translucent layer as undecided rather than failed.
+- **The browser suite checks every page it reaches.** After every outcome step (a
+  `Then`, and an `And` or `But` under it) and after a scenario's last step, each open
+  page is checked with an automated checker limited to the WCAG 2.2 A and AA rules, in
+  each theme, at its own width and, for a desktop page, at 390px. A page state (its
+  route pattern, its heading, and the dialogs, menus, and alerts open on it) is checked
+  once per test worker. A violation fails the step and names the rule, the element,
+  the route, the theme, the width, and the measured value. The check runs inside the
+  suite every lane already runs, never as a second suite, and never straight after an
+  action, so a `Then` that must catch a passing state (an alert shown before a
+  redirect) runs first. Why: the scenarios decide what is checked, so a new page is
+  checked by the scenario that specifies it, and each state costs one check.
+- **A page whose browser context has scripts turned off is skipped**, and the test
+  records the skip. The checker runs inside the page; the same page is checked with
+  scripts on in another scenario.
+- **Exemptions live in one file, each with its reason, and the file only shrinks.** It
+  lists failing token pairs by theme and pair, and page findings by rule, narrowed by
+  route, element, theme, or measured color. A listed token pair that passes fails the
+  token test, and the change that fixes a page finding deletes its entry. A project
+  adopting the check seeds the file with what the first full run finds, so the gate
+  starts green and each fix empties it.
+- **What a tool cannot check is checked by hand on each change to a page**: keyboard
+  operation and focus order, a visible focus indicator that nothing covers, names that
+  say what each control does, error messages that say how to fix the field, and reflow
+  at 320px. The pull request says the page was walked with the keyboard. Why: an
+  automated checker finds roughly half of the defects a person meets.
+
+<!-- profile: 10.2 -->
+
 ---
 
 ## 11. Testing
@@ -815,6 +909,15 @@ checkable in the running app, and owned by a person.
   service is not configured prints the tier and the missing setting in the run's
   summary, so a green run with the database-backed tests skipped never reads as a
   full pass. CI configures every tier its lane runs and never runs in that mode.
+- **Tests never send a message beyond the test run.** The test setup pins every
+  outbound transport (mail, text messages, webhooks) to its in-process capture or log
+  driver after it loads any environment file, so a file copied from a developer's
+  checkout or a deploy cannot route test mail through a relay. Tests read what was
+  sent from the capture. A browser suite whose steps read an inbox through an outside
+  mail catcher pins the catcher's host to the loopback interface, where nothing
+  relays, whatever the environment files say. Why: test runs that inherited a
+  developer's environment delivered hundreds of messages a run to the inbox the
+  development instance used.
 - **Assert external behavior through a module's exported API**, at the highest
   existing seam — the service for an aggregate — never private internals or the
   order of declarations inside a file. A refactor that preserves behavior must not
@@ -969,6 +1072,14 @@ tests.
 - **A `Then` step must fail when the feature is removed.** A step that asserts only
   that something is absent first asserts that the right page is on screen, and a step
   compares against the words as written, never against the constant the app renders.
+- **A step waits for the response its action causes, never for the network to go
+  quiet.** A step that must wait on the server arms a wait for that response (by its
+  path and method) before the action that causes it, or waits for what the page shows
+  once the response has landed. Waiting for network quiet (no requests for some
+  interval) or for a fixed pause is banned, and lint fails it in step code. Why: one
+  long-lived request keeps the network busy and the step times out, and when a read
+  moves (into a route loader, say) the quiet arrives with nothing captured and the
+  assertion passes on nothing.
 
 **`@smoke` marks the scenarios that run on every push.** Tag the few scenarios that
 prove each main journey works from start to finish: one per journey, on its
@@ -1154,6 +1265,13 @@ run once per merge.
     names no feature, so the push run runs `@smoke` alone, never the full suite. The
     trunk deploys nothing, and the promotion and nightly full runs catch what `@smoke`
     misses, so a push run into the trunk stays fast.
+  - **A change to shared UI also runs the layout checks.** The app's shell, the UI
+    primitives, the global stylesheet and theme, and the root and layout routes name
+    no feature, yet every page renders through them. A change to any of them adds the
+    suite's layout checks (phone width, each theme, the shell's own behavior) to
+    `@smoke`, and the repository lists those paths beside its feature mapping. Why: a
+    shell change broke the layout checks while every push stayed green, because no
+    mapping placed them.
   - **The unit and integration tier falls back to the whole tier.** A changed file
     the import graph cannot scope, such as a dependency file, the schema, a migration,
     or a service the tests call, runs every test of that tier, which is cheap without
@@ -1333,10 +1451,14 @@ agent attention on the rest.
 
 1. **Automated gate green?** `check`, `lint`, `typecheck`, and the tests pass.
    Don't hand-review anything these catch ([§2](#2-formatting-lint-and-types-automated)).
-2. **Stack-first?** No hand-rolled substitute for a blessed primitive
-   ([§0](#0-first-principle-idiomatic-stack-first)).
+2. **Stack-first?** No hand-rolled substitute for a blessed primitive; each shared
+   formatting library imported by its one wrapper only, and no hand edit to generated
+   code ([§0](#0-first-principle-idiomatic-stack-first)).
 3. **Boundary intact?** No server-only code or secret reachable from a client
-   ([§6](#6-server--client-boundary)).
+   ([§6](#6-server--client-boundary)). Every new edge names its permission from the
+   one matrix, no code compares a role's name, and a new page sits in the one
+   signed-in shell with its navigation entry filtered by the matrix
+   ([§8.1](#81-permissions-and-navigation)).
 4. **Data rules?** No boolean columns, no timestamp-as-flag, an ordinal `position`
    for ordered collections, `NULLS NOT DISTINCT` on nullable unique constraints
    ([§7.1](#71-schema-and-data-modeling)).
@@ -1354,7 +1476,8 @@ agent attention on the rest.
    with use is paged or capped, a new predicate has an index, one transaction covers the unit of work
    with no call to another system inside it, work the user does not wait on runs
    after the response with a failure handler, and a representative request's
-   statement count is asserted in a test. A pool change keeps one pool per process
+   statement count is asserted in a test. No component fetches on mount what its route
+   could load, and the guard's admitting answer is cached on the client. A pool change keeps one pool per process
    and the written connection budget
    ([§7.5](#75-round-trips-and-connections)).
 9. **Errors?** Expected failures that end the request are app error codes, always
@@ -1379,7 +1502,8 @@ agent attention on the rest.
     and run thirty times: none reads the real clock or races it. The suite passes in shuffled order: no test reads state that
     another test wrote, and no test changes what a `beforeAll` shares. Nothing in the
     change imports a clock, a random source, or a transport that `context` should
-    supply ([§8](#8-domain--service-layer-and-validation),
+    supply, and the test setup pins every outbound transport to its capture
+    ([§8](#8-domain--service-layer-and-validation),
     [§11](#11-testing)).
 13. **Behavior covered end to end?** Every user-observable behavior the diff adds,
     changes, or fixes appears in a `.feature` scenario written in domain language.
@@ -1389,7 +1513,7 @@ agent attention on the rest.
     `@smoke` sits only on main-journey scenarios. No new scenario repeats an
     existing one or a faster test, a variation by input, role, or cause sits in a
     unit or integration test that asserts the sentence shown, and every `Then` would
-    fail with the feature removed
+    fail with the feature removed. No step waits for network quiet or a fixed pause
     ([§11.1](#111-end-to-end-coverage)).
 14. **Design system kept?** A UI change reads semantic tokens only, updates
     `DESIGN.md` and the `/design-system` page with any token or component it adds,
@@ -1397,13 +1521,17 @@ agent attention on the rest.
     `/design-system` page answers not-found without its flag, and a test proves it. A
     new visual system or redesign was accepted by the owner after choosing from two or
     three proposed directions, each from a different entry of the visual directions
-    menu ([§10.1](#101-visual-design)).
+    menu ([§10.1](#101-visual-design)). The page passes the accessibility check in each
+    theme, a new token pairing is in the contrast test, any new exemption carries its
+    reason, and the pull request says the page was walked with the keyboard
+    ([§10.2](#102-accessibility)).
 15. **CI and secrets?** No secret reaches the CI that runs pull-request checks, no
     report-only work runs on a pull request, no path filter starts a required check,
     the full `test:e2e` runs once per merge (or once per promotion, where the trunk
     deploys nothing to users) behind the one check that branch protection requires,
     and every action and runner image is pinned. The push lane is one job, another
-    label runs nothing, and the trunk fills the caches. A new deploy secret sits in a
+    label runs nothing, and the trunk fills the caches. Where the push run selects
+    scenarios, a shared-UI change runs the layout checks. A new deploy secret sits in a
     store with a branch check and is read only by the branch that deploys
     ([§12.1](#121-continuous-integration-and-deploys)).
 <!-- profile: 14 -->

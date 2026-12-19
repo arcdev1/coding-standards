@@ -7,6 +7,42 @@ change, with the commit tagged `v<version>`. `MAJOR` = a rule changed or was rem
 in a way that could fail existing code review; `MINOR` = a rule added; `PATCH` =
 wording, examples, or typo fixes with no change in what passes.
 
+## 4.8.0 — 2026-12-19
+
+From the 2257etc work of 2026-12-19, adopted by Bill the same day. refapp carries a
+worked example of each.
+
+- Core §0, §14: shared formatting (dates and times, counts, byte sizes, money) uses a
+  well-known library or the platform formatter behind one wrapper module per library;
+  lint fails the import elsewhere and the platform's display formatters outside the
+  wrapper. Generated code is never hand-edited: wrap or compose it outside the
+  generator's folder. Profile `tanstack-start` §0, §2: date-fns (`@date-fns/utc` or
+  `@date-fns/tz`) in `src/lib/datetime.ts`, `Intl.NumberFormat` and `pretty-bytes` in
+  `src/lib/numbers.ts`, the lint rules, and `components/ui/` holds only shadcn's
+  output.
+- Core §8.1 (new), §14: one permission matrix over the stored roles, asked by the
+  edge guard, the services, the route guards and the navigation; every transport
+  edge names its permission and one test fails an edge that names none; one signed-in
+  shell for every role, its navigation entries filtered by the matrix. Profile
+  `tanstack-start` §8.1: Better Auth `createAccessControl`, the `requirePermission`
+  middleware factory, the census test, and the navigation as data.
+- Core §10.2 (new), §14: WCAG 2.2 AA in each theme, checked by a token-contrast unit
+  test and by axe after every outcome step in each theme at desktop width and 390px;
+  one shrink-only exemptions file, each entry with a reason; pages with scripts off
+  skipped and recorded; the manual checks a tool cannot make. Profile
+  `tanstack-start` §10.2: the files and the Playwright mechanics.
+- Core §7.5, §14: nothing a screen shows on arrival is fetched after it renders; the
+  guard's admitting answer is cached on the client and dropped on refusal, sign-out
+  or a tenant change. Profile `tanstack-start` §7.5: the guard reads through
+  `queryClient.query` with a `staleTime`, since `ensureQueryData` is deprecated and
+  ignores both `staleTime` and invalidation.
+- Core §11, §11.1, §14: tests pin every outbound transport to its capture after
+  loading environment files; a step waits for the response its action causes, never
+  for network quiet or a fixed pause. Profile `tanstack-start` §2, §11, §11.1: the lint
+  ban and the `waitForResponse` pattern.
+- Core §12.1: where the push run selects scenarios, a change to shared UI also runs
+  the layout checks.
+
 ## 4.7.0 — 2026-12-07
 
 - Reference `visual-directions` (new): a menu of sixteen visual directions (Swiss

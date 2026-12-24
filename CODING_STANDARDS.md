@@ -344,6 +344,23 @@ Step code ([§11.1](#111-end-to-end-coverage)) gets a ban on
 `no-restricted-syntax` selector on the `networkidle` literal and the
 `waitForTimeout` call.
 
+A suppression with no reason fails lint ([§5.3](#53-comments)). Add
+`@eslint-community/eslint-plugin-eslint-comments` for the lint disables, and override
+`ban-ts-comment`, because the shared config allows a bare `@ts-expect-error`. Leave out
+generated files (`src/routeTree.gen.ts`, `src/components/ui/`):
+
+```js
+'@eslint-community/eslint-comments/require-description': [
+  'error',
+  { ignore: ['eslint-enable'] },
+],
+'@typescript-eslint/ban-ts-comment': [
+  'error',
+  { 'ts-expect-error': 'allow-with-description', 'ts-ignore': true },
+],
+// ✓ eslint-disable-next-line no-console -- the CLI entry prints its result
+```
+
 The five steps are package scripts:
 
 | Script      | Runs                                              |
@@ -678,6 +695,28 @@ the types do not show. Comments are current-state
 - **A comment that excuses bad code is a prompt to fix the code.** Bring the code in
   line so the comment can be deleted. Why: the excuse records a known defect and
   leaves it in place.
+- **A suppression or an exemption is the same excuse, and a defect until the pull
+  request shows that compliant code is not possible and says what was tried.** This
+  covers each one a change adds or edits: a lint disable, a type suppression
+  (`@ts-expect-error`, `@ts-ignore`, a cast that exists to silence the checker), an
+  entry in an allowlist or exemption file, and a "deviations kept" line in a pull
+  request. Declaring a deviation does not make it accepted. Why: the declaration records
+  the defect and leaves it in place.
+- **Only the project owner's decision settles a deviation that compliant code could
+  avoid.** It is recorded in an ADR or the local profile, and the pull request links it.
+  Why: the author who declares a deviation is the one asking for it.
+- **A `TODO` or `FIXME` never merges.** Open an issue for the work and delete the
+  comment. Why: an issue is assigned and closed, and nothing tracks a comment.
+- **An entry that excuses code from a rule is an exemption; one that records a fact is
+  not.** A census that classifies each table, or a list of the functions that wear a
+  given guard, records facts. An entry for a tool's false positive says why the tool is
+  wrong and needs no rewrite, since the code already complies.
+- **The change that first adopts a check may seed its exemption file with what the first
+  run finds.** Every entry added after that change is held to the rules above. Why: the
+  check can start guarding new code before the old findings are fixed.
+- **A suppression or an exemption entry with no reason fails the gate**, wherever the
+  stack's linter, or the test that reads the exemption file, can check it. Why: a
+  reviewer can judge a stated reason, and a missing one is easy to overlook.
 - **A module doc comment is optional.** Write one only where the module's name, place,
   and exports leave unclear what it does, and first consider whether a rename or a
   restructure would make it clear. Why: a module that needs a paragraph to explain it
@@ -1610,14 +1649,27 @@ from 320px. Level AAA is not a target.
   run and prints the seed, so a failure replays with that seed (Vitest
   `sequence.shuffle`, pytest-randomly, JUnit `MethodOrderer.Random`). A suite that
   passes only in file order hides tests that read another test's writes.
-- **Isolate parallel work without hardcoding.** Derive the dev-server port and the
-  test-database name deterministically from the worktree's identity (for example, a
-  hash of its path), so many worktrees or checkouts run at once without collision.
+- **Isolate parallel work without hardcoding.** Derive the test-database name and the
+  port of each app server, dev or test, deterministically from the worktree's identity
+  (for example, a hash of its path), so many worktrees or checkouts run at once.
   Never hardcode a port or pass `--port`, and never point a test at the dev
   database. On a Linux runner, keep every port a test binds below 32768, out of the
   kernel's range for outgoing connections (32768 to 60999), or reserve the band
   before anything boots (`sysctl net.ipv4.ip_local_reserved_ports`); a port in that
   range can already be taken by an outgoing connection.
+  - **When the derived port is taken, claim the next free one in the project's block**,
+    the range of ports the project reserves. Taken means recorded by another live
+    worktree or bound by another process. Where each test worker has its own server,
+    claim a run of ports, one per worker. Why: two worktree names can hash to the same
+    port.
+  - **Record the port on the worktree's first start, derived or claimed, and read the
+    record on every later start.** Choose it under a lock in the shared git directory,
+    so two worktrees starting at once cannot take the same port, and record it in the
+    worktree's own git directory, which `git worktree remove` deletes. Why: a worktree
+    keeps its port while it is stopped.
+  - **When another process holds the recorded port, the start fails and names the
+    port.** Why: a server that moves by itself leaves tests and open pages pointing at
+    whatever holds the old port.
 - **Test databases are reclaimable, and their number is bounded.** Every database a
   worktree or a worker creates is named by one documented scheme that a script can
   parse back to its owner, with the app prefix, the worktree's identity, and the
@@ -1804,7 +1856,8 @@ playwright-bdd compiles the feature files into Playwright specs with `bddgen`.
 - **Exclude `@pending` at generation**: `defineBddConfig({ tags: 'not @pending', … })`,
   so its undefined steps do not fail `bddgen`.
 - **One database and one app server per Playwright worker.** The config derives each
-  worker's database name and port from the worktree and the worker's parallel index,
+  worker's database name from the worktree and the worker's parallel index, takes its
+  port from the run the worktree recorded ([§11](#11-testing)) at the same index,
   provisions the databases before the run, and starts one server per worker, so
   `workers` can be raised without scenarios sharing state. `workers: 1` against one
   shared server is acceptable only while the full suite takes under five minutes.
@@ -1861,6 +1914,11 @@ playwright-bdd compiles the feature files into Playwright specs with `bddgen`.
   suite passes on its head commit, or, where the trunk deploys nothing to users, on
   the promotion pull request that carries it ([§11.1](#111-end-to-end-coverage),
   [§12.1](#121-continuous-integration-and-deploys)).
+- **A kept deviation blocks the merge when compliant code exists**, often a few lines
+  away, unless the owner's recorded decision settles it. The reviewer applies
+  [§5.3](#53-comments) to every suppression, exemption entry, and declared deviation in
+  the change. Why: the compliant version costs least to write in the change that needs
+  it.
 - **Record cross-cutting decisions as ADRs** in the repository, so the reasoning is
   durable and these standards and the code stay consistent as the app grows.
 
@@ -2186,8 +2244,9 @@ agent attention on the rest.
     stepping down; the named-argument form for any multi-argument function you
     write, deferring to framework-owned signatures; a named object for a multi-value
     return, never a tuple; no comment the code already says, and no comment excusing
-    code the change could fix ([§5](#5-module-organization),
-    [§5.3](#53-comments)).
+    code the change could fix; no `TODO` or `FIXME`; every suppression, exemption entry,
+    and kept deviation the change adds is shown to be unavoidable or links the owner's
+    decision ([§5](#5-module-organization), [§5.3](#53-comments)).
 12. **Tests at the right seam?** Behavior through the exported API against an
     isolated test database, not internals, and every new test fails with the
     behavior it names broken: none asserts its own mock, computes its expectation

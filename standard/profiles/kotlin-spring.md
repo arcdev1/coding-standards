@@ -241,8 +241,8 @@ class AppExceptionHandler {
 - **Time comes from the injected `Clock`.** Tests pass `Clock.fixed(...)`, and detekt's
   `ForbiddenMethodCall` lists `java.time.Instant.now()`, `java.time.LocalDate.now()` and
   `java.lang.System.currentTimeMillis`.
-- **The port comes from `PORT`.** `server.port: ${PORT:8080}` takes the consuming app's
-  worktree-derived port, and tests use `RANDOM_PORT`.
+- **The port comes from `PORT`.** `server.port: ${PORT:8080}` takes the port the
+  consuming app's worktree recorded, and tests use `RANDOM_PORT`.
 <!-- /slot -->
 
 <!-- slot: 11.1 -->

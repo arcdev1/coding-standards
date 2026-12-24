@@ -7,6 +7,30 @@ change, with the commit tagged `v<version>`. `MAJOR` = a rule changed or was rem
 in a way that could fail existing code review; `MINOR` = a rule added; `PATCH` =
 wording, examples, or typo fixes with no change in what passes.
 
+## 4.9.0 — 2026-12-23
+
+Issue #39. Both changes come from deviations that agents kept by declaring them.
+
+- Core §5.3, §12, §14: a suppression or an exemption (a lint disable, a type
+  suppression, an entry in an allowlist or exemption file, a "deviations kept" line) is
+  a defect until the pull request shows that compliant code is not possible. Only the
+  owner's recorded decision settles a deviation that compliant code could avoid. A
+  `TODO` or `FIXME` becomes an issue. An entry that records a fact is not an exemption,
+  and the change that adopts a check may seed its exemption file. An entry with no
+  reason fails the gate where a tool can check it, and a kept deviation that no owner's
+  decision settles blocks the merge when compliant code exists.
+- Profiles: a suppression with no reason fails lint. `tanstack-start` §2 adds
+  `@eslint-community/eslint-plugin-eslint-comments` and overrides `ban-ts-comment`;
+  `capacitor-pwa` §2 sets `ban-ts-comment`; `rust-cli` §1 sets
+  `allow_attributes_without_reason`. A consumer adds these settings, and a reason to
+  each bare suppression it already has, when it takes this version.
+- Core §11: when the port derived for a worktree's dev or test app server is taken, the
+  worktree claims the next free one in the project's block. The port is recorded on the
+  first start, derived or claimed, and read on every later one; a start whose recorded
+  port is held fails. Profiles `tanstack-start` §11.1, `capacitor-pwa` §11 and
+  `kotlin-spring` §11 read the recorded port. Hardcoding a port and passing `--port` stay
+  banned.
+
 ## 4.8.0 — 2026-12-19
 
 From the 2257etc work of 2026-12-19, adopted by Bill the same day. refapp carries a

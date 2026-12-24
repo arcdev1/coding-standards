@@ -70,6 +70,9 @@ Node-side configs, and any server package. Every `tsconfig` declares `strict`,
 
 **oxlint runs the `react`, `typescript`, and `oxc` plugins.** `react/rules-of-hooks` is an
 error, and `no-use-before-define` stays off, so the [§5](#5-module-organization) order is legal.
+`typescript/ban-ts-comment` is an error with `'ts-expect-error': 'allow-with-description'`, so
+a bare `@ts-expect-error` fails lint ([§5.3](#53-comments)). oxlint has no built-in rule for a
+lint disable with no reason, so review catches that one.
 
 | Script      | Runs                                                              |
 | ----------- | ----------------------------------------------------------------- |
@@ -269,9 +272,11 @@ The client has no HTTP edge, so a thrown error ends at the user, through one sur
   and deep-equals, and a fixture file from each shipped backup version still imports.
 - **Fake only the true boundary.** A sync factory gets a fake `fetch` and reads the real
   Dexie; `vi.mock` is reserved for the analytics seam.
-- **Ports derive from the worktree.** `vite.config.ts` hashes its name into the app's port
-  range for `server.port` and `preview.port`, with `strictPort: true`, and
-  `playwright.config.ts` computes the same value.
+- **Vite and Playwright read one recorded port.** One module hashes the worktree's name into
+  the app's port range, claims the next free port when that one is taken, and records the
+  choice ([§11](#11-testing)). `vite.config.ts` takes `server.port` and `preview.port` from
+  it, with `strictPort: true` so a held port fails the start, and `playwright.config.ts`
+  imports the same module.
 <!-- /slot -->
 
 <!-- slot: 11.1 -->

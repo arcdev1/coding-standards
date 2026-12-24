@@ -182,6 +182,23 @@ Step code ([§11.1](#111-end-to-end-coverage)) gets a ban on
 `no-restricted-syntax` selector on the `networkidle` literal and the
 `waitForTimeout` call.
 
+A suppression with no reason fails lint ([§5.3](#53-comments)). Add
+`@eslint-community/eslint-plugin-eslint-comments` for the lint disables, and override
+`ban-ts-comment`, because the shared config allows a bare `@ts-expect-error`. Leave out
+generated files (`src/routeTree.gen.ts`, `src/components/ui/`):
+
+```js
+'@eslint-community/eslint-comments/require-description': [
+  'error',
+  { ignore: ['eslint-enable'] },
+],
+'@typescript-eslint/ban-ts-comment': [
+  'error',
+  { 'ts-expect-error': 'allow-with-description', 'ts-ignore': true },
+],
+// ✓ eslint-disable-next-line no-console -- the CLI entry prints its result
+```
+
 The five steps are package scripts:
 
 | Script      | Runs                                              |
@@ -726,7 +743,8 @@ playwright-bdd compiles the feature files into Playwright specs with `bddgen`.
 - **Exclude `@pending` at generation**: `defineBddConfig({ tags: 'not @pending', … })`,
   so its undefined steps do not fail `bddgen`.
 - **One database and one app server per Playwright worker.** The config derives each
-  worker's database name and port from the worktree and the worker's parallel index,
+  worker's database name from the worktree and the worker's parallel index, takes its
+  port from the run the worktree recorded ([§11](#11-testing)) at the same index,
   provisions the databases before the run, and starts one server per worker, so
   `workers` can be raised without scenarios sharing state. `workers: 1` against one
   shared server is acceptable only while the full suite takes under five minutes.

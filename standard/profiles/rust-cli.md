@@ -36,6 +36,8 @@ arguments go through one parser, chosen by ADR, that yields a typed request per 
   `incompatible_msrv` lint flags any std API stabilized after it.
 - **Silence a lint only with `#[expect(lint, reason = "...")]`** on the narrowest item.
   `expect` fails once the lint stops firing, so a suppression cannot outlive its cause.
+  `allow_attributes_without_reason = "deny"` under `[lints.clippy]` in `Cargo.toml` fails
+  an attribute with no reason ([§5.3](#53-comments)).
 - **Every `unsafe` block carries a `// SAFETY:` comment** stating why it is sound.
 - **Import through `crate::` paths.** The one glob import is `use super::*` in
   `mod tests`. An item stays private until another module calls it, so the `pub` items

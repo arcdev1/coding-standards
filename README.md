@@ -7,8 +7,8 @@ every stack follows. Each file in [`standard/profiles/`](standard/profiles) hold
 mechanics for one stack, filling the core's `<!-- profile: ID -->` slots with
 `<!-- slot: ID -->` blocks under the same section numbers:
 
-| Profile          | Stack                                                                   |
-| ---------------- | ----------------------------------------------------------------------- |
+| Profile          | Stack                                                                    |
+| ---------------- | ------------------------------------------------------------------------ |
 | `tanstack-start` | Full-stack React on TanStack Start, Drizzle, Better Auth, playwright-bdd |
 | `capacitor-pwa`  | Offline-first Vite SPA, installable PWA, Capacitor shells, Dexie         |
 | `kotlin-spring`  | Kotlin JVM service on Spring Boot                                        |
@@ -19,14 +19,14 @@ Each file in [`standard/references/`](standard/references) holds the mechanics o
 technology several stacks share, or material a rule draws on, too detailed for the
 standard itself:
 
-| Reference           | Technology                                 | Named by                           |
-| ------------------- | ------------------------------------------ | ---------------------------------- |
-| `postgres`          | PostgreSQL, poolers, Azure Flexible Server | `tanstack-start`, `python-fastapi` |
-| `drizzle`           | Drizzle ORM on node-postgres               | `tanstack-start`                   |
-| `visual-directions` | A menu of visual directions (§10.1)        | `tanstack-start`, `capacitor-pwa`  |
-| `ci`                | CI jobs, check names, areas, caches (§12.1) | every profile                     |
-| `test-harness`      | Test ports and test databases (§11)        | every profile                      |
-| `tanstack-testing`  | Contrast, axe, and worker setup (§10.2, §11) | `tanstack-start`                 |
+| Reference           | Technology                                   | Named by                           |
+| ------------------- | -------------------------------------------- | ---------------------------------- |
+| `postgres`          | PostgreSQL, poolers, Azure Flexible Server   | `tanstack-start`, `python-fastapi` |
+| `drizzle`           | Drizzle ORM on node-postgres                 | `tanstack-start`                   |
+| `visual-directions` | A menu of visual directions (§10.1)          | `tanstack-start`, `capacitor-pwa`  |
+| `ci`                | CI jobs, check names, areas, caches (§12.1)  | every profile                      |
+| `test-harness`      | Test ports and test databases (§11)          | every profile                      |
+| `tanstack-testing`  | Contrast, axe, and worker setup (§10.2, §11) | `tanstack-start`                   |
 
 The source lists behind the references are in [`docs/sources/`](docs/sources), which the sync
 does not vendor.
@@ -47,7 +47,7 @@ the pre-profile runner still sync from it.
 
 Why a vendored file rather than a submodule or an npm package: the two consumers of
 this standard are humans reading it and coding agents (Claude Code and the like), and
-agents read *local* files. A real file in each repo keeps the standard offline,
+agents read _local_ files. A real file in each repo keeps the standard offline,
 self-contained, and records in that repo's git history exactly which version it was
 built against.
 
@@ -92,15 +92,21 @@ Vendor these things into your repo once:
    CODING_STANDARDS.*.md
    .standards-version
    scripts/standards-sync.mjs
+   standards/
    ```
 
 Then run `pnpm standards:sync` (or `node scripts/standards-sync.mjs`). It writes
 `CODING_STANDARDS.md` (a generated banner + the assembled body), one
 `CODING_STANDARDS.<name>.md` per reference, and a sibling `.standards-version` next to
-wherever it runs. Commit them all. A reference a later sync no longer names is removed.
+wherever it runs, and the [checks](#checks) your profiles name in `standards/`. Commit
+them all. A reference or a check a later sync no longer names is removed.
 
-- **`standards:sync`** fetches the core, your profiles, the references they (or your
-  config and local profiles) name, and `VERSION` at the canonical `main` HEAD, pins
+`node scripts/standards-sync.mjs --init` does the first sync and prints every step above
+that is still to do, with the exact commands and lines. It edits none of your own files,
+and you can run it again to see what is left.
+
+- **`standards:sync`** fetches the core, your profiles, the references and checks they
+  (or your config and local profiles) name, and `VERSION` at the canonical `main` HEAD, pins
   the newest commit that touched any of them, and rewrites the vendored files only if
   that SHA differs from `.standards-version`, a vendored file was hand-edited or is
   missing, or a local profile changed. The banner carries the version and short
@@ -108,8 +114,11 @@ wherever it runs. Commit them all. A reference a later sync no longer names is r
   never create false diffs. The volatile `syncedAt` lives only in
   `.standards-version`.
 - **`standards:check`** (network-free, for CI) recomputes the hash of the vendored
-  body, of each reference file, and of each local profile, and fails if a vendored
-  file was hand-edited or is missing, or a local profile changed without a re-sync.
+  body, of each reference and check file, and of each local profile, and fails if a
+  vendored file was hand-edited or is missing, or a local profile changed without a
+  re-sync. It also fails if a check is not wired in, a lint rule is turned off, the
+  schema test is skipped, or the baseline breaks its rules. It reads your ESLint config
+  through your own ESLint, so run it after the package install.
 
 The runner needs **no dependencies** and **no auth**: it uses the `gh` CLI when one is
 installed and authenticated (higher rate limit), and otherwise falls back to plain
@@ -120,6 +129,55 @@ To place the vendored file somewhere other than the current directory (e.g. a mo
 sub-app), run the script from that directory, or pass `--dest <path>` /
 `STANDARDS_DEST=<path>`. To rehearse an unmerged change, pass `--source <path>` with a
 local checkout of this repo.
+
+## Checks
+
+A check is code your app runs to enforce rules of the standard. The sync copies each one
+to `standards/<name>/`. You import it, and never edit it.
+
+| Check             | What it is                                                     | Needs          |
+| ----------------- | -------------------------------------------------------------- | -------------- |
+| `tanstack-lint`   | ESLint rules for a TanStack Start app, on ESLint 9 or 10       | `eslint`       |
+| `postgres-schema` | A test that reads a migrated PostgreSQL 15+ database's catalog | `pg`, `vitest` |
+
+Each rule has an ID, such as `standards/form-submit`, listed with its section of the
+standard in the check's `check.json`. The files make no network call and read no secret.
+
+**Adopt the checks in one pull request** that holds the sync, the wiring and the
+baseline. `standards:check` fails until all three are in place, so a pull request with
+the sync alone is red.
+
+1. Run `node scripts/standards-sync.mjs --init` and do each step it prints.
+2. With the test database running, run `node scripts/standards-sync.mjs --baseline`. It
+   writes `standards-baseline.json`, the violations your app already has. Commit it.
+
+**The baseline only shrinks.** The first run of a rule seeds it. After that, a new
+violation fails lint or the schema test, and so does an entry whose code was fixed: run
+`--baseline` again to lower the count.
+
+- `adopted` holds the number of violations each rule had when you adopted it. The seeded
+  counts may never add up to more.
+- `seeded` holds what is left of them, by file for a lint rule and by table, column or
+  key for the schema.
+- `exempt` is written by hand, for a violation that has to stay:
+  `{ "rule": "standards/named-export", "at": "src/plugin.ts", "count": 1, "reason": "…" }`.
+  An entry with no reason fails `standards:check`.
+
+**Settings go in `.standards.json`,** and `--init` lists them:
+
+```json
+{
+  "checks": {
+    "tanstack-lint": { "submitHelpers": ["submitForm"] },
+    "postgres-schema": {
+      "notOwned": [{ "tables": ["user"], "reason": "Better Auth generates it" }]
+    }
+  }
+}
+```
+
+To switch off a check that cannot apply, give the reason and sync again:
+`"postgres-schema": { "off": "DynamoDB, no PostgreSQL" }`.
 
 ## Changing the standard
 
@@ -134,13 +192,19 @@ local checkout of this repo.
    runs `node scripts/build.mjs --check`, which fails when a root file is stale, a
    profile fills a slot the core doesn't have, or a profile names a reference that
    doesn't exist.
-4. Bump [`VERSION`](VERSION) (semver — see [`CHANGELOG.md`](CHANGELOG.md) for what
+4. For a check, edit its folder in [`checks/`](checks) and add an example it must accept
+   and one it must refuse in [`test/`](test). Run `pnpm install`, `pnpm check` and
+   `pnpm test`; the schema tests need PostgreSQL 15 or later installed (`PG_BIN` names its
+   `bin` folder) and start a cluster of their own. A new check is a folder with a
+   `check.json`, named in a profile's front matter (`checks: a, b`). It holds no Markdown,
+   because consumers' CI treats Markdown as documentation and skips its tests.
+5. Bump [`VERSION`](VERSION) (semver — see [`CHANGELOG.md`](CHANGELOG.md) for what
    MAJOR/MINOR/PATCH mean) and add a `CHANGELOG.md` entry.
-5. Open a PR and merge it.
-6. The `release-tag` workflow tags the release: on the push to `main` that changes
+6. Open a PR and merge it.
+7. The `release-tag` workflow tags the release: on the push to `main` that changes
    `VERSION`, it creates the annotated tag `v<VERSION>` on that merge commit. It
    never moves a tag that exists. Check the tag appeared (`git ls-remote --tags
-   origin v<VERSION>`); if the workflow failed, rerun it, or tag by hand with
+origin v<VERSION>`); if the workflow failed, rerun it, or tag by hand with
    `git tag -a v<VERSION> -m v<VERSION> <merge-commit>` and push the tag.
 
 Consumers pick the change up on their next `standards:sync`. A profile change reaches
@@ -153,11 +217,13 @@ whose profiles or config name it.
 standard/core.md           the rules every stack follows
 standard/profiles/*.md     one file per stack, filling the core's slots
 standard/references/*.md   one file per shared technology, vendored beside the standard
+checks/<name>/             one folder per check, vendored to standards/<name>/
+test/                      the tests of the checks and of the runner
 docs/sources/*.md          the sources behind the references, not vendored
 CODING_STANDARDS.md        build output: core + tanstack-start
 CODING_STANDARDS.*.md      build output: the references tanstack-start names
 VERSION                    semver, bumped on every content change
 CHANGELOG.md               one entry per version
-scripts/standards-sync.mjs the vendored, self-contained sync/check runner
-scripts/build.mjs          rebuilds CODING_STANDARDS.md; --check for CI
+scripts/standards-sync.mjs the vendored, self-contained runner: sync, check, init, baseline
+scripts/build.mjs          rebuilds CODING_STANDARDS.md; --check for CI, checks included
 ```

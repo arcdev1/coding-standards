@@ -9,8 +9,9 @@
 //
 //   node scripts/build.mjs           rebuild the root files
 //   node scripts/build.mjs --check   fail if a root file is stale, a profile fails to
-//                                    assemble against the core, or a profile names
-//                                    a reference standard/references/ lacks
+//                                    assemble against the core, a profile names a
+//                                    reference or a check that does not exist, or a
+//                                    check's manifest does not match its folder
 
 import {
   existsSync,
@@ -24,6 +25,7 @@ import { fileURLToPath } from 'node:url'
 
 import {
   assemble,
+  parseCheck,
   parseProfile,
   parseReference,
   referenceFile,
@@ -51,6 +53,36 @@ const loadReference = (name) => {
     throw new Error(`standard/references/${name}.md is named "${ref.name}"`)
   return ref
 }
+const checkDir = join(ROOT, 'checks')
+const sections = new Set(
+  [...core.matchAll(/^#{2,3} (\d+(?:\.\d+)?)\.? /gm)].map((m) => m[1]),
+)
+// A check's manifest is what consumers copy, wire in and cite, so it must match the
+// folder, and each rule must name a section the core has.
+function loadCheck(name) {
+  const dir = join(checkDir, name)
+  if (!existsSync(join(dir, 'check.json')))
+    throw new Error(`a profile names check "${name}", but ${dir} is missing`)
+  const check = parseCheck({
+    text: readFileSync(join(dir, 'check.json'), 'utf8'),
+    name,
+  })
+  const listed = ['check.json', ...check.files].sort().join(', ')
+  const present = readdirSync(dir).sort().join(', ')
+  if (listed !== present)
+    throw new Error(
+      `checks/${name}/check.json lists ${listed}; the folder has ${present}`,
+    )
+  for (const { id, section } of check.rules) {
+    if (!/^standards\/[a-z][a-z-]+$/.test(id))
+      throw new Error(`checks/${name}: "${id}" is not a rule ID`)
+    if (!sections.has(section))
+      throw new Error(
+        `checks/${name}: ${id} cites §${section}, not in the core`,
+      )
+  }
+  return check
+}
 // Root reference copies the build no longer produces.
 const orphanReferences = () =>
   readdirSync(ROOT).filter(
@@ -69,6 +101,7 @@ for (const file of readdirSync(profileDir).filter((f) => f.endsWith('.md'))) {
   const name = file.replace(/\.md$/, '')
   const profiles = [loadProfile(name)]
   const references = referencesFor(profiles)
+  profiles[0].checks.forEach(loadCheck)
   const lines = assemble({ core, profiles, references }).split('\n').length
   const over =
     lines > LINE_BUDGET
@@ -84,6 +117,14 @@ for (const file of readdirSync(profileDir).filter((f) => f.endsWith('.md'))) {
 // Every reference parses, including one no profile names yet.
 for (const file of readdirSync(referenceDir).filter((f) => f.endsWith('.md')))
   loadReference(file.replace(/\.md$/, ''))
+
+// Every check is sound, and no two rules share an ID.
+const ruleIds = readdirSync(checkDir)
+  .map(loadCheck)
+  .flatMap((check) => check.rules.map((rule) => rule.id))
+const repeated = ruleIds.filter((id, i) => ruleIds.indexOf(id) !== i)
+if (repeated.length > 0)
+  throw new Error(`two checks define ${repeated.join(', ')}`)
 
 const profiles = [loadProfile('tanstack-start')]
 const references = referencesFor(profiles)
@@ -119,7 +160,7 @@ if (process.argv.includes('--check')) {
     process.exit(1)
   }
   console.log(
-    `build:check OK — ${[...outputs.keys()].join(', ')} match standard/, and every profile assembles.`,
+    `build:check OK — ${[...outputs.keys()].join(', ')} match standard/, every profile assembles, and every check is sound.`,
   )
 } else {
   for (const [file, text] of outputs) writeFileSync(join(ROOT, file), text)

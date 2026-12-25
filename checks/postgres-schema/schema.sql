@@ -34,7 +34,8 @@ columns AS (
 indexes AS (
   SELECT i.indrelid AS oid, i.indexrelid::regclass::text AS name, i.indisunique,
     i.indnullsnotdistinct, m.amname,
-    -- The key columns in order, INCLUDE columns left out; 0 is an expression.
+    -- The key columns in order, INCLUDE columns left out; 0 is an expression. indkey
+    -- counts from 0, and the slice taken here counts from 1.
     (i.indkey::int2[])[0:i.indnkeyatts - 1] AS keys,
     pg_get_expr(i.indpred, i.indrelid) AS predicate
   FROM pg_index i
@@ -114,7 +115,7 @@ WHERE NOT EXISTS (
   SELECT 1 FROM indexes i
   WHERE i.oid = t.oid AND i.amname IN ('btree', 'hash')
     -- The index starts with the key's columns, in any order.
-    AND i.keys[0:cardinality(con.conkey) - 1] @> con.conkey
+    AND i.keys[1:cardinality(con.conkey)] @> con.conkey
     -- A partial index serves the key only when it leaves out nothing but nulls.
     AND (i.predicate IS NULL OR (cardinality(con.conkey) = 1 AND i.predicate = k.not_null))
 )

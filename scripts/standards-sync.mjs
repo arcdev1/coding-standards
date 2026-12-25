@@ -52,7 +52,7 @@
 //              or the baseline grew. Reading the app's ESLint config needs the app's
 //              packages installed.
 //   --init     Print what this app still has to do to adopt the standard, with the
-//              exact commands and lines. Syncs first when nothing is vendored yet, and
+//              exact commands and lines. Syncs first when no check is vendored yet, and
 //              edits no file of the app's own.
 //   --baseline Run the checks and record what they find in standards-baseline.json: a
 //              rule's first run seeds it, and every later run only lowers it.
@@ -861,7 +861,7 @@ function baselineProblems({ dest, checks }) {
   const waiting = [...kinds.keys()].filter((id) => !(id in adopted))
   if (waiting.length > 0)
     problems.push(
-      `${BASELINE_FILE} does not record ${waiting.join(', ')}: run \`node scripts/standards-sync.mjs --baseline\` once, in the pull request that wires the check in.`,
+      `${BASELINE_FILE} does not record ${waiting.length === kinds.size ? 'any rule yet' : waiting.join(', ')}: run \`node scripts/standards-sync.mjs --baseline\` once, in the pull request that wires the check in.`,
     )
   for (const [id, entries] of Object.entries(seeded)) {
     if (!Object.values(entries).every(isCount))
@@ -914,8 +914,6 @@ async function findingsOf({ dest, check }) {
   try {
     if (check.wiring.kind === 'eslint') {
       const ESLint = await appESLint(dest)
-      // The vendored config reads this when it loads, and then allows nothing.
-      process.env.STANDARDS_FINDINGS = file
       const eslint = new ESLint({
         cwd: dest,
         ruleFilter: ({ ruleId }) => ruleId.startsWith('standards/'),
@@ -932,7 +930,6 @@ async function findingsOf({ dest, check }) {
         for (const { ruleId } of suppressedMessages)
           if (live.has(ruleId)) add(ruleId, at)
       }
-      delete process.env.STANDARDS_FINDINGS
     } else {
       const { path } = findWiredTest({ dest, check })
       execFileSync(join(dest, 'node_modules/.bin/vitest'), ['run', path], {
@@ -999,6 +996,9 @@ async function runBaseline(dest) {
   const checks = readVendoredChecks({ dest, meta })
   const found = {}
   const failures = []
+  // The vendored lint config reads this once, when it is first imported, and then
+  // allows nothing. So it is set before anything loads the app's ESLint config.
+  process.env.STANDARDS_FINDINGS = '1'
   for (const check of checks) {
     const problems = await wiringProblems({ dest, check })
     if (problems.length > 0) {
@@ -1055,24 +1055,25 @@ const FORMATTER_IGNORES = [
 const CI_FILES =
   /^(\.github|\.gitea)\/workflows\/.+\.ya?ml$|^[\w.-]*pipelines[\w.-]*\.ya?ml$/
 
-/** The CI files between `dest` and the root of its repository, as absolute paths. */
+/** The CI files of the repository that holds `dest`, as absolute paths. */
 function ciFiles(dest) {
-  for (let dir = dest; ; dir = dirname(dir)) {
-    const root = existsSync(join(dir, '.git'))
-    if (root || dir === dirname(dir))
-      return [
-        ...['.github', '.gitea'].flatMap((d) =>
-          filesUnder(join(dir, d)).map((f) => `${d}/${f}`),
-        ),
-        ...readdirSync(dir),
-      ]
-        .filter((f) => CI_FILES.test(f))
-        .map((f) => join(dir, f))
-  }
+  let root = dest
+  while (!existsSync(join(root, '.git')) && root !== dirname(root))
+    root = dirname(root)
+  if (!existsSync(join(root, '.git'))) root = dest
+  return [
+    ...['.github', '.gitea'].flatMap((d) =>
+      filesUnder(join(root, d)).map((f) => `${d}/${f}`),
+    ),
+    ...readdirSync(root),
+  ]
+    .filter((f) => CI_FILES.test(f))
+    .map((f) => join(root, f))
 }
 
 async function runInit({ dest, source }) {
-  if (!readLocalMeta(dest)) await runSync({ dest, source })
+  // Nothing vendored yet, or vendored by a runner that knew no checks.
+  if (!readLocalMeta(dest)?.checks) await runSync({ dest, source })
   const meta = readLocalMeta(dest)
   const checks = readVendoredChecks({ dest, meta })
   const pkgPath = join(dest, 'package.json')
@@ -1179,7 +1180,7 @@ async function runInit({ dest, source }) {
   console.log(
     todo.length === 0
       ? 'Everything is in place.'
-      : `${todo.length} left. Do them in order, in one pull request with the sync, and run \`node scripts/standards-sync.mjs --init\` again after each. The last one done, \`pnpm standards:check\`, \`pnpm lint\` and \`pnpm test\` pass.`,
+      : `${todo.length} left. Do them in order, in one pull request with the sync, and run \`node scripts/standards-sync.mjs --init\` again after each. When none is left, \`pnpm standards:check\`, \`pnpm lint\` and \`pnpm test\` pass.`,
   )
 }
 

@@ -155,7 +155,7 @@ connection, or a pooled one when none is set, so several calls can share a trans
 def find_by_id(*, context: Context, query: OrderIdQuery) -> list[Order]:
     with connection(context) as conn, conn.cursor(row_factory=class_row(Order)) as cur:
         cur.execute("SELECT id, status, version FROM orders WHERE id = %s", (query.id,))
-        return cur.fetchall()  # a list even by id, so a duplicate surfaces
+        return cur.fetchall()  # a list even by id, so a duplicate shows
 ```
 
 - **Pass every value through a placeholder.** Pass a varying identifier through `psycopg.sql`.

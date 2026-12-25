@@ -240,7 +240,7 @@ Symmetry, stepped geometric ornament, and metallic accents on a deep jewel groun
 - **Layout.** Centered, symmetrical compositions, framed panels, generous margins.
 - **Fits:** events, hospitality, invitations, premium consumer products.
 - **Fails:** thin display faces lose legibility below about 24px. Gold on a dark ground
-  often fails AA for small text.
+  looks rich but often fails AA for small text.
 - **Reduced motion and dark mode.** Ornament appears complete. The entry is dark
   first; its light theme is ivory paper with deep jewel type and the same brass.
 

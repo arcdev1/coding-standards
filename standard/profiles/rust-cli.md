@@ -27,8 +27,8 @@ crate, dev-dependencies included, must therefore meet all of these:
 - It is added in one commit with its allow-list entry and an ADR.
 
 **Where std has no primitive, use the established crate.** The ADR names the concern, the
-crate, what it pulls in, and the std-only alternative. An ADR that chooses to write your own
-says why the crate does not fit.
+crate, what it pulls in, and the std-only alternative. An ADR that chooses to write your own code
+instead says why the crate does not fit.
 
 - **Subprocesses** run through `std::process::Command`, with each argument its own `arg`.
 - **File locks** use `std::fs::File::lock` (Rust 1.89).
@@ -114,7 +114,7 @@ pub fn kill(pids: &[Pid], signal: Signal)
 <!-- /slot -->
 
 <!-- slot: 5.2 -->
-- **Return a multi-part value as a named struct.** `parse_band(..) -> (u16, u16)` becomes
+- **Pass a multi-part value between functions as a named struct.** `parse_band(..) -> (u16, u16)` becomes
   `-> Band { lo, hi }`.
 - **Use std's `Result`.** The failure type is an enum per function, with one variant per code
   that holds the data the caller acts on. The caller narrows it with `match`. Add no Result or

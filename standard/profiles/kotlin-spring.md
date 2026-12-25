@@ -24,7 +24,7 @@ references: ci, test-harness
 | Configuration      | `@ConfigurationProperties` data classes                | `@Value` strings spread across beans             |
 | Wiring             | constructor injection                                  | `@Autowired lateinit var` fields                 |
 | Health probes      | Spring Boot Actuator                                   | a hand-written health endpoint                   |
-| Per-caller auth    | Spring Security, once callers have identities or roles | hand-rolled session or role checks               |
+| Per-caller auth    | Spring Security, once callers have identities or roles | session or role checks of your own               |
 
 - **Put the `@SpringBootApplication` class in the root package.** Default component scanning
   then reaches every slice. A `scanBasePackages` attribute means the class is misplaced.
@@ -213,7 +213,7 @@ Once the service has a PostgreSQL database, add `"references": ["postgres"]` to
 
 <!-- slot: 9 -->
 `ErrorCode` is an enum of the six codes. `AppException(code, message, cause)` extends
-`RuntimeException`. Both live in the `error` package. One advice sets every status:
+`RuntimeException`. Both are in the `error` package. One advice sets every status:
 
 ```kotlin
 @RestControllerAdvice

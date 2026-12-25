@@ -25,7 +25,8 @@ function synced(options) {
 }
 
 test('every shipped rule has an example it accepts and one it refuses', async () => {
-  const { rules } = await import('../checks/tanstack-lint/index.mjs')
+  const { default: config } = await import('../checks/tanstack-lint/index.mjs')
+  const { rules } = config.find((block) => block.plugins).plugins.standards
   const names = Object.keys(rules).map((name) => `standards/${name}`)
   assert.deepEqual(
     manifest.rules.map((r) => r.id),

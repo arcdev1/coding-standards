@@ -183,7 +183,7 @@ const submitCall = [
   ...submitHelpers.map((name) => `[callee.name='${name}']`),
 ].join(', ')
 
-export const rules = {
+const rules = {
   'form-submit': refuse(
     `JSXOpeningElement[name.name='form']:not(:has(JSXAttribute[name.name='onSubmit'] CallExpression:matches(${submitCall})))`,
     'A <form> is TanStack Form: submit it with form.handleSubmit() from useForm (§0).',

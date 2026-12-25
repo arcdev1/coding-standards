@@ -1642,7 +1642,9 @@ from 320px. Level AAA is not a target.
     relying on concurrent requests arriving together.
   - Where the repository defines a throttled test run (a slow-machine profile), run
     it before the first push of a change to a test of a limit, a timeout, a queue,
-    or a clock.
+    or a clock. The author of that change runs it once. A gate over several merged
+    changes does not repeat it, because the CI runner is already the slow machine.
+    The run starts as many test workers as CI does.
 - **No test depends on the order tests run in.** Each test builds the state it
   reads, or a `beforeEach` resets what tests change; a `beforeAll` holds only state
   that no test changes. The unit and integration runner shuffles test order on every
@@ -2090,6 +2092,16 @@ run once per merge.
   Batch related changes into one pull request, since every merge bills a push run
   and a full run: a note about a change (a handoff, an ADR amendment, a roadmap line)
   goes in the pull request it describes, never in a follow-up of its own.
+- **Test thoroughly before the push, and keep CI light and independent.** The local
+  gate is the thorough run, because a developer machine is usually faster and answers
+  sooner. CI proves the change on a clean machine that no contributor, human or agent,
+  can skip or vouch for, so a quick check that runs in both places is intended. The
+  full suite runs in the lane this section gives it.
+  - Match the local gate to CI in what changes a result: the runtime version, where
+    the database runs, and which environment variables are set. When CI finds a fault
+    the local gate could not show, close that difference too.
+  - Record how long each part of the local gate takes and what it finds. Drop a part
+    only when it is slow and finds nothing.
 - **Pin what CI runs.** Pin a runner image to a version, and every action or task to
   its full commit SHA, the CI service's own included. Read tool versions from files in
   the repository (the package manager field, a version file) that CI and a developer

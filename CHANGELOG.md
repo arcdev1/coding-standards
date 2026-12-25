@@ -7,6 +7,18 @@ change, with the commit tagged `v<version>`. `MAJOR` = a rule changed or was rem
 in a way that could fail existing code review; `MINOR` = a rule added; `PATCH` =
 wording, examples, or typo fixes with no change in what passes.
 
+## 4.10.0 — 2026-12-24
+
+From measuring a local gate over batches of changes. The throttled run took 60% and
+71% of the two gates that ran it, and found nothing the normal run had not shown.
+
+- Core §11: the author of a change to a test of a limit, a timeout, a queue or a clock
+  runs the throttled run once, and a gate over several changes does not repeat it. It
+  starts as many test workers as CI does.
+- Core §12.1: the local gate is the thorough run, and CI is the light, independent
+  proof. The local gate matches CI's runtime version, database location and environment
+  variables. A slow part of the local gate that finds nothing is dropped.
+
 ## 4.9.0 — 2026-12-23
 
 Issue #39. Both changes come from deviations that agents kept by declaring them.

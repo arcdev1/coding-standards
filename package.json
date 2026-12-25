@@ -1,0 +1,22 @@
+{
+  "name": "coding-standards",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.29.0",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:check": "node scripts/build.mjs --check",
+    "check": "prettier --check scripts checks test",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@typescript-eslint/parser": "8.72.0",
+    "eslint10": "npm:eslint@10.15.0",
+    "eslint9": "npm:eslint@9.39.5",
+    "pg": "8.23.0",
+    "prettier": "3.9.6",
+    "typescript": "6.0.3",
+    "vitest4": "npm:vitest@4.1.12",
+    "vitest5": "npm:vitest@5.1.2"
+  }
+}

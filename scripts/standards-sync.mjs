@@ -27,6 +27,16 @@
 // `<!-- references -->` marker lists them, so a reader opens one only when the
 // change at hand touches that technology.
 //
+// A check (checks/<name>/) is code an app runs: lint rules, or a test's assertion. A
+// profile names its checks in its front matter (`checks: a, b`), and .standards.json
+// may switch one off with a reason or carry its settings:
+//
+//   { "checks": { "postgres-schema": { "off": "DynamoDB, no PostgreSQL" } } }
+//
+// Each one is vendored, byte for byte, to <dest>/standards/<name>/. The app wires it
+// in with a few lines that --init prints. What the check found on the day the app
+// adopted it goes in <dest>/standards-baseline.json, which only shrinks.
+//
 // Modes:
 //   (default)  Fetch VERSION, the core and the named profiles at the canonical main
 //              HEAD; if the local .standards-version SHA differs (or the file was
@@ -34,10 +44,18 @@
 //                <dest>/CODING_STANDARDS.md          generated header + body (no timestamp)
 //                <dest>/CODING_STANDARDS.<name>.md   one per reference, same header
 //                <dest>/.standards-version           { version, sha, profiles, bodyHash, … }
-//   --check    Network-free: recompute the local body hash (and each reference's and
-//              local profile's hash) and compare them to .standards-version; fail if a
-//              vendored file was hand-edited or a local profile changed without a
-//              re-sync.
+//                <dest>/standards/<name>/*           the checks, verbatim
+//   --check    Network-free: recompute the local body hash (and each reference's, each
+//              check file's and each local profile's hash) and compare them to
+//              .standards-version; fail if a vendored file was hand-edited or a local
+//              profile changed without a re-sync. Fail too if a check is not wired in,
+//              or the baseline grew. Reading the app's ESLint config needs the app's
+//              packages installed.
+//   --init     Print what this app still has to do to adopt the standard, with the
+//              exact commands and lines. Syncs first when no check is vendored yet, and
+//              edits no file of the app's own.
+//   --baseline Run the checks and record what they find in standards-baseline.json: a
+//              rule's first run seeds it, and every later run only lowers it.
 //
 // Fetch: uses `gh api` when available (authenticated — higher rate limit, and works
 // even if the canonical repo is private); otherwise falls back to unauthenticated
@@ -55,11 +73,16 @@ import {
   readdirSync,
   writeFileSync,
   existsSync,
+  mkdirSync,
+  mkdtempSync,
   realpathSync,
   rmSync,
+  rmdirSync,
 } from 'node:fs'
-import { join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { dirname, join, relative, resolve, sep } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const CANONICAL_REPO = 'arcdev1/coding-standards'
 const DEFAULT_BRANCH = 'main'
@@ -67,6 +90,14 @@ const STANDARD_PATH = 'CODING_STANDARDS.md'
 const CORE_PATH = 'standard/core.md'
 const PROFILE_DIR = 'standard/profiles'
 const REFERENCE_DIR = 'standard/references'
+const CHECK_DIR = 'checks'
+const CHECK_MANIFEST = 'check.json'
+const VENDORED_CHECKS = 'standards'
+const BASELINE_FILE = 'standards-baseline.json'
+const NAME = /^[\w-]+$/
+// One flat folder per check. Markdown is refused: every consumer's CI treats it as
+// documentation, and a check is code.
+const CHECK_FILE = /^(?!.*\.md$)[\w-]+(\.[\w-]+)+$/i
 const REFERENCE_FILE = /^CODING_STANDARDS\.[\w-]+\.md$/
 const VERSION_PATH = 'VERSION'
 const CONFIG_FILE = '.standards.json'
@@ -183,16 +214,55 @@ export function parseProfile({ text, scope }) {
       throw new Error(`profile ${meta.name ?? '?'} fills slot "${m[1]}" twice`)
     slots.set(m[1], m[2].trim())
   }
+  const list = (value) =>
+    (value ?? '')
+      .split(',')
+      .map((name) => name.trim())
+      .filter(Boolean)
   return {
     name: meta.name ?? 'local',
     title: meta.title ?? 'Local rules',
     scope,
-    references: (meta.references ?? '')
-      .split(',')
-      .map((r) => r.trim())
-      .filter(Boolean),
+    references: list(meta.references),
+    checks: list(meta.checks),
     slots,
   }
+}
+
+/** Parses a check's manifest, and throws on one the runner could not vendor safely. */
+export function parseCheck({ text, name }) {
+  const check = JSON.parse(text)
+  if (check.name !== name)
+    throw new Error(
+      `${CHECK_DIR}/${name}/${CHECK_MANIFEST} names itself "${check.name}"`,
+    )
+  for (const file of check.files)
+    if (!CHECK_FILE.test(file))
+      throw new Error(`check ${name} lists a file it cannot ship: "${file}"`)
+  return check
+}
+
+/**
+ * The checks an app gets: those its profiles name, plus any .standards.json gives
+ * settings for, less those it switches off.
+ */
+export function checkNames({ profiles, config }) {
+  const named = profiles.flatMap((p) => p.checks)
+  for (const [name, { off }] of Object.entries(config)) {
+    if (!NAME.test(name)) throw fatal(`unknown check name "${name}"`)
+    if (off === undefined) continue
+    if (typeof off !== 'string' || !off.trim())
+      throw fatal(
+        `${CONFIG_FILE}: "off" of check ${name} is the reason, as text`,
+      )
+    if (!named.includes(name))
+      throw fatal(
+        `${CONFIG_FILE} switches off "${name}", which no profile names`,
+      )
+  }
+  return [...new Set([...named, ...Object.keys(config)])].filter(
+    (name) => config[name]?.off === undefined,
+  )
 }
 
 function fillSlot({ id, profiles }) {
@@ -223,12 +293,13 @@ function renumberChecklist(text) {
 
 function parseArgs(argv) {
   const args = {
-    check: false,
+    mode: 'sync',
     dest: process.env.STANDARDS_DEST || process.cwd(),
     source: null,
   }
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--check') args.check = true
+    if (['--check', '--init', '--baseline'].includes(argv[i]))
+      args.mode = argv[i].slice(2)
     else if (argv[i] === '--dest') args.dest = argv[++i]
     else if (argv[i] === '--source') args.source = resolve(argv[++i])
   }
@@ -282,7 +353,7 @@ function readConfig(dest) {
     .concat(raw.local ?? [])
     .map((entry) => (typeof entry === 'string' ? { path: entry } : entry))
   const references = [].concat(raw.references ?? [])
-  return { profiles, local, references }
+  return { profiles, local, references, checks: raw.checks ?? {} }
 }
 
 function readLocalProfiles({ dest, local }) {
@@ -382,11 +453,46 @@ function fatal(message) {
   return Object.assign(new Error(message), { fatal: true })
 }
 
+// Only a definite absence is fatal; a network error keeps its own message and the
+// next fetch path.
+function isAbsent(err) {
+  const detail = `${err.code ?? ''} ${err.message ?? err} ${err.stderr ?? ''}`
+  return /ENOENT|HTTP 404|Not Found/.test(detail)
+}
+
+/** One check's manifest and files, as { name, manifest, files: { file: text } }. */
+async function fetchCheck({ name, source, head }) {
+  const dir = `${CHECK_DIR}/${name}`
+  let text
+  try {
+    text = await source.file(`${dir}/${CHECK_MANIFEST}`, head)
+  } catch (err) {
+    if (!isAbsent(err)) throw err
+    throw fatal(
+      `check "${name}" does not exist in ${CHECK_DIR}/ at ${head.slice(0, 7)}`,
+    )
+  }
+  const manifest = parseCheck({ text, name })
+  const texts = await Promise.all(
+    manifest.files.map((file) => source.file(`${dir}/${file}`, head)),
+  )
+  const files = { [CHECK_MANIFEST]: text }
+  manifest.files.forEach((file, i) => (files[file] = texts[i]))
+  return { name, manifest, files }
+}
+
 /**
- * Fetches the core, the named profiles, and VERSION at one main HEAD, plus the
- * newest commit that touched any of them: the SHA this consumer pins.
+ * Fetches the core, the named profiles, their references and checks, and VERSION at
+ * one main HEAD, plus the newest commit that touched any of them: the SHA this
+ * consumer pins.
  */
-async function fetchCanonical({ profiles, references, source }) {
+async function fetchCanonical({
+  profiles,
+  references,
+  checks,
+  localChecks,
+  source,
+}) {
   const profilePaths = profiles.map((p) => `${PROFILE_DIR}/${p.name}.md`)
   const attempt = async (source) => {
     const head = await source.head()
@@ -414,10 +520,7 @@ async function fetchCanonical({ profiles, references, source }) {
         try {
           text = await source.file(referencePaths[i], head)
         } catch (err) {
-          // Only a definite absence is fatal; a network error keeps its own message
-          // and the next fetch path.
-          const detail = `${err.code ?? ''} ${err.message ?? err} ${err.stderr ?? ''}`
-          if (!/ENOENT|HTTP 404|Not Found/.test(detail)) throw err
+          if (!isAbsent(err)) throw err
           throw fatal(
             `reference "${name}" does not exist in ${REFERENCE_DIR}/ at ${head.slice(0, 7)}`,
           )
@@ -430,7 +533,22 @@ async function fetchCanonical({ profiles, references, source }) {
         return text
       }),
     )
-    const paths = [CORE_PATH, ...profilePaths, ...referencePaths]
+    const wanted = checkNames({
+      profiles: [
+        ...profileTexts.map((text) => parseProfile({ text })),
+        { checks: localChecks },
+      ],
+      config: checks,
+    })
+    const fetchedChecks = await Promise.all(
+      wanted.map((name) => fetchCheck({ name, source, head })),
+    )
+    const paths = [
+      CORE_PATH,
+      ...profilePaths,
+      ...referencePaths,
+      ...wanted.map((name) => `${CHECK_DIR}/${name}`),
+    ]
     const touched = await Promise.all(
       paths.map((p) => source.lastCommit(p, head)),
     )
@@ -443,6 +561,7 @@ async function fetchCanonical({ profiles, references, source }) {
       version: version.trim(),
       profileTexts,
       referenceTexts,
+      checks: fetchedChecks,
       sha: newest.sha,
       shortSha: newest.sha.slice(0, 7),
     }
@@ -482,7 +601,7 @@ function readLocalMeta(dest) {
   }
 }
 
-function runCheck(dest) {
+async function runCheck(dest) {
   const mdPath = join(dest, STANDARD_PATH)
   const meta = readLocalMeta(dest)
   if (!existsSync(mdPath) || !meta) {
@@ -526,8 +645,545 @@ function runCheck(dest) {
       process.exit(1)
     }
   }
+  const problems = checkFileProblems({ dest, meta })
+  // Wiring and baseline are read through the vendored manifests, so they say nothing
+  // until those are intact.
+  if (problems.length === 0) {
+    const checks = readVendoredChecks({ dest, meta })
+    for (const check of checks)
+      problems.push(...(await wiringProblems({ dest, check })))
+    problems.push(...baselineProblems({ dest, checks }))
+  }
+  if (problems.length > 0) {
+    console.error(
+      `standards:check FAILED\n${problems.map((p) => `  - ${p}`).join('\n')}\n` +
+        `\`node scripts/standards-sync.mjs --init\` prints the lines each check needs.`,
+    )
+    process.exit(1)
+  }
+  const names = Object.keys(meta.checks ?? {})
   console.log(
-    `standards:check OK — vendored ${STANDARD_PATH} matches v${meta.version} (${meta.sha.slice(0, 7)}).`,
+    `standards:check OK — vendored ${STANDARD_PATH} matches v${meta.version} (${meta.sha.slice(0, 7)})` +
+      `${names.length ? `, and ${names.join(', ')} ${names.length > 1 ? 'are' : 'is'} wired in` : ''}.`,
+  )
+}
+
+// ---- checks: vendored files, wiring, baseline ----
+
+const checkPath = (name, file) => `${VENDORED_CHECKS}/${name}/${file}`
+
+/** Every file under `dir`, as paths relative to it with forward slashes. */
+function filesUnder(dir, skip = () => false) {
+  if (!existsSync(dir)) return []
+  const walk = (folder) =>
+    readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
+      const path = join(folder, entry.name)
+      if (skip(entry.name)) return []
+      if (entry.isDirectory()) return walk(path)
+      return [relative(dir, path).split(sep).join('/')]
+    })
+  return walk(dir)
+}
+
+const hashFile = (path) =>
+  existsSync(path) ? `sha256:${sha256(readFileSync(path, 'utf8'))}` : null
+
+/** What differs between standards/ and what the last sync wrote there. */
+function checkFileProblems({ dest, meta }) {
+  const problems = []
+  const recorded = new Set()
+  for (const [name, files] of Object.entries(meta.checks ?? {}))
+    for (const [file, hash] of Object.entries(files)) {
+      const path = checkPath(name, file)
+      recorded.add(path)
+      const got = hashFile(join(dest, path))
+      if (got !== hash)
+        problems.push(
+          `${path} is ${got ? 'hand-edited' : 'missing'}. It is generated: change it upstream (${CANONICAL_REPO}) and re-run \`pnpm standards:sync\`.`,
+        )
+    }
+  for (const file of filesUnder(join(dest, VENDORED_CHECKS))) {
+    const path = `${VENDORED_CHECKS}/${file}`
+    if (!recorded.has(path))
+      problems.push(
+        `${path} is not part of the standard: ${VENDORED_CHECKS}/ holds generated files alone. Move or delete it.`,
+      )
+  }
+  const { checks } = readConfig(dest)
+  for (const [name, { off }] of Object.entries(checks))
+    if ((off === undefined) !== name in (meta.checks ?? {}))
+      problems.push(
+        `${CONFIG_FILE} changed check ${name} since the last sync: re-run \`pnpm standards:sync\`.`,
+      )
+  return problems
+}
+
+function readVendoredChecks({ dest, meta }) {
+  return Object.keys(meta.checks ?? {}).map((name) =>
+    parseCheck({
+      text: readFileSync(join(dest, checkPath(name, CHECK_MANIFEST)), 'utf8'),
+      name,
+    }),
+  )
+}
+
+/** The app's own ESLint, from its node_modules, or null when it is not installed. */
+async function appESLint(dest) {
+  let entry
+  try {
+    entry = createRequire(join(dest, 'package.json')).resolve('eslint')
+  } catch {
+    return null
+  }
+  const module = await import(pathToFileURL(entry).href)
+  return module.ESLint ?? module.default.ESLint
+}
+
+/** Why `check` is not in force in this app; empty when it is. */
+async function wiringProblems({ dest, check }) {
+  const { wiring } = check
+  if (wiring.kind === 'eslint') return eslintProblems({ dest, check })
+  if (wiring.kind === 'test') {
+    const { problem } = findWiredTest({ dest, check })
+    return problem ? [problem] : []
+  }
+  return [
+    `${check.name} is wired in a way this runner does not know ("${wiring.kind}"): sync again with the current scripts/standards-sync.mjs.`,
+  ]
+}
+
+/**
+ * Asks ESLint for the final config of a file each rule covers. That sees what the text
+ * of the config cannot show: a later block that turns a rule off, or an ignored folder.
+ */
+async function eslintProblems({ dest, check }) {
+  const ESLint = await appESLint(dest)
+  if (!ESLint)
+    return [
+      `${check.name} needs eslint, which is not installed here: run \`pnpm install\` before \`standards:check\`.`,
+    ]
+  const eslint = new ESLint({ cwd: dest })
+  const configs = new Map()
+  const configFor = async (probe) => {
+    if (!configs.has(probe))
+      configs.set(probe, await eslint.calculateConfigForFile(join(dest, probe)))
+    return configs.get(probe)
+  }
+  const missing = []
+  const off = []
+  try {
+    for (const { id, probe } of check.rules) {
+      const setting = (await configFor(probe))?.rules?.[id]
+      const severity = Array.isArray(setting) ? setting[0] : setting
+      if (severity === undefined) missing.push(id)
+      else if (severity !== 2 && severity !== 'error')
+        off.push(`${id} is not an error for ${probe}`)
+    }
+  } catch (err) {
+    return [`the ESLint config does not load: ${err.message}`]
+  }
+  if (missing.length === check.rules.length)
+    return [
+      `${check.name} is not wired in: ${check.wiring.file} does not spread standards/${check.name}/index.mjs.`,
+    ]
+  return [
+    ...missing.map(
+      (id) => `${check.name}: ${id} reaches no file, so its folder is ignored`,
+    ),
+    ...off.map((line) => `${check.name}: ${line}`),
+  ]
+}
+
+const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$/
+const NOT_SOURCE = (name) =>
+  name.startsWith('.') ||
+  ['node_modules', VENDORED_CHECKS, 'dist', 'coverage'].includes(name)
+
+/** The app's test file that calls a check's assertion, or why none counts. */
+function findWiredTest({ dest, check }) {
+  const { imports, call, file } = check.wiring
+  const callers = filesUnder(dest, NOT_SOURCE)
+    .filter((path) => TEST_FILE.test(path))
+    .map((path) => {
+      const text = readFileSync(join(dest, path), 'utf8')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/^\s*\/\/.*$/gm, '')
+      return { path, text }
+    })
+    .filter(
+      ({ text }) =>
+        text.includes(imports) && new RegExp(`\\b${call}\\s*\\(`).test(text),
+    )
+  if (callers.length === 0)
+    return {
+      problem: `${check.name} is not wired in: no test calls ${call}() from ${imports} (${file} is the usual place).`,
+    }
+  // `skipIf` stays allowed: an app with a database-free lane guards its tests with it.
+  const running = callers.find(
+    ({ text }) =>
+      !/\.(skip|todo)\b|\bx(it|test|describe)\s*\(|\bskip\s*:\s*true/.test(
+        text,
+      ),
+  )
+  if (!running)
+    return {
+      problem: `${check.name}: ${callers[0].path} skips the test. Remove the skip, or switch the check off with a reason in ${CONFIG_FILE}.`,
+    }
+  return { path: running.path }
+}
+
+// ---- the baseline ----
+
+function readBaseline(dest) {
+  const path = join(dest, BASELINE_FILE)
+  const raw = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {}
+  return {
+    adopted: raw.adopted ?? {},
+    seeded: raw.seeded ?? {},
+    exempt: raw.exempt ?? [],
+  }
+}
+
+const sum = (entries) => Object.values(entries).reduce((a, b) => a + b, 0)
+const isCount = (n) => Number.isInteger(n) && n > 0
+
+/**
+ * What breaks the baseline's own rules: a rule not adopted yet, more seeded violations
+ * than the change that adopted the rule found, an entry with no reason, or an entry
+ * for a file that is gone. The checks themselves compare the counts with the code.
+ */
+function baselineProblems({ dest, checks }) {
+  const { adopted, seeded, exempt } = readBaseline(dest)
+  const kinds = new Map(
+    checks.flatMap((c) => c.rules.map((r) => [r.id, c.wiring.kind])),
+  )
+  const problems = []
+  const waiting = [...kinds.keys()].filter((id) => !(id in adopted))
+  if (waiting.length > 0)
+    problems.push(
+      `${BASELINE_FILE} does not record ${waiting.length === kinds.size ? 'any rule yet' : waiting.join(', ')}: run \`node scripts/standards-sync.mjs --baseline\` once, in the pull request that wires the check in.`,
+    )
+  for (const [id, entries] of Object.entries(seeded)) {
+    if (!Object.values(entries).every(isCount))
+      problems.push(`${BASELINE_FILE}: every count under ${id} is 1 or more.`)
+    else if (sum(entries) > (adopted[id] ?? 0))
+      problems.push(
+        `${BASELINE_FILE}: ${id} lists ${sum(entries)} seeded violations and was adopted with ${adopted[id] ?? 0}. Fix the new code, or add an "exempt" entry with a reason.`,
+      )
+  }
+  for (const { rule, at, count = 1, reason } of exempt) {
+    if (!rule || !at || !isCount(count))
+      problems.push(
+        `${BASELINE_FILE}: an exempt entry needs a rule, an "at", and a count of 1 or more.`,
+      )
+    else if (typeof reason !== 'string' || !reason.trim())
+      problems.push(
+        `${BASELINE_FILE}: the exempt entry of ${rule} for ${at} has no reason.`,
+      )
+  }
+  const listed = [
+    ...Object.keys(adopted).map((id) => ({ id })),
+    ...Object.entries(seeded).flatMap(([id, entries]) =>
+      Object.keys(entries).map((at) => ({ id, at })),
+    ),
+    ...exempt.map(({ rule, at }) => ({ id: rule, at })),
+  ]
+  const unknown = new Set(
+    listed.filter(({ id }) => id && !kinds.has(id)).map(({ id }) => id),
+  )
+  for (const id of unknown)
+    problems.push(
+      `${BASELINE_FILE} names ${id}, which no check here has. Run \`node scripts/standards-sync.mjs --baseline\`.`,
+    )
+  for (const { id, at } of listed)
+    if (at && kinds.get(id) === 'eslint' && !existsSync(join(dest, at)))
+      problems.push(
+        `${BASELINE_FILE}: ${id} lists ${at}, which is gone. Run \`node scripts/standards-sync.mjs --baseline\`.`,
+      )
+  return problems
+}
+
+/** { rule: { at: count } } for every rule of `check`, with the baseline left out. */
+async function findingsOf({ dest, check }) {
+  const found = Object.fromEntries(check.rules.map(({ id }) => [id, {}]))
+  const add = (rule, at) => {
+    if (rule in found) found[rule][at] = (found[rule][at] ?? 0) + 1
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'standards-findings-'))
+  const file = join(dir, 'findings.json')
+  try {
+    if (check.wiring.kind === 'eslint') {
+      const ESLint = await appESLint(dest)
+      const eslint = new ESLint({
+        cwd: dest,
+        ruleFilter: ({ ruleId }) => ruleId.startsWith('standards/'),
+      })
+      for (const {
+        filePath,
+        messages,
+        suppressedMessages,
+      } of await eslint.lintFiles(['.'])) {
+        const at = relative(dest, filePath).split(sep).join('/')
+        const live = new Set(messages.map((m) => m.ruleId))
+        for (const { ruleId } of messages) add(ruleId, at)
+        // The rule counts a violation before ESLint applies an inline disable.
+        for (const { ruleId } of suppressedMessages)
+          if (live.has(ruleId)) add(ruleId, at)
+      }
+    } else {
+      const { path } = findWiredTest({ dest, check })
+      execFileSync(join(dest, 'node_modules/.bin/vitest'), ['run', path], {
+        cwd: dest,
+        env: { ...process.env, STANDARDS_FINDINGS: file },
+        stdio: ['ignore', 'pipe', 'pipe'],
+        encoding: 'utf8',
+      })
+      if (!existsSync(file))
+        throw new Error(
+          `${path} skipped itself: set the test database it needs, and run this again`,
+        )
+      for (const { rule, at } of JSON.parse(readFileSync(file, 'utf8')))
+        add(rule, at)
+    }
+    return found
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+/**
+ * The baseline after one more run. A rule seen for the first time is adopted with
+ * everything found; for any other, a seeded count can only fall.
+ */
+export function nextBaseline({ baseline, found, shipped }) {
+  const keep = (map) =>
+    Object.fromEntries(Object.entries(map).filter(([id]) => shipped.has(id)))
+  const adopted = keep(baseline.adopted)
+  const seeded = keep(baseline.seeded)
+  const exempt = baseline.exempt.filter(({ rule }) => shipped.has(rule))
+  for (const [id, counts] of Object.entries(found)) {
+    const first = !(id in adopted)
+    const entries = {}
+    for (const [at, count] of Object.entries(counts)) {
+      const excused = exempt
+        .filter((e) => e.rule === id && e.at === at)
+        .reduce((total, e) => total + (e.count ?? 1), 0)
+      const left = Math.max(0, count - excused)
+      const next = first ? left : Math.min(left, seeded[id]?.[at] ?? 0)
+      if (next > 0) entries[at] = next
+    }
+    if (first) adopted[id] = sum(entries)
+    if (Object.keys(entries).length > 0) seeded[id] = entries
+    else delete seeded[id]
+  }
+  const sorted = (map) =>
+    Object.fromEntries(Object.entries(map).sort(([a], [b]) => (a < b ? -1 : 1)))
+  return {
+    adopted: sorted(adopted),
+    seeded: sorted(
+      Object.fromEntries(
+        Object.entries(seeded).map(([id, entries]) => [id, sorted(entries)]),
+      ),
+    ),
+    exempt,
+  }
+}
+
+async function runBaseline(dest) {
+  const meta = readLocalMeta(dest)
+  if (!meta?.checks)
+    throw new Error(
+      'No check is vendored here: run `pnpm standards:sync` first.',
+    )
+  const checks = readVendoredChecks({ dest, meta })
+  const found = {}
+  const failures = []
+  // The vendored lint config reads this once, when it is first imported, and then
+  // allows nothing. So it is set before anything loads the app's ESLint config.
+  process.env.STANDARDS_FINDINGS = '1'
+  for (const check of checks) {
+    const problems = await wiringProblems({ dest, check })
+    if (problems.length > 0) {
+      failures.push(...problems)
+      continue
+    }
+    try {
+      Object.assign(found, await findingsOf({ dest, check }))
+    } catch (err) {
+      const output = `${err.stdout ?? ''}${err.stderr ?? ''}`.trim()
+      failures.push(`${check.name} did not run: ${output || err.message}`)
+    }
+  }
+  const before = readBaseline(dest)
+  const after = nextBaseline({
+    baseline: before,
+    found,
+    shipped: new Set(checks.flatMap((c) => c.rules.map((r) => r.id))),
+  })
+  writeFileSync(
+    join(dest, BASELINE_FILE),
+    JSON.stringify(after, null, 2) + '\n',
+  )
+  for (const id of Object.keys(found).sort()) {
+    const left = sum(after.seeded[id] ?? {})
+    if (!(id in before.adopted)) console.log(`${id}: adopted with ${left}`)
+    else if (left < sum(before.seeded[id] ?? {}))
+      console.log(`${id}: ${sum(before.seeded[id])} → ${left}`)
+  }
+  if (failures.length > 0) {
+    console.error(
+      `standards:baseline — not recorded:\n${failures.map((f) => `  - ${f}`).join('\n')}`,
+    )
+    process.exit(1)
+  }
+  console.log(
+    `standards:baseline — ${BASELINE_FILE} is current. A violation it does not list still fails its check.`,
+  )
+}
+
+// ---- init ----
+
+const SCRIPTS = {
+  'standards:sync': 'node scripts/standards-sync.mjs',
+  'standards:check': 'node scripts/standards-sync.mjs --check',
+}
+const FORMATTER_IGNORES = [
+  STANDARD_PATH,
+  'CODING_STANDARDS.*.md',
+  '.standards-version',
+  'scripts/standards-sync.mjs',
+  // Anchored, so a folder such as docs/standards/ is still formatted.
+  `/${VENDORED_CHECKS}/`,
+]
+const CI_FILES =
+  /^(\.github|\.gitea)\/workflows\/.+\.ya?ml$|^[\w.-]*pipelines[\w.-]*\.ya?ml$/
+
+/** The CI files of the repository that holds `dest`, as absolute paths. */
+function ciFiles(dest) {
+  let root = dest
+  while (!existsSync(join(root, '.git')) && root !== dirname(root))
+    root = dirname(root)
+  if (!existsSync(join(root, '.git'))) root = dest
+  return [
+    ...['.github', '.gitea'].flatMap((d) =>
+      filesUnder(join(root, d)).map((f) => `${d}/${f}`),
+    ),
+    ...readdirSync(root),
+  ]
+    .filter((f) => CI_FILES.test(f))
+    .map((f) => join(root, f))
+}
+
+async function runInit({ dest, source }) {
+  // Nothing vendored yet, or vendored by a runner that knew no checks.
+  if (!readLocalMeta(dest)?.checks) await runSync({ dest, source })
+  const meta = readLocalMeta(dest)
+  const checks = readVendoredChecks({ dest, meta })
+  const pkgPath = join(dest, 'package.json')
+  const pkg = existsSync(pkgPath)
+    ? JSON.parse(readFileSync(pkgPath, 'utf8'))
+    : {}
+  const steps = []
+  const step = (title, todo) => steps.push({ title, todo })
+
+  const scripts = Object.entries(SCRIPTS).filter(
+    ([name]) => !pkg.scripts?.[name],
+  )
+  step('package.json has the standards scripts', [
+    ...(scripts.length ? ['Add to "scripts" in package.json:', ''] : []),
+    ...scripts.map(([name, run]) => `  "${name}": "${run}",`),
+  ])
+
+  const installed = { ...pkg.dependencies, ...pkg.devDependencies }
+  const packages = [...new Set(checks.flatMap((c) => c.packages))].filter(
+    (name) => !(name in installed),
+  )
+  step(
+    'The packages the checks use are installed',
+    packages.length ? ['Run:', '', `  pnpm add -D ${packages.join(' ')}`] : [],
+  )
+
+  const ignorePath = join(dest, '.prettierignore')
+  const ignored = existsSync(ignorePath)
+    ? readFileSync(ignorePath, 'utf8')
+        .split('\n')
+        .map((l) => l.trim().replace(/^\//, ''))
+    : []
+  const unignored = FORMATTER_IGNORES.filter(
+    (line) => !ignored.includes(line.replace(/^\//, '')),
+  )
+  step('The formatter leaves the generated files alone', [
+    ...(unignored.length
+      ? ["Add to .prettierignore (or your formatter's ignore file):", '']
+      : []),
+    ...unignored.map((line) => `  ${line}`),
+  ])
+
+  for (const check of checks) {
+    const problems = await wiringProblems({ dest, check })
+    step(
+      `${check.name}: ${check.title}`,
+      problems.length
+        ? [
+            ...problems,
+            '',
+            `Add to ${check.wiring.file}:`,
+            '',
+            ...check.wiring.lines.map((l) => (l ? `  ${l}` : '')),
+            '',
+            `Settings go in ${CONFIG_FILE}, under "checks": { "${check.name}": { … } }:`,
+            ...check.settings.map((s) => `  - ${s}`),
+            `An app the check cannot apply to switches it off with a reason:`,
+            `  "checks": { "${check.name}": { "off": "<why it cannot apply>" } }`,
+            `and then runs standards:sync again.`,
+          ]
+        : [],
+    )
+  }
+
+  if (checks.length > 0) {
+    const problems = baselineProblems({ dest, checks })
+    step(
+      `${BASELINE_FILE} records what the checks found on adoption`,
+      problems.length
+        ? [
+            ...problems,
+            '',
+            'Once every check above is wired in, and with the test database running, run once and commit the file:',
+            '',
+            '  node scripts/standards-sync.mjs --baseline',
+          ]
+        : [],
+    )
+  }
+
+  const inCi = ciFiles(dest).some((f) =>
+    /standards:check|standards-sync\.mjs --check/.test(readFileSync(f, 'utf8')),
+  )
+  step(
+    'CI runs standards:check',
+    inCi
+      ? []
+      : [
+          'Add a CI step after the package install:',
+          '',
+          '  pnpm standards:check',
+        ],
+  )
+
+  const todo = steps.filter((s) => s.todo.length > 0)
+  console.log(
+    `standards:init — v${meta.version} in ${dest}. This command edits none of the app's own files.\n`,
+  )
+  steps.forEach(({ title, todo: lines }, i) => {
+    console.log(`${i + 1}. [${lines.length ? 'to do' : 'done'}] ${title}`)
+    for (const line of lines) console.log(line ? `   ${line}` : '')
+    if (lines.length) console.log('')
+  })
+  console.log(
+    todo.length === 0
+      ? 'Everything is in place.'
+      : `${todo.length} left. Do them in order, in one pull request with the sync, and run \`node scripts/standards-sync.mjs --init\` again after each. When none is left, \`pnpm standards:check\`, \`pnpm lint\` and \`pnpm test\` pass.`,
   )
 }
 
@@ -535,15 +1191,23 @@ async function runSync({ dest, source }) {
   const config = readConfig(dest)
   const locals = readLocalProfiles({ dest, local: config.local })
   // A local profile may name canonical references in its front matter too.
-  const localRefs = locals.flatMap(
-    ({ text }) => parseProfile({ text }).references,
-  )
-  const { core, version, profileTexts, referenceTexts, sha, shortSha } =
+  const localParsed = locals.map(({ text }) => parseProfile({ text }))
+  const localRefs = localParsed.flatMap((p) => p.references)
+  const { core, version, profileTexts, referenceTexts, checks, sha, shortSha } =
     await fetchCanonical({
       ...config,
       references: [...config.references, ...localRefs],
+      localChecks: localParsed.flatMap((p) => p.checks),
       source,
     })
+  const checkHashes = Object.fromEntries(
+    checks.map(({ name, files }) => [
+      name,
+      Object.fromEntries(
+        Object.entries(files).map(([f, text]) => [f, `sha256:${sha256(text)}`]),
+      ),
+    ]),
+  )
   const references = referenceTexts.map((text) => parseReference({ text }))
   const profiles = [
     ...config.profiles.map((p, i) =>
@@ -581,11 +1245,19 @@ async function runSync({ dest, source }) {
       .sort()
       .join() === Object.keys(referenceHashes).sort().join() &&
     Object.entries(referenceHashes).every(([f, h]) => vendoredHash(f) === h)
+  const checksCurrent =
+    JSON.stringify(local?.checks ?? {}) === JSON.stringify(checkHashes) &&
+    Object.entries(checkHashes).every(([name, files]) =>
+      Object.entries(files).every(
+        ([f, hash]) => hashFile(join(dest, checkPath(name, f))) === hash,
+      ),
+    )
   if (
     local &&
     local.sha === sha &&
     currentBodyHash === expectedBodyHash &&
-    referencesCurrent
+    referencesCurrent &&
+    checksCurrent
   ) {
     console.log(
       `standards:sync — already up to date (v${version}, ${shortSha}). No changes.`,
@@ -602,6 +1274,7 @@ async function runSync({ dest, source }) {
     bodyHash: expectedBodyHash,
     referenceHashes,
     localHashes,
+    checks: checkHashes,
     source: CANONICAL_REPO,
     syncedAt: new Date().toISOString(),
   }
@@ -632,6 +1305,12 @@ async function runSync({ dest, source }) {
     )
       rmSync(join(dest, file), { force: true })
   }
+  for (const { name, files } of checks) {
+    mkdirSync(join(dest, VENDORED_CHECKS, name), { recursive: true })
+    for (const [file, text] of Object.entries(files))
+      writeFileSync(join(dest, checkPath(name, file)), lf(text))
+  }
+  removeDroppedChecks({ dest, before: local?.checks ?? {}, after: checkHashes })
   writeFileSync(
     join(dest, '.standards-version'),
     JSON.stringify(meta, null, 2) + '\n',
@@ -641,18 +1320,40 @@ async function runSync({ dest, source }) {
   if (!local) action = `wrote v${version} (${shortSha})`
   else if (local.sha !== sha) action = `updated ${local.shortSha} → ${shortSha}`
   else action = `rebuilt (v${version}, ${shortSha})`
-  const refs = references.length
-    ? `, and ${references.map((r) => referenceFile(r.name)).join(', ')}`
-    : ''
+  const extras = [
+    ...references.map((r) => referenceFile(r.name)),
+    ...checks.map((c) => `${VENDORED_CHECKS}/${c.name}/`),
+  ]
   console.log(
-    `standards:sync — ${action} with ${profileNames.join(' + ')} in ${dest}${refs}.`,
+    `standards:sync — ${action} with ${profileNames.join(' + ')} in ${dest}` +
+      `${extras.length ? `, and ${extras.join(', ')}` : ''}.`,
   )
+  if (checks.length > 0)
+    console.log(
+      'Run `node scripts/standards-sync.mjs --init` to see whether each check is wired in.',
+    )
+}
+
+/** Removes the check files the last sync wrote and this one does not, by exact name. */
+function removeDroppedChecks({ dest, before, after }) {
+  for (const [name, files] of Object.entries(before)) {
+    if (!NAME.test(name)) continue
+    const dir = join(dest, VENDORED_CHECKS, name)
+    for (const file of Object.keys(files))
+      if (CHECK_FILE.test(file) && !after[name]?.[file])
+        rmSync(join(dir, file), { force: true })
+    for (const folder of [dir, join(dest, VENDORED_CHECKS)])
+      if (existsSync(folder) && readdirSync(folder).length === 0)
+        rmdirSync(folder)
+  }
 }
 
 if (isMain()) {
   try {
-    const { check, dest, source } = parseArgs(process.argv.slice(2))
-    if (check) runCheck(dest)
+    const { mode, dest, source } = parseArgs(process.argv.slice(2))
+    if (mode === 'check') await runCheck(dest)
+    else if (mode === 'init') await runInit({ dest, source })
+    else if (mode === 'baseline') await runBaseline(dest)
     else await runSync({ dest, source })
   } catch (err) {
     console.error(err.message || err)

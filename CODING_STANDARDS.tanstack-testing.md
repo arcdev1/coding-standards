@@ -1,0 +1,53 @@
+<!-- Built from standard/references/tanstack-testing.md by
+     scripts/build.mjs. Edit those files, not this one. -->
+
+# Test mechanics on TanStack Start
+
+The mechanics behind the `tanstack-start` rules of [§10.2
+Accessibility](CODING_STANDARDS.md#102-accessibility), [§11
+Testing](CODING_STANDARDS.md#11-testing), and [§11.1 End-to-end
+coverage](CODING_STANDARDS.md#111-end-to-end-coverage).
+
+## 1. Accessibility checks
+
+- **Read `src/styles.css` as text in the token test** (`readFileSync`), because Vitest stubs
+  stylesheet imports. The test takes `:root` for light, and `.dark` over it for dark.
+- **List `styles.css` in `forceRerunTriggers`** in `vitest.config.ts`. A token change then
+  reruns the token test under a related-files run.
+- **Use `@axe-core/playwright` for the browser check**, with
+  `.withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'])`. Run it
+  from an `AfterStep` hook in the shared steps file, when the step's `keywordType` is
+  `'Outcome'` or the step is the scenario's last.
+- **Track every page the scenario opens with an auto fixture.** It wraps
+  `browser.newContext` to see the contexts a step opens, and to mark one opened with
+  `javaScriptEnabled: false`. The check skips that context's pages with a
+  `test.info().annotations` entry.
+- **In each check:**
+  - switch the theme the way the app's toggle does (the theme cookie and the `.dark` class)
+  - hold transitions still with a constructed stylesheet, so no color is read mid-fade
+  - set the viewport to 390×844 for a wider page
+  - put the theme, the viewport, and the focus back
+- **Skip a page whose browser context has scripts turned off**, and have the test record the skip. The
+  checker runs inside the page. Another scenario checks the same page with scripts on.
+
+## 2. Worker databases in Vitest
+
+- **Migrate the worker databases once, in Vitest's `globalSetup`.** It creates and
+  migrates the databases for worker ids 1 to `maxWorkers`. It hands the list to the
+  workers with `project.provide`, and they read it with `inject`.
+- **A setup file (`setupFiles`) loads only the database driver and the per-file work.** It
+  migrates a database only when the list lacks it. Vitest 4 starts a process for every test
+  file, so a setup file runs once per file.
+
+## 3. Playwright workers
+
+- **Give each Playwright worker its own database and app server.** `workers` can then be
+  raised without scenarios sharing state. The config:
+  - derives each worker's database name from the worktree and the worker's parallel index
+  - takes the worker's port, at the same index, from the run of ports the worktree
+    recorded ([§1 of the `test-harness`
+    reference](CODING_STANDARDS.test-harness.md#1-ports))
+  - provisions the databases before the run
+  - starts one server per worker
+- **`workers: 1` against one shared server is acceptable only while the full suite takes
+  under five minutes.**

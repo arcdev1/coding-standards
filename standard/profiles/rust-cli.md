@@ -2,10 +2,12 @@
 name: rust-cli
 title: Rust command-line tool
 summary: A Rust binary that people and agents run from a shell, on Cargo and std, with cargo-deny, rustfmt, clippy, cargo test and Gherkin features run against the built binary.
+references: ci, test-harness
 ---
 
 <!-- slot: stack -->
-- **Language and build:** Rust, edition 2024, std first; Cargo, with `Cargo.lock` committed.
+- **Language and build:** Rust, edition 2024, using std before any crate; Cargo, with
+  `Cargo.lock` committed.
 - **Tooling:** rustfmt and clippy at their defaults; cargo-deny and a publish-age cooldown.
 - **Data:** PostgreSQL through `psql`, `createdb` and `dropdb`; state in flat files.
 - **Tests:** `cargo test` (inline unit tests, integration tests against the built binary)
@@ -14,38 +16,43 @@ summary: A Rust binary that people and agents run from a shell, on Cargo and std
 <!-- /slot -->
 
 <!-- slot: 0 -->
-**std is the first primitive.** Reach for a crate only for a concern std has no
-primitive for. A crate's build script and proc macros run on the build machine with an
-install script's privileges, so every crate, dev-dependencies included, passes
-`cargo deny check` (named in `deny.toml`'s `[bans] allow` list, no build script,
-crates.io as the only source), resolves under cargo's 3-day cooldown
-(`[registry] global-min-publish-age = "3 days"`), has its source read before it is
-added, and lands in one commit with its allow-list entry and an ADR.
+**Use std first.** Use a crate only for a concern std has no primitive for. A crate's build
+script and proc macros run on the build machine with an install script's privileges. Every
+crate, dev-dependencies included, must therefore meet all of these:
 
-Where std has no primitive, the core rule holds and the established crate is the
-primitive. The ADR is the core's proposal and its decision in one record, naming the
-concern, the crate, what it pulls in, and the std-only alternative. An ADR that chooses
-to hand-roll states why the crate does not fit (the `url` crate pulls in idna and the
-ICU4X Unicode crates for one path swap). Subprocesses run through `std::process::Command`
-with each argument its own `arg`, file locks use `std::fs::File::lock` (Rust 1.89), and
-arguments go through one parser, chosen by ADR, that yields a typed request per command.
+- It passes `cargo deny check`: named in `deny.toml`'s `[bans] allow` list, no build script,
+  crates.io as the only source.
+- It resolves under cargo's 3-day cooldown (`[registry] global-min-publish-age = "3 days"`).
+- Its source is read before it is added.
+- It is added in one commit with its allow-list entry and an ADR.
+
+**Where std has no primitive, use the established crate.** The ADR names the concern, the
+crate, what it pulls in, and the std-only alternative. An ADR that chooses code
+written in the project over the crate says why the crate does not fit.
+
+- **Subprocesses** run through `std::process::Command`, with each argument its own `arg`.
+- **File locks** use `std::fs::File::lock` (Rust 1.89).
+- **Arguments** go through one parser, chosen by ADR, that returns a typed request per command.
 <!-- /slot -->
 
 <!-- slot: 1 -->
-- **`rust-version` is the oldest toolchain the code builds on.** Clippy's
+- **Set `rust-version` to the oldest toolchain the code builds on.** Clippy's
   `incompatible_msrv` lint flags any std API stabilized after it.
-- **Silence a lint only with `#[expect(lint, reason = "...")]`** on the narrowest item.
-  `expect` fails once the lint stops firing, so a suppression cannot outlive its cause.
-  `allow_attributes_without_reason = "deny"` under `[lints.clippy]` in `Cargo.toml` fails
-  an attribute with no reason ([§5.3](#53-comments)).
-- **Every `unsafe` block carries a `// SAFETY:` comment** stating why it is sound.
-- **Import through `crate::` paths.** The one glob import is `use super::*` in
-  `mod tests`. An item stays private until another module calls it, so the `pub` items
-  are the module's API.
+- **Silence a lint only with `#[expect(lint, reason = "...")]`**, on the narrowest item.
+  `expect` fails once the lint stops firing, so a suppression cannot outlast its cause.
+- **Set `allow_attributes_without_reason = "deny"`** under `[lints.clippy]` in `Cargo.toml`. It
+  fails an attribute with no reason ([§5.3](#53-comments)).
+- **Give every `unsafe` block a `// SAFETY:` comment** that states why it is sound.
+- **Import through `crate::` paths.** The one glob import is `use super::*` in `mod tests`.
+- **Keep an item private until another module calls it.** The `pub` items are then the module's
+  API.
 <!-- /slot -->
 
 <!-- slot: 2 -->
-The repo carries no `rustfmt.toml` or `clippy.toml`, so the defaults are the house style.
+- **Add no `rustfmt.toml`.** rustfmt's defaults are the project's style.
+- **Put in `clippy.toml` only the limit of a lint that needs one** (`too_many_arguments`,
+  `fn_params_excessive_bools`).
+
 The five steps are cargo commands:
 
 | Step        | Runs                                                                          |
@@ -56,17 +63,14 @@ The five steps are cargo commands:
 | `test`      | `cargo test --locked`, the unit and integration suite                         |
 | `test:e2e`  | `cargo test --locked --test e2e`, the Gherkin suite                           |
 
-`cargo deny check` sits in `lint` because it lints the dependency graph and fails on a
-finding (an unlisted crate, a build script, a RustSec advisory); `check` stays the
-formatter alone and needs no network. `.githooks/pre-commit` runs `check`, `lint` and
-`test` in that order, and each clone enables it with `git config core.hooksPath .githooks`.
-With no CI, the hook is the gate and whoever merges runs `test:e2e` first.
+`.githooks/pre-commit` runs `check`, `lint` and `test` in that order. Enable it in each clone
+with `git config core.hooksPath .githooks`. With no CI, the hook is the gate, and whoever
+merges runs `test:e2e` first.
 <!-- /slot -->
 
 <!-- slot: 3 -->
-rustc's naming lints enforce Rust's conventions (`snake_case`, `UpperCamelCase` types,
-`SCREAMING_SNAKE_CASE` constants). A slice's entry point is the bare module
-(`src/preview.rs`); its layers are child modules named for the layer (`preview::db`).
+A slice's entry point is the bare module (`src/preview.rs`). Its layers are child modules named
+for the layer (`preview::db`).
 <!-- /slot -->
 
 <!-- slot: 4 -->
@@ -74,55 +78,59 @@ rustc's naming lints enforce Rust's conventions (`snake_case`, `UpperCamelCase` 
 | ---------------------------------- | --------------------------------------------------------------------------- |
 | `src/main.rs`, `src/bin/<name>.rs` | One binary each: `main` calls the library and returns its `ExitCode`        |
 | `src/cli.rs`                       | Dispatch, and the one mapping from error to exit status ([§9](#9-errors-and-middleware)) |
-| `src/cmd/<command>.rs`             | The edge, one per subcommand: parse arguments into a typed request, call the slice, print |
-| `src/<slice>.rs` + `src/<slice>/`  | A slice: the bare module is the entry point, and its layers are private child modules (`store.rs`, `db.rs`), so the compiler keeps callers on the entry point |
+| `src/cmd/<command>.rs`             | The transport edge, one per subcommand: parse arguments into a typed request, call the slice, print |
+| `src/<slice>.rs` + `src/<slice>/`  | A slice: the bare module is the entry point. Its layers are private child modules (`store.rs`, `db.rs`), so the compiler makes callers use the entry point |
 | `src/<program>.rs`                 | A wrapper over one external program no slice owns (`git.rs`, `process.rs`) |
 
-- **A command module never calls another command module.** A step two commands share
-  (a teardown) lives in the slice.
-- **Unit tests sit inline** in a `#[cfg(test)] mod tests` at the foot of their module;
-  integration tests live in `tests/`, where cargo looks for them.
+- **A command module never calls another command module.** Put a step two commands share
+  (a teardown) in the slice.
+- **Put unit tests inline**, in a `#[cfg(test)] mod tests` at the end of their module.
+- **Put integration tests in `tests/`**, where cargo looks for them.
 <!-- /slot -->
 
 <!-- slot: 5 -->
-A module opens with its `use` lines, then the public types and functions highest level
-first, each `impl` beneath its type, each private helper beneath its first caller, and
-`mod tests` last. Rust resolves items in any order, so the order serves the reader alone.
-A `//!` or `///` comment is written only where [§5.3](#53-comments) calls for one.
+Order a module like this:
+
+1. its `use` lines
+2. the public types and functions, highest level first, with each `impl` beneath its type and
+   each private helper beneath its first caller
+3. `mod tests`
 <!-- /slot -->
 
 <!-- slot: 5.1 -->
-Rust has no named arguments. **A function takes a params struct once it has more than
-two parameters, and every `bool` parameter becomes an enum.** A struct literal names every
-field at the call site, and a variant says what `true` meant. `self` does not count.
+Rust has no named arguments, so two parameters may stay positional here, where the core names
+the second.
+
+- **Take a params struct once a function has more than two parameters.** `self` does not count.
+  A struct literal names every field at the call site.
+- **Make every `bool` parameter an enum.** A variant says what `true` meant.
 
 ```rust
-// ✗ the call site is a puzzle: kill(&pids, true)
+// ✗ the call site does not say what `true` means: kill(&pids, true)
 pub fn kill(pids: &[Pid], force: bool)
-// ✓ kill(&pids, Signal::Kill), and past two: start_app(StartApp { run, port, log })
+// ✓ kill(&pids, Signal::Kill); with more than two: start_app(StartApp { run, port, log })
 pub fn kill(pids: &[Pid], signal: Signal)
 ```
-
-A trait method (`Display::fmt`, `Drop::drop`) and a closure handed to a std API keep the
-signature the trait or the API defines.
 <!-- /slot -->
 
 <!-- slot: 5.2 -->
-- **A multi-part value crosses a function boundary as a named struct.**
-  `parse_band(..) -> (u16, u16)` becomes `-> Band { lo, hi }`.
-- **`Result` is std's.** The failure type is an enum per function, one variant per code
-  with the data the caller acts on, narrowed with `match`. Add no Result or error crate.
-- **A lookup whose miss is a normal answer returns `Option`**, so the type checker makes
-  every caller handle the miss that a sentinel (`""`, `0`) hides.
-- **"Throw" is `?` on the app error.** A failure that ends the command propagates
-  unchanged as `Err(AppError)` up to `cli::run` ([§9](#9-errors-and-middleware)). A
-  caller whose only move on a classifying function's failure is to fail converts it with
-  a `From` impl or `map_err`.
-- **`panic!`, `unwrap` and `expect` mark bugs only**: a broken invariant the code itself
+- **Pass a multi-part value between functions as a named struct.** `parse_band(..) -> (u16, u16)` becomes
+  `-> Band { lo, hi }`.
+- **Use std's `Result`.** The failure type is an enum per function, with one variant per code
+  that holds the data the caller acts on. The caller narrows it with `match`. Add no Result or
+  error crate.
+- **Return `Option` from a lookup whose miss is a normal answer.** The type checker then makes
+  every caller handle the miss. A sentinel (`""`, `0`) hides it.
+- **"Throw" is `?` on the app error.** A failure that ends the command propagates unchanged as
+  `Err(AppError)` up to `cli::run` ([§9](#9-errors-and-middleware)). When a classifying
+  function fails and the caller's only move is to fail, the caller converts the failure with a
+  `From` impl or `map_err`.
+- **Use `panic!`, `unwrap` and `expect` for bugs only**: a broken invariant the code itself
   guarantees. Input, I/O and subprocess failures return `Err`. Tests may unwrap.
-- **A shell-out returns `Result`.** Its error carries the program, the exit status and
-  the captured stderr, so `db::exists` returning `Result<bool, CmdError>` tells a broken
-  connection from a missing database. A failure ignored on purpose is discarded with `let _ =`.
+- **Return `Result` from a function that runs another program.** Its error carries the program,
+  the exit status and the captured stderr. `db::exists` returning `Result<bool, CmdError>`
+  therefore tells a broken connection from a missing database.
+- **Discard a failure ignored on purpose with `let _ =`.**
 <!-- /slot -->
 
 <!-- slot: 6 -->
@@ -130,17 +138,21 @@ signature the trait or the API defines.
 <!-- /slot -->
 
 <!-- slot: 7.1 -->
-**A state file is a schema.** Parse it at read time into a typed struct: an enum for each
-closed set (`Flavor::Built`, `Flavor::Dev`), integers for ports, pids and epochs, and
-`Option` for a key that may be absent. One function renders it back. A two-state choice
-is an enum value (`mode=spa`), so a third state needs no format change.
+**Treat a state file as a schema.** Parse it into a typed struct when you read it:
+
+- an enum for each closed set (`Flavor::Built`, `Flavor::Dev`)
+- integers for ports, pids and epochs
+- `Option` for a key that may be absent
+
+One function renders the struct back. Write a two-state choice as an enum value (`mode=spa`), so
+a third state needs no format change.
 <!-- /slot -->
 
 <!-- slot: 7.2 -->
-SQL lives in the slice's `db` module, and **no value is spliced into SQL text.** Pass
-each value as a psql variable, referenced as `:'name'` (a quoted literal) or `:"name"` (a
-quoted identifier). psql interpolates variables in SQL read from stdin or a file and
-sends a `-c` string as written, so feed the statement on stdin:
+Put SQL in the slice's `db` module. **Never insert a value into SQL text.** Pass each value as a
+psql variable, referenced as `:'name'` (a quoted literal) or `:"name"` (a quoted identifier).
+Send the statement on stdin. psql replaces variables in SQL it reads from stdin or a file, and
+sends a `-c` string as written:
 
 ```rust
 // ✗ the value becomes SQL text
@@ -149,31 +161,35 @@ sends a `-c` string as written, so feed the statement on stdin:
 .args(["-tA", "-v", "ON_ERROR_STOP=1", "-v"]).arg(format!("name={name}"))
 ```
 
-`createdb` and `dropdb` take the name as an argument and quote it themselves. A reader
-returns `Result<Vec<T>, CmdError>`: no rows is `Ok(vec![])`, and a psql that fails to
-start or exits non-zero is `Err`.
+`createdb` and `dropdb` take the name as an argument and quote it themselves.
+
+A finder returns `Result<Vec<T>, CmdError>`. No rows is `Ok(vec![])`. A psql that fails to start
+or exits non-zero is `Err`. An `Err` here is this stack's throw ([§5.2](#52-return-values)), so it
+is not the `Result` that core §5.2 forbids a data-access function to return.
 <!-- /slot -->
 
 <!-- slot: 7.3 -->
-A file has no compare-and-swap, so **a state file that two runs may rewrite is locked
-across the whole read-modify-write**: an exclusive `File::lock` on a lock file beside it,
-held from the read through a temp-file write and `fs::rename`. A concurrent run waits, a
-reader sees the old file or the new one, and the lock releases when its `File` drops,
-early `?` returns included.
+**Lock a state file that two runs may rewrite across the whole read-modify-write.** A file has
+no compare-and-swap. Take an exclusive `File::lock` on a lock file beside it, and hold the lock
+from the read through a temp-file write and `fs::rename`.
+
+A concurrent run waits, and a run that only reads sees the old file or the new one. The lock
+releases when its `File` drops, early `?` returns included.
 <!-- /slot -->
 
 <!-- slot: 8 -->
-**Does not apply.** A CLI has no form, no session owner and no wire payload; each command
-parses its arguments into a typed request once ([§4](#4-project-structure)).
+**Does not apply.** A CLI has no form, no session owner and no wire payload. Each command parses
+its arguments into a typed request once ([§4](#4-project-structure)).
 <!-- /slot -->
 
 <!-- slot: 9 -->
-The app error is `AppError` in `src/error.rs`: a `code: Code`, a `message` for humans and
-a `source: Option<Box<dyn Error + Send + Sync>>`, with `Display` and `Error` written by
-hand. `Code` adds `Usage` to the core's codes for a malformed command line (an unknown
-command or flag, a missing or unparseable value). **`cli::run` is the one place that maps
-a code to an exit status**; it prints `<tool>: <message>` on stderr, and `main` returns
-the status as `std::process::ExitCode`.
+The app error is `AppError` in `src/error.rs`. It holds a `code: Code`, a `message` for humans and
+a `source: Option<Box<dyn Error + Send + Sync>>`. Write its `Display` and `Error` by hand. `Code`
+adds `Usage` to the core's codes, for a malformed command line (an unknown command or flag, a
+missing or unparseable value).
+
+**`cli::run` is the one place that maps a code to an exit status.** It prints
+`<tool>: <message>` on stderr, and `main` returns the status as `std::process::ExitCode`.
 
 | Status | Meaning                                                                     |
 | ------ | --------------------------------------------------------------------------- |
@@ -183,43 +199,47 @@ the status as `std::process::ExitCode`.
 | 101    | a panic, which is a bug (Rust's own status)                                 |
 | 141    | stdout closed by its reader (`tool ls \| head`), as a shell reports SIGPIPE |
 
-- **A command never picks a status.** A code gets its own status only when a caller
-  branches on it, with a row here and in the tool's help.
-- **stdout carries the result; stderr carries progress and diagnostics**, so an agent can
-  parse stdout as it is. Output text, exit statuses and state-file formats are contracts,
-  and changing one needs its scenario ([§11.1](#111-end-to-end-coverage)).
-- **stdout goes through one macro that exits 141 on a broken pipe**, since Rust ignores
-  SIGPIPE and `println!` panics. It is the one caller of `std::process::exit`, which
+- **A command never picks a status.** Give a code its own status only when a caller branches on
+  it. Add a row for it here and in the tool's help.
+- **Write the result to stdout, and progress and diagnostics to stderr.** An agent can then
+  parse stdout as it is.
+- **Treat output text, exit statuses and state-file formats as contracts.** Changing one needs
+  its scenario ([§11.1](#111-end-to-end-coverage)).
+- **Write stdout through one macro that exits 141 on a broken pipe**, because Rust ignores
+  SIGPIPE and `println!` panics. The macro is the one caller of `std::process::exit`, which
   skips destructors.
 <!-- /slot -->
 
 <!-- slot: 10 -->
-**Does not apply.** A CLI has no UI layer; its help, output and exit statuses are
-behavior, covered by [§9](#9-errors-and-middleware) and [§11.1](#111-end-to-end-coverage).
+**Does not apply.** A CLI has no UI layer. Its help, output and exit statuses are behavior,
+covered by [§9](#9-errors-and-middleware) and [§11.1](#111-end-to-end-coverage).
 <!-- /slot -->
 
 <!-- slot: 11 -->
-- **Integration tests run the built binary** (`env!("CARGO_BIN_EXE_<name>")`) with
-  `env_clear()` and an explicit environment, so nothing from the developer's shell
-  (a `DATABASE_URL`, a real token) reaches the run.
-- **Postgres is a throwaway cluster per scenario**, copied from a cached `initdb`
-  template, listening only on a unix socket in a per-run directory, stopped on `Drop`.
-  `PGHOST` points at that socket, or at an empty directory when the scenario starts none.
-  That environment is the guard §11 requires, since no run can reach the development server.
-- **Stub only programs that leave the machine, never return or are random** (`gh`,
-  `tail -F`, `openssl rand`), as shell scripts first on `PATH`. psql, git and the tool's
+- **Run the built binary in integration tests** (`env!("CARGO_BIN_EXE_<name>")`), with
+  `env_clear()` and an explicit environment. Nothing from the developer's shell (a
+  `DATABASE_URL`, a real token) then reaches the run.
+- **Give each scenario a throwaway Postgres cluster.**
+  - Copy it from a cached `initdb` template, and stop it on `Drop`.
+  - It listens only on a unix socket in a per-run directory.
+  - `PGHOST` points at that socket, or at an empty directory when the scenario starts none.
+  - That environment is the guard §11 requires, since no run can reach the development server.
+- **Stub only programs that leave the machine, never return or are random** (`gh`, `tail -F`,
+  `openssl rand`). Write each stub as a shell script, first on `PATH`. psql, git and the tool's
   own modules run for real, with no mock crate and no trait-object fake.
-- **Test ports come from a band derived from a hash of `CARGO_MANIFEST_DIR`**, so two
+- **Take test ports from a band derived from a hash of `CARGO_MANIFEST_DIR`**, so two
   worktrees' suites run at once. Scenarios sharing a band or stub hold one static `Mutex`.
-- **An inline `mod tests` calls only its module's `pub` API.**
+- **Call only the module's `pub` API from an inline `mod tests`.**
 <!-- /slot -->
 
 <!-- slot: 11.1 -->
-**The runner is an in-repo Gherkin step runner over the integration harness**, so the
-suite adds no crate. The `cucumber` crate cannot pass the allow-list in
-[§0](#0-first-principle-idiomatic-stack-first): its `gherkin` parser has a build script,
-and it pulls in proc-macro crates. Features live in `features/<capability>.feature`, the
-runner in `tests/e2e/main.rs` and its step definitions in `tests/e2e/steps.rs`:
+**Run scenarios with an in-repo Gherkin step runner built on the integration test harness**, so
+the suite adds no crate. The `cucumber` crate cannot pass the allow-list in
+[§0](#0-first-principle-idiomatic-stack-first): its `gherkin` parser has a build script, and it
+pulls in proc-macro crates.
+
+Features are in `features/<capability>.feature`, the runner in `tests/e2e/main.rs`, and its step
+definitions in `tests/e2e/steps.rs`:
 
 ```toml
 [[test]]
@@ -229,39 +249,37 @@ harness = false # the runner's own main reports each scenario
 test = false    # `cargo test` skips it; `cargo test --test e2e` runs it
 ```
 
-- **The parser takes a fixed Gherkin subset** (`Feature`, `Background`, `Scenario`,
-  `Scenario Outline` with `Examples`, step keywords, tags, doc strings, comments) and
-  fails the run on any other line, so no feature file is half read.
-- **A step definition is a pattern with `{string}` and `{int}` placeholders.** A step
-  matching no definition, or more than one, fails the run.
-- **`@pending` is the one tag the runner excludes**; `-- --tags @smoke` selects the smoke
-  subset, and the runner ignores every other tag, `@skip` included.
-- **Each scenario gets a fresh cluster and stubs** ([§11](#11-testing)), which replaces
-  the core's teardown sweep. Then-steps assert stdout, stderr, the exit status and the
-  files the tool writes, with pids, ports and times normalized to placeholders.
-- **Name the action in domain words** (`When the operator removes preview "a00001"`),
-  with the argv in the step definition. Where the command line is the behavior under test
-  (help, aliases, flag errors), the step quotes it: `When the operator runs "preview help"`.
+- **The parser accepts a fixed Gherkin subset:** `Feature`, `Background`, `Scenario`,
+  `Scenario Outline` with `Examples`, step keywords, tags, doc strings, comments. Any other line
+  fails the run, so no feature file is half read.
+- **A step definition is a pattern with `{string}` and `{int}` placeholders.** A step that
+  matches no definition, or more than one, fails the run.
+- **`@pending` is the one tag the runner excludes.** `-- --tags @smoke` selects the smoke subset.
+  The runner ignores every other tag, `@skip` included.
+- **Give each scenario a fresh cluster and stubs** ([§11](#11-testing)). This replaces the
+  core's teardown step.
+- **Assert stdout, stderr, the exit status and the files the tool writes in `Then` steps.**
+  Normalize pids, ports and times to placeholders.
+- **Put the argv in the step definition.** Where the command line is the behavior under test,
+  the step quotes it: `When the operator runs "preview help"`.
 <!-- /slot -->
 
 <!-- slot: 12 -->
 - **The package manager is cargo.** Commit `Cargo.lock`, which pins what the binary ships.
 - **Pass `--locked` to every command that builds** (`build`, `test`, `clippy`, `run`,
-  `install`), so a build that would change the lockfile fails. Only `cargo add` and
-  `cargo update` change it, under the cooldown, with the lockfile diff reviewed.
-- **Commit the cooldown in the repo's `.cargo/config.toml`** as well as the machine's, so
-  any clone resolves under it. A cargo that warns it is ignoring `global-min-publish-age`
-  enforces nothing; resolve with one that honors it. A same-day security fix may bypass
-  it for one command with `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow`, and its commit
-  message says why.
+  `install`). A build that would change the lockfile then fails.
+- **Change the lockfile only with `cargo add` and `cargo update`**, under the cooldown, and
+  review its diff.
+- **Commit the cooldown in the repo's `.cargo/config.toml`** as well as the machine's, so any
+  clone resolves under it. A cargo that warns it is ignoring `global-min-publish-age` enforces
+  nothing. Resolve with one that honors it.
+- **A same-day security fix may bypass the cooldown for one command** with
+  `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow`. Its commit message says why.
 <!-- /slot -->
 
 <!-- slot: 14 -->
-1. **Rust CLI specifics?** A new crate comes with its allow-list entry and an ADR
-   ([§0](#0-first-principle-idiomatic-stack-first)); no `bool` parameter, tuple return or
-   sentinel ([§5.1](#51-function-signatures), [§5.2](#52-return-values)); every
-   shell-out returns `Result` and passes values as arguments or psql variables
-   ([§7.2](#72-data-access-modules-repositories)); only `cli::run` picks an exit status
-   ([§9](#9-errors-and-middleware)); `--locked` on every build
-   ([§12](#12-version-control-and-workflow)).
+1. **Rust CLI specifics?** A new crate has an ADR
+   ([§0](#0-first-principle-idiomatic-stack-first)). No function has a `bool` parameter, a tuple
+   return or a sentinel ([§5.1](#51-function-signatures), [§5.2](#52-return-values)). No value
+   is inserted into SQL text ([§7.2](#72-data-access-modules-repositories)).
 <!-- /slot -->

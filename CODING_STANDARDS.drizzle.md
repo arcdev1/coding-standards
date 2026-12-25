@@ -46,7 +46,8 @@ pool.on('error', (err) => logger.error({ err }, 'idle pg client error'))
 export const db = drizzle({ client: pool, schema })
 ```
 
-Leave `maxLifetimeSeconds` off unless credentials must be re-checked.
+Leave `maxLifetimeSeconds` off unless credentials must be re-checked, and set
+`allowExitOnIdle` only in scripts and tests.
 
 `min` keeps connections once opened; it does not open them at boot. Behind a pooler,
 the idle timeout stays under the pooler's `client_idle_timeout` when an operator sets

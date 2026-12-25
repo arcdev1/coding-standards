@@ -27,8 +27,8 @@ write "used to" or "previously", and let git and the ADRs hold the history.
 **Superseded records leave the read path, they are not deleted.** An accepted ADR's
 decision is not rewritten in place. When a later ADR supersedes it, give the old one a
 machine-readable `status:` (`superseded by ADR NNNN`) and a forward link, cut its body
-to the decision and the reasons that carry forward, and move it to
-`docs/adr/superseded/`, out of the default search path. Why: a search ranks a superseded
+to the decision and the reasons that carry forward, and move it to a folder outside the
+default search path, such as `docs/adr/superseded/`. Why: a search ranks a superseded
 record as readily as its replacement, so an agent reads stale guidance as current.
 
 ## The stack these standards assume
@@ -314,9 +314,10 @@ the code changes.
 - **Delete a line that restates code.** A file list, a type's fields, or a script's flags
   are read from the source. Name the file to open when it is hard to find.
 - **Turn a checkable rule into a check.** Use the first that fits: a type that makes the
-  mistake impossible, a lint rule, then a test. Show that the check fails on a violation,
-  then delete the prose in the same pull request. Keep the reason in the check's failure
-  message.
+  mistake impossible, a lint rule, then a test. Show that the check fails on a
+  violation, then delete the prose in the same pull request. Keep the reason in the
+  check's failure message. When review finds the same mechanical defect in code twice,
+  add a check for it the same way.
 - **Keep a judgment call, and say it briefly.** Include the reason, so a reader can apply
   it to a case it does not name.
 - **State each rule in one place.** An instruction file links to this standard, a
@@ -745,7 +746,7 @@ fails no check.
 
 - **An app error is always 4xx.** It means the server worked and is telling the
   caller what was wrong. A 5xx is reserved for any other throw (a real failure),
-  which the mapping leaves untouched. 
+  which the mapping leaves untouched.
 
   `CONFLICT` covers an optimistic-lock clash, a uniqueness violation, and an illegal
   state move ([§8.2](#82-state-machines)).
@@ -846,13 +847,14 @@ from 320px. Level AAA is not a target.
   browser check reports text over a translucent layer as undecided rather than failed.
 - **The browser suite checks every page it reaches.** After every outcome step (a
   `Then`, or an `And` or `But` under it) and a scenario's last step, each open page is
-  checked against the WCAG 2.2 A and AA rules, in each theme, at its own width and at
-  390px. A page state (route pattern, heading, open dialogs, menus, and alerts) is
-  checked once per test worker. A violation fails the step and names the rule, the element,
-  the route, the theme, the width, and the measured value. The check runs inside the
-  existing suite, and never straight after an action, so a `Then` that must catch a
-  passing alert runs first. Why: the scenarios decide what is checked, so a new page is
-  checked by the scenario that specifies it, and each state costs one check.
+  checked against the WCAG 2.2 A and AA rules, in each theme, at its own width and, for
+  a desktop page, at 390px. A page state (route pattern, heading, open dialogs, menus,
+  and alerts) is checked once per test worker. A violation fails the step and names the
+  rule, the element, the route, the theme, the width, and the measured value. The check
+  runs inside the existing suite, and never straight after an action, so a `Then` that
+  must catch a passing state (an alert shown before a redirect) runs first. Why: the
+  scenarios decide what is checked, so a new page is checked by the scenario that
+  specifies it, and each state costs one check.
 - **Exemptions live in one file, each with its reason, and the file only shrinks.** It
   lists failing token pairs by theme and pair, and page findings by rule, narrowed by
   route, element, theme, or measured color. A listed token pair that passes fails the
@@ -881,13 +883,13 @@ from 320px. Level AAA is not a target.
   service is not configured prints the tier and the missing setting in the run's
   summary, so a green run with the database-backed tests skipped never reads as a
   full pass. CI configures every tier its lane runs and never runs in that mode.
-- **Tests never send a message beyond the test run.** The test setup pins every
-  outbound transport (mail, text messages, webhooks) to its in-process capture or log
-  driver after it loads any environment file, so a file copied from a developer's
-  checkout or a deploy cannot route test mail through a relay. Tests read what was
-  sent from the capture. A browser suite that reads an outside mail catcher pins its
-  host to the loopback interface. Why: test runs that inherited a developer's
-  environment sent hundreds of real messages.
+- **Tests never send a message beyond the test run.** The test setup pins every outbound
+  transport (mail, text messages, webhooks) to its in-process capture or log driver
+  after it loads any environment file, so a file copied from a developer's checkout or a
+  deploy cannot route test mail through a relay. Tests read what was sent from the
+  capture. A browser suite that reads an outside mail catcher pins its host to the
+  loopback interface, whatever the environment files say. Why: test runs that inherited
+  a developer's environment sent hundreds of real messages.
 - **Assert external behavior through a module's exported API**, at the highest
   existing seam — the service for an aggregate — never private internals or the
   order of declarations inside a file. A refactor that preserves behavior must not
@@ -912,9 +914,9 @@ from 320px. Level AAA is not a target.
   - Code that decides on time (a rate limiter, a window, a response floor, a deadline, a
     token expiry, a retry backoff) takes `now`, and a timer where it waits, from its
     caller's `context`, with the real clock as the default from the shared module of
-    [§8](#8-domain--service-layer-and-validation). Lint fails a direct read
-    (`Date.now()`, an argument-less `new Date()`, `performance.now()`) below the edge,
-    outside that module.
+    [§8](#8-domain--service-layer-and-validation). Where the stack's linter can, lint
+    fails a direct read (`Date.now()`, an argument-less `new Date()`,
+    `performance.now()`) in service code, outside that module and the edge.
   - A test never asserts that work took less than a fixed time, never sleeps to let
     time pass, and never relies on a burst of requests being fast enough to beat a
     refill or slow enough to span a window. It moves the clock, holds a queue, or
@@ -951,9 +953,10 @@ from 320px. Level AAA is not a target.
   passes only in file order hides tests that read another test's writes.
 - **Isolate parallel work without hardcoding.** Derive the test-database name and the
   port of each app server, dev or test, deterministically from the worktree's identity
-  (for example, a hash of its path), so many worktrees or checkouts run at once.
-  Never hardcode a port or pass `--port`, and never point a test at the dev
-  database. Keep every port a test binds below 32768.
+  (for example, a hash of its path), so many worktrees or checkouts run at once. Never
+  hardcode a port or pass `--port`, and never point a test at the dev database. On a
+  Linux runner, keep every port a test binds below 32768, or reserve the band before
+  anything boots.
   - A taken port, how a worktree records and keeps its port, and how the prune tells a
     finished worktree from a live one: the [`test-harness`
     reference](CODING_STANDARDS.test-harness.md).
@@ -1050,8 +1053,9 @@ successful path. The tagged set finishes in two minutes on one runner.
   the data. A suite that shares one server and one database is serial by construction,
   and its cost grows with every scenario.
 - **A browser suite runs with reduced motion, and the app honors it.** A runner waits
-  for an element to stop moving before it acts, so an entrance animation is paid for
-  on every step.
+  for an element to stop moving before it acts, so an entrance animation is paid for on
+  every step. Content that is invisible until a script runs is a defect in its own
+  right: render it visible and animate with the stylesheet.
 - **Measure before optimizing.** Time one scenario's phases (waiting on the page,
   setup, the steps themselves, reset) before changing the harness. The largest cost is
   rarely the suspected one.
@@ -1076,8 +1080,8 @@ in the step definitions, so a UI redesign changes the step definitions and leave
 feature file as written. Use a `Scenario Outline` when each variation shows the user a
 different sentence, such as a different message per role.
 
-**Where scenarios share one database, run them one at a time**, and mark every record a
-scenario creates so a teardown step can sweep it.
+**Run scenarios one at a time when they share global state**, such as one database, and
+mark every record a scenario creates so a teardown step can sweep it.
 
 Why: a feature file states what the app does in words a user and a reviewer can
 check, and a passing scenario shows the app doing it with every layer wired
@@ -1180,8 +1184,9 @@ reorders a CI job, or touches a label, an area, a shard, or a cache.
     scenarios of the features the change touches, through a mapping the repository
     keeps from source paths to feature files.
   - **An end-to-end change the mapping cannot place runs the `@smoke` scenarios.** A
-    shared module, a dependency file, the schema, or a migration names no feature. The
-    promotion and scheduled full runs catch what `@smoke` misses.
+    shared module, a dependency file, the schema, or a migration names no feature, so
+    the push run runs `@smoke` alone, never the full suite. The promotion and scheduled
+    full runs catch what `@smoke` misses.
   - **A change to shared UI also runs the layout checks.** A change to the app's shell,
     the UI primitives, the global stylesheet and theme, or the root and layout routes
     adds the suite's layout checks (phone width, each theme, the shell) to `@smoke`, and
@@ -1230,9 +1235,9 @@ reorders a CI job, or touches a label, an area, a shard, or a cache.
 - **Meet the time budget with parallel jobs, never by dropping a check.** Shard
   `test:e2e` across runners when one runner overruns, and cancel a pull request's run
   in progress when a new commit arrives.
-- **Fill the dependency caches from the trunk.** A cache saved by a pull-request run on
-  GitHub serves only that pull request, so a trunk workflow fills the caches when what
-  their keys hash changes.
+- **Fill the dependency caches from the trunk.** Where the CI service scopes caches by
+  branch, as GitHub does, a cache saved by a pull-request run serves only that pull
+  request, so a trunk workflow fills the caches when what their keys hash changes.
 - **Size the scheduled runs to their cost.** The full run and the deploy-path run are
   nightly by default, and a scheduled run skips when the trunk has no new commit since the
   last one. A repository may run them weekly if it records why in its CI notes, with the
@@ -1362,8 +1367,9 @@ agent attention on the rest.
 4. **Data and state rules?** No boolean or timestamp-as-flag column
    ([§7.1](#71-schema-and-data-modeling)). No invalid state or move you can name, and a
    stored move is guarded in the write ([§8.2](#82-state-machines)).
-5. **Data-access shape?** Owner scope on every query, readers that never throw,
-   transactional aggregate writes ([§7.2](#72-data-access-modules-repositories)).
+5. **Data-access shape?** Owner scope on every query that could cross owners, readers
+   that never throw, transactional aggregate writes
+   ([§7.2](#72-data-access-modules-repositories)).
 6. **Locking?** A `version` compare-and-swap in SQL ([§7.3](#73-optimistic-locking)).
 7. **Migrations generated?** Compiled through the named script and never hand-edited;
    raw SQL only in a tracked custom migration ([§7.4](#74-migrations)).
@@ -1377,16 +1383,16 @@ agent attention on the rest.
     context ([§8](#8-domain--service-layer-and-validation)).
 11. **Module order, signatures, returns & comments?** As [§5](#5-module-organization)
     says. Every suppression, exemption entry, and kept deviation the change adds is
-    unavoidable or links the owner's decision ([§5.3](#53-comments)). An instruction
-    file the change edits restates nothing ([§5.4](#54-agent-instructions)).
+    shown to be unavoidable or links the owner's decision ([§5.3](#53-comments)). An
+    instruction file the change edits restates nothing ([§5.4](#54-agent-instructions)).
 12. **Tests at the right seam?** Behavior through the exported API on an isolated
     database. Every new test fails with its behavior broken, repeats no other, passes in
     shuffled order, and gives the same result on a machine five times slower and run
     thirty times ([§11](#11-testing)).
-13. **Behavior covered end to end?** Every distinct behavior a user sees that the diff adds,
-    changes, or removes is reflected in a `.feature` file, none skipped, none repeating
-    another or a faster test, and every `Then` fails with the feature removed
-    ([§11.1](#111-end-to-end-coverage)).
+13. **Behavior covered end to end?** Every distinct behavior a user sees that the diff
+    adds, changes, fixes, or removes is reflected in a `.feature` file, none skipped,
+    only unbuilt behavior tagged `@pending`, none repeating another or a faster test,
+    and every `Then` fails with the feature removed ([§11.1](#111-end-to-end-coverage)).
 14. **Design system kept?** Semantic tokens only, `DESIGN.md` and `/design-system`
     updated, four views checked, a new direction picked by the owner
     ([§10.1](#101-visual-design)). Any new exemption has its reason, and the page was

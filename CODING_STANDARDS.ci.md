@@ -31,10 +31,10 @@ as a shard of the full suite.
 A push run of a code change reports the same last job under another name (such as
 `push-ok`), green when the push jobs passed, so the pull request waits for the required
 check without a failure on every push, and a red check always means something failed.
-Where the lane is one job, name it by an expression rather than splitting it in two: a required job that
-is skipped counts as passing. GitHub shows a skipped job under its raw `name:`
-expression, which is not the required check's name; this is undocumented, so check a
-push run's check names again after changing them.
+Where the lane is one job, name it by an expression rather than splitting it in two: a
+required job that is skipped counts as passing. GitHub shows a skipped job under its raw
+`name:` expression, which is not the required check's name; this is undocumented, so
+check a push run's check names again after changing them.
 
 The full run may skip the checks that a passed push run ran on the same merge tree.
 

@@ -87,6 +87,9 @@ beside it. Open one when your change touches its subject:
 - [`CODING_STANDARDS.tanstack-testing.md`](CODING_STANDARDS.tanstack-testing.md): **Test mechanics on TanStack Start.** How the contrast test reads the stylesheet, how the axe check hooks into playwright-bdd and switches theme and width, how Vitest migrates its worker databases once, and how each Playwright worker gets its own database and server. Read it when a change touches the contrast test, the browser accessibility check, `globalSetup`, or the Playwright config.
 - [`CODING_STANDARDS.visual-directions.md`](CODING_STANDARDS.visual-directions.md): **A menu of visual directions.** Sixteen visual directions that differ in concept, type, color, surface, motion, and layout, each with the apps it fits, where it fails, and how it holds up under reduced motion and in dark mode, plus the default looks that are never proposed. Read it when proposing the directions for a new visual system or a redesign (§10.1).
 
+**Checks.** When the stack's profile names any shipped checks, they are vendored in
+`standards/`.
+
 ## How to use this document
 
 - **Writing code:** before you start, read
@@ -397,10 +400,10 @@ give the layer names.
   list the homes. As soon as one slice owns such a module, move it out of the shared
   home.
 
-**Slices depend downward, toward shared modules, and never on each other in a cycle.**
-The auth singleton is the module that wires slices together (the composition root). It
-may import the slices it wires. If two slices import each other at runtime, one of them
-is in the wrong place.
+**Slices depend downward, toward shared modules, and never on each other in a cycle.** A
+module that wires slices together (a composition root, here the auth singleton) may
+import the slices it wires. If two slices import each other at runtime, one of them is
+in the wrong place.
 
 Slices live under `src/`, one folder each. Inside a slice, the filename suffix names
 the layer:
@@ -597,6 +600,8 @@ a constraint the types do not show. Comments describe the current state
 - **The change that first adopts a check may fill its exemption file with what the first
   run finds.** Every entry added after that change must meet the rules above. Why: the
   check can start guarding new code before the old findings are fixed.
+- **`standards-baseline.json` is the exemption file of the shipped checks.** Its seeded
+  entries only shrink, and each `exempt` entry gives its reason.
 - **A suppression or an exemption entry with no reason fails the gate**, wherever the
   stack's linter, or the test that reads the exemption file, can check it. Why: a
   reviewer can judge a stated reason, and a missing one is easy to overlook.
@@ -1876,8 +1881,10 @@ reorders a CI job, or touches a label, an area, a shard, or a cache.
   - A change to documentation alone skips the `@smoke` scenarios and `test:e2e`. Any
     other change runs them.
   - Documentation is Markdown files, the docs folder, and the vendored standard's
-    version stamp, so a standards sync takes this lane. Files the app serves to its
-    users are not documentation for this rule.
+    version stamp, so a standards sync that changes text alone takes this lane. A sync
+    that changes the `standards/` folder or `scripts/standards-sync.mjs` is a code
+    change and runs the full gate. Files the app serves to its users are not
+    documentation for this rule.
 - **A change the app's suite cannot see skips it.** The first job outputs the areas the
   change touches, and each later job runs when its area is touched.
   - A repository may list further areas in its CI notes, each with its paths and the
@@ -1894,10 +1901,10 @@ reorders a CI job, or touches a label, an area, a shard, or a cache.
     by hand and goes out of date without warning.
 - **A push that changes nothing the app ships does not deploy.** The deploy trigger on a
   deploying branch excludes the same documentation files, plus the pull-request CI's own
-  configuration. A documentation change or a standards sync then builds and deploys
-  nothing. A path filter is right here, because no required check waits on a deploy
-  trigger. A release tag always deploys. A push that also changes shipped code deploys
-  as usual.
+  configuration. A documentation change or a text-only standards sync then builds and
+  deploys nothing. A path filter is right here, because no required check waits on a
+  deploy trigger. A release tag always deploys. A push that also changes shipped code
+  deploys as usual.
 - **Report-only work never runs on a pull request.** A coverage report, or any other
   measurement that cannot fail the check, runs on the schedule.
 - **Meet the time budget with parallel jobs, never by dropping a check.** Shard

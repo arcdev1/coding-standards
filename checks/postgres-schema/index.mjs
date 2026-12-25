@@ -1,0 +1,114 @@
+// Checks a migrated PostgreSQL database against the schema rules of the Arcnovus
+// coding standard (schema.sql beside this file).
+//
+// Vendored from arcdev1/coding-standards. Do not edit: `standards:check` fails on a
+// hand edit. The app calls assertSchemaStandard() from one test, which any test
+// runner can run, and names the tables it does not own in .standards.json.
+
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+// This file is <app>/standards/postgres-schema/index.mjs.
+const APP = resolve(HERE, '../..')
+const readJson = (file) =>
+  existsSync(join(APP, file))
+    ? JSON.parse(readFileSync(join(APP, file), 'utf8'))
+    : {}
+
+const FIXES = {
+  'standards/schema-boolean':
+    'No boolean columns: use an enum, an ordinal `position`, or a nullable foreign key (§7.1).',
+  'standards/schema-position':
+    'An ordinal `position` is a non-null smallint in a unique key with its parent (§7.1).',
+  'standards/schema-nulls-distinct':
+    'Two rows that share a null both pass this unique key: declare it NULLS NOT DISTINCT, or add WHERE <column> IS NOT NULL when a row without the value is outside the rule (§7.1).',
+  'standards/schema-version':
+    'A lock column is `version integer NOT NULL DEFAULT 0` (§7.3).',
+  'standards/schema-fk-index':
+    'Add an index that starts with the foreign key columns (§7.5).',
+}
+
+/**
+ * The tables .standards.json says another tool owns, as `schema.table`. Throws on
+ * an entry with no reason, or a table the database does not have.
+ */
+function notOwnedTables(existing) {
+  const entries =
+    readJson('.standards.json').checks?.['postgres-schema']?.notOwned ?? []
+  const names = new Set()
+  for (const { tables, reason } of entries) {
+    if (!Array.isArray(tables) || !reason?.trim())
+      throw new Error(
+        '.standards.json: each notOwned entry of postgres-schema needs `tables` and a `reason`.',
+      )
+    for (const table of tables) {
+      const name = table.includes('.') ? table : `public.${table}`
+      if (!existing.has(name))
+        throw new Error(
+          `.standards.json: notOwned names ${name}, which is not in the database. Remove it.`,
+        )
+      names.add(name)
+    }
+  }
+  return names
+}
+
+/** { rule: Set(at) }: the violations standards-baseline.json allows. */
+function allowedByRule() {
+  const { seeded = {}, exempt = [] } = readJson('standards-baseline.json')
+  const allowed = {}
+  for (const rule of Object.keys(FIXES))
+    allowed[rule] = new Set([
+      ...Object.keys(seeded[rule] ?? {}),
+      ...exempt.filter((e) => e.rule === rule).map((e) => e.at),
+    ])
+  return allowed
+}
+
+export async function assertSchemaStandard({ client }) {
+  const sql = readFileSync(join(HERE, 'schema.sql'), 'utf8')
+  const { rows } = await client.query(sql)
+  const tables = new Set(
+    rows.filter((r) => r.rule === 'table').map((r) => r.table_name),
+  )
+  if (tables.size === 0)
+    throw new Error(
+      'The database has no tables: run this test against the migrated test database.',
+    )
+  const notOwned = notOwnedTables(tables)
+  const found = rows.filter(
+    (r) => r.rule !== 'table' && !notOwned.has(r.table_name),
+  )
+
+  // `standards-sync.mjs --baseline` runs this test to collect what it finds.
+  if (process.env.STANDARDS_FINDINGS) {
+    writeFileSync(
+      process.env.STANDARDS_FINDINGS,
+      JSON.stringify(found.map(({ rule, at }) => ({ rule, at }))),
+    )
+    return
+  }
+
+  const allowed = allowedByRule()
+  const problems = Object.entries(FIXES).flatMap(([rule, fix]) => {
+    const here = found.filter((r) => r.rule === rule)
+    const fresh = here.filter((r) => !allowed[rule].has(r.at))
+    const stale = [...allowed[rule]].filter(
+      (at) => !here.some((r) => r.at === at),
+    )
+    return [
+      ...(fresh.length ? [`${rule}: ${fix}`] : []),
+      ...fresh.map((r) => `  ${r.at}${r.detail ? ` (${r.detail})` : ''}`),
+      ...stale.map(
+        (at) =>
+          `${rule}: standards-baseline.json lists ${at}, which now complies. Run \`node scripts/standards-sync.mjs --baseline\`.`,
+      ),
+    ]
+  })
+  if (problems.length > 0)
+    throw new Error(
+      `The schema breaks the coding standard:\n${problems.join('\n')}`,
+    )
+}

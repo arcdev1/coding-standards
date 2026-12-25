@@ -1,0 +1,2 @@
+# pnpm resolves no version published less than 3 days (4320 minutes) ago.
+minimumReleaseAge: 4320

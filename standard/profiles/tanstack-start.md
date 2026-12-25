@@ -3,6 +3,7 @@ name: tanstack-start
 title: TanStack Start
 summary: Full-stack React on TanStack Start, with Drizzle over PostgreSQL, Better Auth, shadcn/ui, Vitest and playwright-bdd.
 references: postgres, drizzle, ci, test-harness, tanstack-testing, visual-directions
+checks: tanstack-lint, postgres-schema
 ---
 
 <!-- slot: stack -->
@@ -61,8 +62,8 @@ Use this framework primitive for each concern:
 - **Run `add` from the directory that contains `src/`:** the repo root for a flat app, the app
   subfolder (e.g. `app/`) for a nested one.
 - **Use one primitive foundation per app.** The shadcn set is built on Radix (the unified
-  `radix-ui` package) plus `cmdk`. Where `add` pulls in Base UI (`@base-ui/react`), as `combobox` does, compose the component from Radix and
-  `cmdk` instead.
+  `radix-ui` package) plus `cmdk`. Where `add` pulls in Base UI
+  (`@base-ui/react`), as `combobox` does, compose the component from Radix and `cmdk` instead.
 - **Take `cn` from the `cn` package.** On a project that predates it, run
   `pnpm dlx shadcn@latest migrate cn` once. `lib/utils` then re-exports the package's `cn`, and
   `add` output shares it.
@@ -86,98 +87,40 @@ Use this framework primitive for each concern:
 (or set `{ functions: false }` if you enable it), so lint allows the module order in
 [§5](#5-module-organization).
 
-Two groups of deltas are required. Every `<form>` submits through TanStack Form, so the
-[§0](#0-first-principle-idiomatic-stack-first) row for forms is checked by the linter
-rather than by review, and the wrappers of the same section are lint rules too. Step code
-([§11.1](#111-end-to-end-coverage)) gets a ban on network quiet and fixed pauses.
+The sync copies two checks into `standards/`, beside this file:
 
-**Give each ban a rule name of its own.** In flat config, a later block that sets
-`no-restricted-syntax` for a file replaces the options an earlier block set, so two bans
-under that one name leave only the last. The service-code bans of
-[§8](#8-domain--service-layer-and-validation) take names here too.
+- **`tanstack-lint`** holds the lint rules this standard needs. They cover forms, the date and
+  number wrappers, page waits, suppressions with no reason, `TODO` comments, exports and imports,
+  and the shape of the data-access module.
+- **`postgres-schema`** is a test that reads the migrated database. It checks the rules of
+  [§7.1](#71-schema-and-data-modeling), [§7.3](#73-optimistic-locking) and
+  [§7.5](#75-round-trips-and-connections).
+
+Spread the lint rules last in the config, after the app's own blocks:
 
 ```js
 // eslint.config.js
-import { builtinRules } from 'eslint/use-at-your-own-risk'
-
-const bans = {
-  rules: {
-    'form-submit': builtinRules.get('no-restricted-syntax'),
-    'display-format': builtinRules.get('no-restricted-syntax'),
-    'page-wait': builtinRules.get('no-restricted-syntax'),
-    'date-import': builtinRules.get('no-restricted-imports'),
-  },
-}
-const formatMessage = 'Format through #/lib/datetime or #/lib/numbers.'
-const waitMessage = 'Wait for the response the action causes, or for what the page shows.'
+import standards from './standards/tanstack-lint/index.mjs'
 
 export default [
   ...tanstackConfig,
-  {
-    files: ['src/**/*.tsx'],
-    ignores: ['src/components/ui/**'], // shadcn generates these
-    plugins: { bans },
-    rules: {
-      'bans/form-submit': ['error', {
-        selector:
-          "JSXOpeningElement[name.name='form']:not(:has(JSXAttribute[name.name='onSubmit'] CallExpression[callee.property.name='handleSubmit']))",
-        message: 'Submit a <form> with form.handleSubmit() from useForm.',
-      }],
-    },
-  },
-  {
-    files: ['src/**/*.{ts,tsx}'],
-    ignores: ['src/lib/datetime.ts', 'src/lib/numbers.ts', 'src/**/*.test.{ts,tsx}'],
-    plugins: { bans },
-    rules: {
-      'bans/date-import': ['error', { patterns: [{
-        group: ['date-fns', 'date-fns/*', '@date-fns/*'],
-        message: 'Dates go through #/lib/datetime.',
-      }] }],
-      'bans/display-format': ['error',
-        { selector: 'CallExpression[callee.property.name=/^toLocale(Date|Time)?String$/]',
-          message: formatMessage },
-        { selector: "MemberExpression[object.name='Intl'][property.name=/^(DateTimeFormat|RelativeTimeFormat|NumberFormat)$/]",
-          message: formatMessage },
-        { selector: "CallExpression[callee.property.name='toFixed']",
-          message: formatMessage },
-      ],
-    },
-  },
-  {
-    files: ['features/**/*.ts'],
-    plugins: { bans },
-    rules: {
-      'bans/page-wait': ['error',
-        { selector: "Literal[value='networkidle']", message: waitMessage },
-        { selector: "CallExpression[callee.property.name='waitForTimeout']",
-          message: waitMessage },
-      ],
-    },
-  },
+  // the app's own blocks
+  ...standards,
 ]
 ```
 
-The form rule checks only the submit path. In review, check that no field value is in `useState`.
-A server error (a taken email) may be there until the field is next edited.
-
-A suppression with no reason must fail lint ([§5.3](#53-comments)):
-
-- Add `@eslint-community/eslint-plugin-eslint-comments` for the lint disables.
-- Override `ban-ts-comment`, because the shared config allows a bare `@ts-expect-error`.
-- Leave out generated files (`src/routeTree.gen.ts`, `src/components/ui/`).
-
-```js
-'@eslint-community/eslint-comments/require-description': [
-  'error',
-  { ignore: ['eslint-enable'] },
-],
-'@typescript-eslint/ban-ts-comment': [
-  'error',
-  { 'ts-expect-error': 'allow-with-description', 'ts-ignore': true },
-],
-// ✓ eslint-disable-next-line no-console -- the CLI entry prints its result
-```
+- **`node scripts/standards-sync.mjs --init` prints what is still to wire in.**
+- **`standards:check` fails while a check is not wired in or a rule is turned off.** Each
+  rule has an ID, such as `standards/form-submit`. `standards/<check>/check.json` lists the rules
+  with their sections.
+- **`standards-baseline.json` is an exemption file under [§5.3](#53-comments).** It holds the
+  violations an app had when it adopted a rule.
+- **Put an app's own bans for a file in one config block.** When two blocks set
+  `no-restricted-syntax` for one file, the later block replaces the options of the earlier one. The
+  same is true of `no-restricted-imports`. The shipped rules have names of their own, so an app's
+  block never switches them off.
+- **In review, check that no field value is in `useState`.** `standards/form-submit` checks only the
+  submit path. A server error (a taken email) may be there until the field is next edited.
 
 The five steps are package scripts:
 

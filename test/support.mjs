@@ -1,0 +1,158 @@
+// A throwaway consumer app for each test, set up by the real runner from a copy of
+// this repo, so the tests read the files where an app has them.
+import { execFileSync, spawnSync } from 'node:child_process'
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
+export const ESLINTS = ['eslint9', 'eslint10']
+
+const made = []
+process.on('exit', () => {
+  for (const dir of made) rmSync(dir, { recursive: true, force: true })
+})
+
+export function tempDir(name) {
+  // The real path: ESLint compares paths, and macOS's temporary folder is a symlink.
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), `standards-${name}-`)))
+  made.push(dir)
+  return dir
+}
+
+export function write(dir, files) {
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, file)), { recursive: true })
+    writeFileSync(
+      join(dir, file),
+      typeof text === 'string' ? text : JSON.stringify(text, null, 2) + '\n',
+    )
+  }
+}
+
+// Each commit is a minute after the last: git records whole seconds, and the runner
+// pins the newest.
+let clock = Date.parse('2026-01-01T00:00:00Z')
+const git = (dir, args) => {
+  const date = new Date((clock += 60_000)).toISOString()
+  const env = {
+    ...process.env,
+    GIT_AUTHOR_DATE: date,
+    GIT_COMMITTER_DATE: date,
+  }
+  return execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', env })
+}
+
+export function commitAll(dir) {
+  git(dir, ['add', '-A'])
+  git(dir, [
+    '-c',
+    'user.name=test',
+    '-c',
+    'user.email=test@example.com',
+    'commit',
+    '-qm',
+    'state',
+  ])
+}
+
+/** A copy of this repo's published files, as a git checkout `--source` can read. */
+export function makeSource() {
+  const dir = tempDir('source')
+  for (const path of ['standard', 'checks', 'scripts', 'VERSION'])
+    cpSync(join(ROOT, path), join(dir, path), { recursive: true })
+  git(dir, ['init', '-q'])
+  commitAll(dir)
+  return dir
+}
+
+const ESLINT_CONFIG = `import parser from '@typescript-eslint/parser'
+import standards from './standards/tanstack-lint/index.mjs'
+
+export default [
+  {
+    files: ['**/*.{ts,tsx}'],
+    languageOptions: { parser, parserOptions: { ecmaFeatures: { jsx: true } } },
+  },
+  // The app's own use of the rule whose options a later block would replace.
+  { rules: { 'no-restricted-syntax': ['error', 'WithStatement'] } },
+  ...standards,
+]
+`
+
+const WIRED_TEST = `import { test } from 'vitest'
+import { assertSchemaStandard } from '../../standards/postgres-schema/index.mjs'
+test('schema', async () => {
+  await assertSchemaStandard({ client: db.$client })
+})
+`
+
+/** An app with the runner, ESLint and both checks wired in; `files` override any. */
+export function makeApp({ eslint = 'eslint10', files = {} } = {}) {
+  const dir = tempDir('app')
+  const modules = join(dir, 'node_modules')
+  mkdirSync(join(modules, '@typescript-eslint'), { recursive: true })
+  symlinkSync(join(ROOT, 'node_modules', eslint), join(modules, 'eslint'))
+  symlinkSync(
+    join(ROOT, 'node_modules/@typescript-eslint/parser'),
+    join(modules, '@typescript-eslint/parser'),
+  )
+  write(dir, {
+    'package.json': { name: 'app', type: 'module' },
+    'scripts/standards-sync.mjs': readFileSync(
+      join(ROOT, 'scripts/standards-sync.mjs'),
+      'utf8',
+    ),
+    'eslint.config.js': ESLINT_CONFIG,
+    'src/db/schema-standard.test.ts': WIRED_TEST,
+    ...files,
+  })
+  return dir
+}
+
+/** Runs the app's vendored runner: { code, out }. */
+export function runner(dir, args = [], env = {}) {
+  const result = spawnSync(
+    process.execPath,
+    [join(dir, 'scripts/standards-sync.mjs'), ...args],
+    { cwd: dir, encoding: 'utf8', env: { ...process.env, ...env } },
+  )
+  return { code: result.status, out: result.stdout + result.stderr }
+}
+
+/** Runs the app's own ESLint over it: { rule: [file:line] }. */
+export function lint(dir) {
+  const result = spawnSync(
+    process.execPath,
+    [join(dir, 'node_modules/eslint/bin/eslint.js'), '--format', 'json', '.'],
+    { cwd: dir, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
+  )
+  let files
+  try {
+    files = JSON.parse(result.stdout)
+  } catch {
+    throw new Error(`eslint did not run: ${result.stdout}${result.stderr}`)
+  }
+  const found = {}
+  for (const { filePath, messages } of files)
+    for (const { ruleId, line, message, fatal } of messages) {
+      if (fatal) throw new Error(`${filePath}:${line} ${message}`)
+      const at = filePath.slice(dir.length + 1)
+      ;(found[ruleId] ??= []).push(`${at}:${line}`)
+    }
+  return found
+}
+
+export function readJson(dir, file) {
+  return JSON.parse(readFileSync(join(dir, file), 'utf8'))
+}

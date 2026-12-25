@@ -29,7 +29,7 @@ in this file's prose._
 - [5. Module organization](#5-module-organization) · [5.1 Function signatures](#51-function-signatures) · [5.2 Return values](#52-return-values) · [5.3 Comments](#53-comments)
 - [6. Server / client boundary](#6-server--client-boundary)
 - [7. Data layer](#7-data-layer) · [7.1 Schema and data modeling](#71-schema-and-data-modeling) · [7.2 Data-access modules (repositories)](#72-data-access-modules-repositories) · [7.3 Optimistic locking](#73-optimistic-locking) · [7.4 Migrations](#74-migrations) · [7.5 Round trips and connections](#75-round-trips-and-connections)
-- [8. Domain / service layer and validation](#8-domain--service-layer-and-validation) · [8.1 Permissions and navigation](#81-permissions-and-navigation)
+- [8. Domain / service layer and validation](#8-domain--service-layer-and-validation) · [8.1 Permissions and navigation](#81-permissions-and-navigation) · [8.2 State machines](#82-state-machines)
 - [9. Errors and middleware](#9-errors-and-middleware)
 - [10. User experience and UI](#10-user-experience-and-ui) · [List reordering](#list-reordering) · [10.1 Visual design](#101-visual-design) · [10.2 Accessibility](#102-accessibility)
 - [11. Testing](#11-testing) · [11.1 End-to-end coverage](#111-end-to-end-coverage)
@@ -780,7 +780,8 @@ database credentials, auth secrets — ships to the browser.
 
 ### 7.1 Schema and data modeling
 
-Model so that invalid states can't be represented.
+Model so that invalid states can't be represented. [§8.2](#82-state-machines) applies
+the same rule to state in code, and to the moves between states.
 
 - **No boolean columns.** A boolean can't grow a third state and usually flattens
   richer information into yes/no. Reach for:
@@ -794,7 +795,10 @@ Model so that invalid states can't be represented.
   two-valued flag in a temporal column and conflates "hasn't happened" with "time
   unknown", and it inherits every timestamp hazard (see [§7.3](#73-optimistic-locking)).
   A timestamp records _when_ an event happened; _whether_ it happened is state — an
-  enum. When both matter, that's two columns.
+  enum. When both matter, that's two columns, and a `CHECK` constraint stops them
+  contradicting each other: the timestamp is null unless the status is one the event
+  leads to (`CHECK (deleted_at IS NULL OR status = 'deleted')`). A null timestamp in
+  that status still means "time unknown".
 - **Ordered owned collections use an ordinal `position`**: a non-null `smallint`
   plus a unique constraint on `(parent_id, position)`. Primary is the lowest
   position; the same column carries display order; no `is_primary` flag. Assign
@@ -810,10 +814,11 @@ Model so that invalid states can't be represented.
 
 In Drizzle: a status is a `pgEnum`; the ordinal is
 `position: smallint('position').notNull()` plus `unique(parentId, position)`; and a
-nullable unique constraint is
+nullable unique constraint, and the check that ties a timestamp to its status, are
 
 ```ts
 unique('order_line_uq').on(t.orderId, t.sku, t.variant).nullsNotDistinct()
+check('order_refunded_at_ck', sql`${t.refundedAt} IS NULL OR ${t.status} = 'refunded'`)
 ```
 
 ### 7.2 Data-access modules (repositories)
@@ -1167,7 +1172,8 @@ data-access layer, and owns the rules neither of them can.
   module a test can replace, and so does a single-instance queue or buffer every
   request shares.
 - **A rule that is a computation is a pure function.** An expiry, a state
-  transition, a limiter's arithmetic, a retention date: each takes its values,
+  transition ([§8.2](#82-state-machines)), a limiter's arithmetic, a retention date:
+  each takes its values,
   `now` included, returns its result, and has unit tests. This does not mean
   extracting every decision; a function extracted only to be tested, whose bugs then
   live in its caller, is the wrong split.
@@ -1291,6 +1297,94 @@ export function roleAuthorizes(role: string | null, request: Permissions): boole
   route context ([§7.5](#75-round-trips-and-connections)), and the layout renders
   `navFor(role)`. A unit test shows a role with no grant sees no entry.
 
+### 8.2 State machines
+
+**Replace an implicit state machine that allows an invalid state or an invalid move
+with an explicit one.** An implicit state machine is state kept in several fields that
+depend on each other (`isSending`, `error`, `result`), or a status that any code can set
+to any value. The rule covers state in a row, in memory, and in the UI. Why: each caller
+otherwise has to know which combinations and moves are legal, and one that gets it wrong
+fails no check.
+
+- **It applies when you can name the invalid state or move.** Name a combination or a
+  move that the code allows and the domain forbids: "`isSending` with an `error`", "a
+  refunded order goes back to draft". If you cannot name one, leave the code alone.
+  Flags that vary independently, and a predicate computed from other state
+  (`isOverdue(order)`), are not state machines.
+- **An invalid combination becomes one tagged union.** One field names the state, and
+  each state carries only the data that exists in it, so the invalid combination does
+  not type-check. Code that branches on the state is exhaustive, so a new state fails
+  the type check wherever it is not handled.
+- **An invalid move gets one transition function as well.** It is pure: it takes the
+  current state and the event, and returns the next state or refuses the move. Every
+  change of state goes through it, and no other code assigns the state. An illegal move
+  is an expected failure, thrown as `CONFLICT` or returned as a `Result` by the rule in
+  [§5.2](#52-return-values). Unit tests cover every pair of state and event.
+- **A stored state is also guarded in the write.** The `UPDATE` matches the state the
+  move started from (`WHERE id = $1 AND status = $2`) or the `version` that was read with
+  it ([§7.3](#73-optimistic-locking)), and no row back is a `CONFLICT`. On a table with a
+  `version`, the write increments it either way. Why: two requests can both read `placed`
+  and both pass the transition function, and only the write can refuse the second.
+- **A general update never carries the state.** Its payload has no status field; each
+  move is a service call of its own (`refundOrder`). Why: a form that saves the whole
+  record would otherwise set any status it was sent.
+- **Use the state a library already tracks.** A data-fetching, form, or routing library
+  publishes its own status. Read it, and never copy it into state of your own
+  ([§0](#0-first-principle-idiomatic-stack-first)).
+- **A union and a function are enough for most machines.** Propose a state-machine
+  library when the states nest or run in parallel, or when delays and cancellation are
+  part of the machine.
+- **Existing code changes when it is touched.** A change that adds or alters a state, a
+  flag, or a move of an implicit machine replaces the machine. A change elsewhere in the
+  same file leaves it alone, and no sweep goes looking for others. One that is causing
+  bugs gets a pull request of its own.
+
+A stored status takes its type from the `pgEnum`, and its legal moves are one table that
+the transition function reads:
+
+```ts
+type OrderStatus = (typeof orderStatus.enumValues)[number] // draft | placed | shipped | refunded
+type OrderEvent = 'place' | 'ship' | 'refund'
+
+const moves: Record<OrderStatus, Partial<Record<OrderEvent, OrderStatus>>> = {
+  draft: { place: 'placed' },
+  placed: { ship: 'shipped', refund: 'refunded' },
+  shipped: { refund: 'refunded' },
+  refunded: {},
+}
+
+export function nextStatus(opts: { from: OrderStatus; event: OrderEvent }): OrderStatus {
+  const to = moves[opts.from][opts.event]
+  if (!to) throw new AppError('CONFLICT', `Cannot ${opts.event} a ${opts.from} order`)
+  return to
+}
+```
+
+The service reads the order, calls `nextStatus`, and passes both `from` and `to` to the
+repo's writer, which matches `from` in its `WHERE`.
+
+State in a component is a discriminated union, held in `useReducer` when its moves need
+guarding:
+
+```ts
+// ✗ allows isSending with an error, and a url with no finished upload
+type Upload = { isSending: boolean; error?: string; url?: string }
+
+// ✓ each state carries only its own data
+type Upload =
+  | { status: 'idle' }
+  | { status: 'sending'; file: File }
+  | { status: 'failed'; file: File; message: string }
+  | { status: 'done'; url: string }
+```
+
+- **A `switch` on `status` ends in a `never` check**, or lint runs
+  `@typescript-eslint/switch-exhaustiveness-check`, so an unhandled state fails the gate.
+- **Most screens need no union of their own.** TanStack Query's `status`, the form's
+  `state`, and the router's pending and error components already hold loading, failure,
+  and submission. Copying `isPending` into `useState` creates the implicit machine.
+- **The library to propose is XState**, for the cases core names.
+
 ---
 
 ## 9. Errors and middleware
@@ -1327,8 +1421,9 @@ machine-readable code; one global handler maps the code to an HTTP status.
   | `UNKNOWN`           | 422 (fallback) |
 
   Use `VALIDATION` for input that is well-formed but breaks a domain rule the type
-  system and schema can't express. Use `CONFLICT` for an optimistic-lock clash or a
-  uniqueness violation — both are the write disagreeing with existing state.
+  system and schema can't express. Use `CONFLICT` for an optimistic-lock clash, a
+  uniqueness violation, or an illegal state move ([§8.2](#82-state-machines)): each is
+  the request disagreeing with existing state.
 
 - **Map codes to statuses in one place.** One global error handler at the edge turns
   an app error into its status. Domain code never names an HTTP status, and no
@@ -2223,9 +2318,12 @@ agent attention on the rest.
    one matrix, no code compares a role's name, and a new page sits in the one
    signed-in shell with its navigation entry filtered by the matrix
    ([§8.1](#81-permissions-and-navigation)).
-4. **Data rules?** No boolean columns, no timestamp-as-flag, an ordinal `position`
-   for ordered collections, `NULLS NOT DISTINCT` on nullable unique constraints
-   ([§7.1](#71-schema-and-data-modeling)).
+4. **Data and state rules?** No boolean columns, no timestamp-as-flag, a `CHECK` tying a
+   timestamp to its status, an ordinal `position` for ordered collections,
+   `NULLS NOT DISTINCT` on nullable unique constraints
+   ([§7.1](#71-schema-and-data-modeling)). No state the change touches allows a
+   combination or a move you can name as invalid; a stored move goes through its
+   transition function and is guarded in the write ([§8.2](#82-state-machines)).
 5. **Data-access shape?** One `{ context, query }` argument, total non-throwing
    readers, idempotent deletes, transactional aggregate writes, no business rules in
    the layer ([§7.2](#72-data-access-modules-repositories)).

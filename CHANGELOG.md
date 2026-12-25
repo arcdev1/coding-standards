@@ -7,6 +7,18 @@ change, with the commit tagged `v<version>`. `MAJOR` = a rule changed or was rem
 in a way that could fail existing code review; `MINOR` = a rule added; `PATCH` =
 wording, examples, or typo fixes with no change in what passes.
 
+## 4.11.0 — 2026-12-24
+
+- Core §8.2 (new), §14: an implicit state machine that allows an invalid state or move
+  the reviewer can name is replaced with an explicit one: a tagged union for the states,
+  a pure transition function for the moves, and a guard in the write for a stored state.
+  A general update carries no status. Existing code changes when a change touches the
+  machine. Profile `tanstack-start` §8.2: the moves table, the component-state union, and
+  XState for nested or parallel states.
+- Core §9: an illegal state move is a `CONFLICT`.
+- Core §7.1, §14: a timestamp column beside a status column has a `CHECK` that stops the
+  two contradicting each other. Profile `tanstack-start` §7.1: the Drizzle form.
+
 ## 4.10.0 — 2026-12-24
 
 From measuring a local gate over batches of changes. The throttled run took 60% and

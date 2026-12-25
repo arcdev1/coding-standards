@@ -142,8 +142,8 @@ Tools enforce these rules. **Do not flag them in review.** Run the command.
 
 **The gate.** Every project sets up the same five steps under the same names, so people,
 agents, and CI call them the same way on every stack. The first four must pass on every
-commit. `test:e2e` must pass before a change merges, in the lane
-[§12.1](#121-continuous-integration-and-deploys) gives it.
+commit. `test:e2e` must pass before a change merges, or at promotion where
+[§12.1](#121-continuous-integration-and-deploys) allows it. That section gives its lane.
 
 | Step        | Runs                                  |
 | ----------- | ------------------------------------- |
@@ -164,10 +164,10 @@ with another, the step keeps its name and runs the combined command.
 
 - **Follow the language's naming conventions** for files, modules, types, and functions.
   The stack rules below state them.
-- **The service has no suffix: the slice name alone is the service.** Every other layer
-  has a suffix ([§4](#4-project-structure)). The module without one is therefore the
-  slice's only entry point ([§8](#8-domain--service-layer-and-validation)). Do not add a
-  `service` tag before or after the name.
+- **The service has no layer tag: the slice name alone is the service.** Every other
+  layer has a suffix ([§4](#4-project-structure)). The module without one is therefore
+  the slice's only entry point ([§8](#8-domain--service-layer-and-validation)). Do not
+  add a `service` tag before or after the name.
 
 <!-- profile: 3 -->
 
@@ -175,8 +175,8 @@ with another, the step keeps its name and runs the combined command.
 
 ## 4. Project structure
 
-**Use one folder per slice, and show the layer in the file name.** A slice is one
-bounded concern:
+**Use one folder per slice, and show the layer in the name.** A slice is one bounded
+concern:
 
 - an aggregate (`order`, `invoice`)
 - a feature or process (`export`, `ingestion`)
@@ -188,8 +188,8 @@ process, not an entity, does not have to be singular. Inside a slice, each layer
 fixed name, so a reader knows what a file is before opening it. The stack rules below
 give the layer names.
 
-- **Keep a pure rule with one consumer in that consumer's file.** Its unit test keeps
-  its own file and imports the host module. Split the rule into its own module only when
+- **Put a pure rule with one consumer in that consumer's file.** Its unit test keeps its
+  own file and imports the host module. Split the rule into its own module only when
   keeping it there would cost a fast pure test or remove a deliberate boundary.
 - **Name a test after its module and put it beside the module.** Where the toolchain
   expects a separate test tree, mirror the module's path instead.
@@ -198,8 +198,9 @@ give the layer names.
   home.
 
 **Slices depend downward, toward shared modules, and never on each other in a cycle.**
-The module that wires slices together (the auth singleton) may import the slices it
-wires. If two slices import each other at runtime, one of them is in the wrong place.
+The auth singleton is the module that wires slices together (the composition root). It
+may import the slices it wires. If two slices import each other at runtime, one of them
+is in the wrong place.
 
 <!-- profile: 4 -->
 
@@ -289,10 +290,10 @@ a constraint the types do not show. Comments describe the current state
 ([above](#how-this-standard-relates-to-a-projects-own-docs)).
 
 - **Never write a comment that a reader could work out from the code. Delete one you
-  find.** Why: it doubles the reading, nothing checks it, and it is wrong after the next
-  change to the code it repeats.
-- **When you are about to write a comment that justifies breaking a rule or excuses bad
-  code, try to fix the code.** Look for a solution that complies before you write the
+  find.** Why: it doubles the reading, nothing checks it, and it goes out of date with
+  the next change to the code it repeats.
+- **A comment that justifies breaking a rule, or excuses bad code, means the code needs
+  fixing.** Fix the code. Look for a solution that complies before you write such a
   comment. Why: a compliant solution needs no comment, and the excuse leaves a known
   defect in place.
 - **A suppression or an exemption is the same kind of excuse.** It is a defect until the
@@ -328,8 +329,8 @@ a constraint the types do not show. Comments describe the current state
 
 **An instruction file holds only what the code, the types, and the gate cannot say.**
 This covers `AGENTS.md`, `CLAUDE.md`, editor rules, and skills kept in the repo. Why: an
-agent reads the root file on every task, and a sentence that repeats the code is out of
-date when the code changes.
+agent reads the root file on every task, and a sentence that repeats the code goes out
+of date when the code changes.
 
 - **Delete a line that restates code.** An agent can read a file list, a type's fields,
   or a script's flags from the source. Name the file to open when it is hard to find.
@@ -434,11 +435,10 @@ driver, with no business rules.
     clause and never sees a role.
   - Create takes its owner from `context` the same way
     ([§8](#8-domain--service-layer-and-validation)).
-- **Put no business rules here.** A rule that cannot be a database constraint belongs in
-  the service layer ([§8](#8-domain--service-layer-and-validation)).
-- **A finder never throws. Only a writer throws.** A finder is a function that reads
-  rows. A writer is one that changes them.
-  - A finder returns a collection. No match is an empty collection, not an error.
+- **Put no business rules here.** An invariant that cannot be a database constraint
+  belongs in the service layer ([§8](#8-domain--service-layer-and-validation)).
+- **A read never throws. Only a writer throws.**
+  - A finder returns a collection: no match is an empty collection, not an error.
   - A lookup by id also returns a collection. A duplicate that should be impossible is
     then visible, where "take the first" would hide it.
   - Deletes are idempotent: deleting an absent row does nothing.
@@ -633,12 +633,12 @@ the data-access layer. It owns the rules that neither of them can.
   alone guarantees a cleaned, normalized, rule-checked, owner-stamped result, whoever
   calls it. That is why the integration tests call the service, not the HTTP edge
   ([§11](#11-testing)).
-- **Write validators that are pure, lenient, and shared.** Write one validation schema
-  that does not transform its input. Its input and output types are then the same, and
-  one schema serves both the transport edge's validator and the form. Validate the
-  **normalized** form, so the schema accepts what a person types: judge the trimmed,
-  lowercased value, but return the raw string. A strict check on the raw value (an email
-  check on `" ada@x.com "`) rejects input the service's cleaning would accept.
+- **Validators are pure, lenient, and shared.** Write one validation schema that does
+  not transform its input. Its input and output types are then the same, and one schema
+  serves both the transport edge's validator and the form. Validate the **normalized**
+  form, so the schema accepts what a person types: judge the trimmed, lowercased value,
+  but return the raw string. A strict check on the raw value (an email check on `"
+  ada@x.com "`) rejects input the service's cleaning would accept.
 - **Clean and normalize in the service, not in the schema.** Trimming, empty-to-null,
   case-folding, and any identity keys your unique indexes compare stay in the service,
   which is their one home. The schema's check repeats some of this on purpose. That is
@@ -678,11 +678,11 @@ the data-access layer. It owns the rules that neither of them can.
   replace.** An auth library's hook, a route handler, or a middleware receives the
   framework's arguments and cannot be handed a `context`. The same applies to a
   single-instance queue or buffer that every request shares.
-- **Write a rule that is a computation as a pure function.** Examples are an expiry, a
-  state transition ([§8.2](#82-state-machines)), a limiter's arithmetic, and a retention
-  date. Each takes its values, `now` included, returns its result, and has unit tests.
-  Do not extract every decision. A function extracted only to be tested, whose bugs are
-  then in its caller, is the wrong split.
+- **A rule that is a computation is a pure function.** Examples are an expiry, a state
+  transition ([§8.2](#82-state-machines)), a limiter's arithmetic, and a retention date.
+  Each takes its values, `now` included, returns its result, and has unit tests. This
+  rule does not ask you to extract every decision. A function extracted only to be
+  tested, whose bugs are then in its caller, is the wrong split.
 - **Read environment and configuration once, at startup,** into a typed value. They
   reach other code through `context` or as an argument, never by a read inside a
   function.
@@ -697,7 +697,7 @@ the data-access layer. It owns the rules that neither of them can.
 
   | Suffix | What it is |
   | --- | --- |
-  | `*Payload` | untrusted input from the client; it carries no owner id or derived column, so one that leaks into it is obvious on sight |
+  | `*Payload` | untrusted input received over the wire; it carries no owner id or derived column, so one that leaks into it is obvious on sight |
   | `*Draft` | the cleaned and normalized value inside the service |
   | `*Insert` | one table's row |
   | `*Write` | the whole aggregate |
@@ -816,8 +816,8 @@ gets it wrong fails no check.
 - **Map codes to statuses in one place.** One global error handler at the edge turns an
   app error into its status. Domain code never names an HTTP status, and no handler maps
   errors by hand.
-- **Write cross-cutting request concerns as global middleware.** Register each one once,
-  at the app entry point, and do not repeat it in each handler. These concerns are CSRF,
+- **Cross-cutting request concerns are global middleware.** Register each one once, at
+  the app entry point, and do not repeat it in each handler. These concerns are CSRF,
   request logging, tracing, and error mapping.
 
 <!-- profile: 9 -->
@@ -841,9 +841,9 @@ These rules bind every project that ships a user interface. A design skill or a 
 sets the direction.
 
 - **Give each app a direction of its own, taken from its domain and its users.** Models
-  tend to produce one look (warm paper, serif headings, a single accent), and a design
-  skill repeats its metaphor. If a system matches that default, or another app's system,
-  send it back for a new direction.
+  converge on one look (warm paper, serif headings, a single accent), and a design skill
+  repeats its metaphor. If a system matches that default, or another app's system, send
+  it back for a new direction.
 - **The project owner judges the design.** The owner accepts or rejects a direction and
   a finished design by looking at it in the running app. A model's score, ranking, or
   review of a design may inform that decision. Why: a blind model jury once scored joint
@@ -980,9 +980,9 @@ from 320px. Level AAA is not a target.
   the loopback interface, whatever the environment files say. Why: test runs that
   inherited a developer's environment sent hundreds of real messages.
 - **Assert external behavior through a module's exported API**, at the highest level
-  that already has one: for an aggregate, the service. Never assert private internals or
-  the order of declarations inside a file. A refactor that preserves behavior must not
-  require a test change.
+  that already has an exported API: for an aggregate, the service. Never assert private
+  internals or the order of declarations inside a file. A refactor that preserves
+  behavior must not require a test change.
 - **A test must fail when the behavior it names breaks.** Suppose you delete the code
   under test, or invert its result. A test that still passes proves nothing, and it
   still bills a run on every push. Delete it or rewrite it:
@@ -1058,9 +1058,9 @@ from 320px. Level AAA is not a target.
   - The test setup prunes (deletes) every family whose worktree is gone, or is clean
     with its work merged into the trunk. Never drop a database with live connections.
   - Cap the test runner's workers explicitly, at eight or fewer, never the runner's
-    CPU-based default. Why: each worker adds to the databases a worktree leaves behind
-    and to the connections the server holds. On a many-core machine the default reaches
-    dozens of both.
+    CPU-based default. Why: the worker count multiplies the databases a worktree leaves
+    behind and the connections the server holds. On a many-core machine the default
+    reaches dozens of both.
 
 <!-- profile: 11 -->
 
@@ -1086,15 +1086,16 @@ enough on their own. Update the scenarios in the same change set:
 
 | The change | The scenarios |
 | --- | --- |
-| adds a feature | add them |
-| changes a feature | edit them |
-| removes a feature | delete them |
+| adds behavior | add them |
+| changes behavior | edit them |
+| removes behavior | delete them |
 | fixes a bug a user can hit | add or correct one that fails before the fix |
 | refactors | leave them as they are |
 
-**The full suite passes before a change merges**, because a change can break a scenario
-in another feature. [§12.1](#121-continuous-integration-and-deploys) says which run does
-it. While working, the author runs the scenarios the change touches.
+**The full suite passes before a change merges**, or at promotion where
+[§12.1](#121-continuous-integration-and-deploys) allows it. Why: a change can break a
+scenario in another feature. §12.1 says which run does it. While working, the author
+runs the scenarios the change touches.
 
 **One scenario per distinct thing a user sees; variations go in a faster test.** A
 behavior needs its own scenario when it is one of these:
@@ -1231,7 +1232,7 @@ deploy runs only from the branch that deploys it.
 Open the [`ci` reference](CODING_STANDARDS.ci.md) when a change adds, splits, names, or
 reorders a CI job, or touches a label, an area, a shard, or a cache.
 
-**Each trigger runs a fixed lane** (a fixed set of checks).
+**Each trigger runs a fixed lane** (a fixed set of steps).
 
 | Trigger                                   | Runs                                                                                                                                                         | Wall time | A failure blocks            |
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------- | --------------------------- |
@@ -1340,7 +1341,7 @@ reorders a CI job, or touches a label, an area, a shard, or a cache.
   - A change that spans areas runs the checks of all of them.
   - A repository with no list keeps the two classes above.
   - The scheduled full run and the release pull request ignore areas and run everything,
-    so a wrong list shows within a week.
+    so a wrong list shows within a day, or within a week on a weekly schedule.
   - A service change never narrows to the scenarios thought to call it. That map is kept
     by hand and goes out of date without warning.
 - **A push that changes nothing the app ships does not deploy.** The deploy trigger on a
@@ -1440,7 +1441,7 @@ this document. Two rules govern it:
 
 - **A documented standard overrides.** Any rule in this file wins. Where it endorses
   something the baseline would flag, suppress the smell.
-- **Every smell is a judgement call.** Label it as possible ("possible Feature Envy"),
+- **Every smell is a judgment call.** Label it as possible ("possible Feature Envy"),
   never as a hard violation.
 
 | Smell | What it is | How to fix it |
@@ -1481,8 +1482,8 @@ attention on the rest.
    that never throw, transactional aggregate writes
    ([§7.2](#72-data-access-modules-repositories)).
 6. **Locking?** A `version` compare-and-swap in SQL ([§7.3](#73-optimistic-locking)).
-7. **Migrations generated?** Generated through the named script and never edited by
-   hand. Raw SQL only in a tracked custom migration ([§7.4](#74-migrations)).
+7. **Migrations generated?** Generated and run through the named scripts, and never
+   edited by hand. Raw SQL only in a tracked custom migration ([§7.4](#74-migrations)).
 8. **Round trips within budget?** One level of server calls, no query in a loop, a
    growing list capped, a new predicate indexed, no outside call inside a transaction,
    and statement counts tested ([§7.5](#75-round-trips-and-connections)).
@@ -1514,4 +1515,4 @@ attention on the rest.
     a recorded trial, and its last job fails closed.
 <!-- profile: 14 -->
 16. **Code smells?** Go through [§13](#13-code-smell-baseline) and flag findings as
-    judgement calls, not hard violations.
+    judgment calls, not hard violations.

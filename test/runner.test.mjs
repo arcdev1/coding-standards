@@ -317,7 +317,7 @@ test('--init on a new app syncs, says what to do, and edits nothing of its own',
   for (const line of [
     '"standards:check": "node scripts/standards-sync.mjs --check"',
     'pnpm add -D eslint pg vitest',
-    'standards/',
+    '/standards/',
     "import standards from './standards/tanstack-lint/index.mjs'",
     'await assertSchemaStandard({ client: db.$client })',
     'node scripts/standards-sync.mjs --baseline',

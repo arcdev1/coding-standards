@@ -1050,7 +1050,8 @@ const FORMATTER_IGNORES = [
   'CODING_STANDARDS.*.md',
   '.standards-version',
   'scripts/standards-sync.mjs',
-  `${VENDORED_CHECKS}/`,
+  // Anchored, so a folder such as docs/standards/ is still formatted.
+  `/${VENDORED_CHECKS}/`,
 ]
 const CI_FILES =
   /^(\.github|\.gitea)\/workflows\/.+\.ya?ml$|^[\w.-]*pipelines[\w.-]*\.ya?ml$/
@@ -1107,7 +1108,7 @@ async function runInit({ dest, source }) {
         .map((l) => l.trim().replace(/^\//, ''))
     : []
   const unignored = FORMATTER_IGNORES.filter(
-    (line) => !ignored.includes(line) && !ignored.includes(`${line}**`),
+    (line) => !ignored.includes(line.replace(/^\//, '')),
   )
   step('The formatter leaves the generated files alone', [
     ...(unignored.length

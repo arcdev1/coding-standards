@@ -92,7 +92,7 @@ Vendor these things into your repo once:
    CODING_STANDARDS.*.md
    .standards-version
    scripts/standards-sync.mjs
-   standards/
+   /standards/
    ```
 
 Then run `pnpm standards:sync` (or `node scripts/standards-sync.mjs`). It writes

@@ -28,13 +28,13 @@ In the entries, "ground" means the page background, and "face" means a typeface.
   that someone operates all day it costs speed and attention. A tool may still use one
   element of it (a cinematic sign-in page, a grain texture on an empty state) while the
   working screens follow another entry.
-- **Name the color posture**, which is how much of the screen the color takes. Each entry
+- **Name the color posture**, which is how the color is spread over the screen. Each entry
   gives one of four:
   - _restrained_: an accent on under about 5% of a screen
   - _committed_: one color covers 30 to 60% of the surface
   - _full_: three or four named colors share the surface
   - _drenched_: the ground itself is the color
-- **Avoid the overused faces.** §18 lists the faces that models choose whatever the brief.
+- **Do not default to the overused faces.** §18 lists the faces that models choose whatever the brief.
   Each entry suggests a type class and a few open faces as examples. Choose from the class.
   Prefer a face from the subject's world to one of the examples.
 - **Meet §10.1 with every entry.** That means contrast at WCAG AA in both themes, a visible
@@ -300,7 +300,7 @@ or by the user, instead of a stack of pages.
 - **Layout.** A spatial map, with a list or outline view as a second way in.
 - **Fits:** whiteboards, mind-mapping, planning and rehearsal tools, portfolios.
 - **Fails:** finding items and using the keyboard are hard on a free plane. The list view is
-  therefore required, and every item must be reachable by Tab. Performance degrades with
+  therefore required, and every item is reachable by Tab. Performance degrades with
   thousands of items.
 - **Reduced motion and dark mode.** Pan and zoom jump to their target; rearranging
   cuts. Dark mode is a dark plane with the same item colors at a lighter step.

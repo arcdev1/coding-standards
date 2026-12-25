@@ -82,7 +82,7 @@ layer, and keeps module names unique, so a traceback names the layer:
 | `<slice>_repo.py` | data access ([§7.2](#72-data-access-modules-repositories)) |
 | `<slice>_router.py` | the slice's `APIRouter` |
 
-- **Imports go one way.** Slices import `app.core`. Slices never import each other, and
+- **The import rule: imports go one way.** Slices import `app.core`. Slices never import each other, and
   `app.core` imports no slice. Move code two slices need into `app.core`.
 - **Only `app/main.py` imports every slice's router.** It is the module that wires the slices
   together.
@@ -249,8 +249,8 @@ async def _app_error(_request: Request, exc: AppError) -> JSONResponse:
 <!-- /slot -->
 
 <!-- slot: 10 -->
-This backend renders no UI, so §10 binds its frontend. The backend must give each `AppError` a
-message a user can act on, because the frontend shows it.
+This backend renders no UI, so §10 binds its frontend. A message the backend puts on an
+`AppError` must be one a user can act on, because the frontend shows it.
 <!-- /slot -->
 
 <!-- slot: 11 -->

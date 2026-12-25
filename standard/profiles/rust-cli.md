@@ -27,8 +27,8 @@ crate, dev-dependencies included, must therefore meet all of these:
 - It is added in one commit with its allow-list entry and an ADR.
 
 **Where std has no primitive, use the established crate.** The ADR names the concern, the
-crate, what it pulls in, and the std-only alternative. An ADR that chooses to write your own code
-instead says why the crate does not fit.
+crate, what it pulls in, and the std-only alternative. An ADR that chooses code
+written in the project over the crate says why the crate does not fit.
 
 - **Subprocesses** run through `std::process::Command`, with each argument its own `arg`.
 - **File locks** use `std::fs::File::lock` (Rust 1.89).

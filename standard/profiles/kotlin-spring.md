@@ -183,7 +183,7 @@ Once the service has a PostgreSQL database, add `"references": ["postgres"]` to
   | `maximum-pool-size` | from the connection budget |
   | `connection-timeout` | a few seconds (default 30 s) |
   | `max-lifetime` | a few seconds under any limit the network path or the credentials impose |
-  | `keepalive-time` | under the time after which the network path drops an idle connection (default 2 minutes) |
+  | `keepalive-time` | (default 2 minutes) under the time after which the network path drops an idle connection |
 
 - **Put `@Transactional` on the service method** that owns the unit of work, never on a
   repository helper. Make no remote call inside it.
@@ -241,7 +241,7 @@ class AppExceptionHandler {
 <!-- /slot -->
 
 <!-- slot: 11 -->
-- **Test through two interfaces, both real.**
+- **Test at two levels, both real:** the service and the HTTP contract.
   - Test service rules through the service class or bean.
   - Test the HTTP contract (routes, binding, status mapping, auth) through
     `@SpringBootTest(webEnvironment = RANDOM_PORT)` and `RestTestClient`

@@ -43,7 +43,7 @@ Use this framework primitive for each concern:
 
 **shadcn components:**
 
-- **Install a component with the generator** (`pnpm dlx shadcn@latest add <name>`). Do not write
+- **Install shadcn components with the generator** (`pnpm dlx shadcn@latest add <name>`). Do not write
   by hand what it generates. Take a newer version with `add --overwrite`.
 - **Never hand-edit a file in `components/ui/`.** The folder holds the generator's output and
   nothing else. Put a component the app writes (a theme toggle) elsewhere in `components/`.
@@ -60,8 +60,8 @@ Use this framework primitive for each concern:
   tokens and any brand layer. Write `components.json` by hand instead, then use `add` only.
 - **Run `add` from the directory that contains `src/`:** the repo root for a flat app, the app
   subfolder (e.g. `app/`) for a nested one.
-- **Build every component on Radix** (the unified `radix-ui` package) plus `cmdk`. Where `add`
-  pulls in Base UI (`@base-ui/react`), as `combobox` does, compose the component from Radix and
+- **Use one primitive foundation per app.** The shadcn set is built on Radix (the unified
+  `radix-ui` package) plus `cmdk`. Where `add` pulls in Base UI (`@base-ui/react`), as `combobox` does, compose the component from Radix and
   `cmdk` instead.
 - **Take `cn` from the `cn` package.** On a project that predates it, run
   `pnpm dlx shadcn@latest migrate cn` once. `lib/utils` then re-exports the package's `cn`, and
@@ -309,7 +309,8 @@ auth secrets included.
   the browser auth client in another. Keep a store that runs on both sides separate from the
   server functions that read cookies.
 - **Add no barrel.** One that re-exports both sides brings the leak back.
-- **Mark the modules that hold secrets with Start's `server-only` marker.** Give the database client
+- **Mark the leaf modules that hold secrets with Start's `server-only` marker.** A leaf module is the
+  one that creates the client or instance other modules import. Give the database client
   and the auth instance a first-line side-effect import of
   `@tanstack/react-start/server-only`. Start's import protection then fails `vite build` when a
   client file reaches the module, and prints the import chain. In dev it only warns, so the build
@@ -395,9 +396,9 @@ pooler.
 - **Prefetch in a route's loader everything its component reads.** Use `Promise.all` over
   `queryClient.query` with `staleTime: 'static'`, and read with `useSuspenseQuery`. Move a query
   that needs another's result into the server function that produces the first.
-- **Each server function call is one HTTP request.** Several reads may each repeat the same per-call
-  overhead (a tenant-check transaction, a rate-limit spend, an audit row). Merge them into one server
-  function that returns the screen's data together and pays the overhead once.
+- **Each server function call is one HTTP request.** When several reads each repeat the same
+  per-call overhead (a tenant-check transaction, a rate-limit spend, an audit row), merge them into one
+  server function that returns the screen's data together and pays the overhead once.
 - **The after-response register is `afterResponse(work, { onFailure })`** (in `src/lib/`).
   - `onFailure` is required. The failure is also logged with the request's id.
   - A test drains the register ([§11](#11-testing)).
@@ -616,7 +617,7 @@ playwright-bdd compiles the feature files into Playwright specs with `bddgen`.
   ```
 
   Or assert on what the page shows, which Playwright's `expect` retries.
-- **Keep the route files under `src/routes/api/test/` small.** They call into `src/test-support/`
+- **Put no logic in the route files under `src/routes/api/test/`.** They only call into `src/test-support/`
   ([§4](#4-project-structure)).
 
 | Path                            | Holds                                                  |

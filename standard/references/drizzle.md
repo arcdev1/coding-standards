@@ -118,7 +118,7 @@ const lines = await db
   .orderBy(asc(orderLine.position))
 ```
 
-A `limit` on a join counts joined rows, so it can leave out some of the last parent's children.
+A `limit` on a join counts joined rows, so it leaves out some of the last parent's children.
 To page parents with their children, limit the parents (the relational query above).
 
 When the parents come from elsewhere (another module, an earlier step), fetch the children for
@@ -248,7 +248,7 @@ Build an index on a populated table `CONCURRENTLY`, in a tracked custom migratio
 ## 7. Transactions
 
 - **Use one transaction per unit of work.** The outermost caller opens it and passes it down as
-  `context.tx`. An access check, a rate-limit spend, and the write they guard share one
+  `context.tx`. A tenant check, a rate-limit spend, and the write they guard share one
   `BEGIN … COMMIT`:
 
   ```ts

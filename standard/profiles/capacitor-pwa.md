@@ -22,7 +22,7 @@ and never blocks it.
 <!-- slot: 0 -->
 | Concern                    | Use                                                                                                   | Not                                                                       |
 | -------------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| Routing                    | TanStack Router file routes in `src/routes/`, SPA mode                                                | TanStack Start or SSR loaders; history of your own                        |
+| Routing                    | TanStack Router file routes in `src/routes/`, SPA mode                                                | TanStack Start or SSR loaders; history handling you wrote yourself                        |
 | Domain data                | Dexie tables in `src/db/db.ts`, written only through `src/db/repository.ts`, read with `useLiveQuery` | raw IndexedDB; `localStorage` for domain data; a copy held in React state |
 | Preferences                | `safeStorage` (`src/lib/safe-storage.ts`), a `localStorage` wrapper that never throws                 | bare `localStorage`, which throws in private mode and sandboxed frames    |
 | State shared outside React | a subscribable snapshot (`createStore`, `src/lib/store.ts`) read with `useSyncExternalStore`          | React context for cross-module state; a state library                     |
@@ -198,7 +198,7 @@ On the device the store holds documents:
 - **Validate the whole file before any write.** `parseBackup` does this with Zod.
 - **Import as a merge by id in one `rw` transaction.** It computes the union in memory (the newer
   `updatedAt` wins), then clears and bulk-writes. A failed import leaves the device as it was.
-- **Every backup ever exported must still import.** The import code that converts old backups checks
+- **Every backup ever exported still imports.** The import code that converts old backups checks
   each document's shape.
 <!-- /slot -->
 
@@ -296,7 +296,7 @@ The client has no HTTP edge, so a thrown error ends at the user. It is shown in 
 - **The core's PostgreSQL rule binds the optional server.**
 - **Run the pure core on a scripted `Rng`.** `seqRng([0, 0.5])` sets each draw.
 - **Guard the backup with a round-trip test.** It fills every table, exports, clears, imports, and
-  deep-equals. A fixture file from each shipped backup version must still import.
+  deep-equals. A fixture file from each shipped backup version still imports.
 - **Fake only the true boundary.** A sync factory gets a fake `fetch` and reads the real Dexie. Use
   `vi.mock` only for the analytics module.
 - **Import one port module in both Vite and Playwright** ([§11](#11-testing)). `vite.config.ts` takes

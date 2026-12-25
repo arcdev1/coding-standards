@@ -137,8 +137,8 @@ Q&A [S1]).
 - **Keep connections warm (§5).** A token makes a cold connection cost more than a static password
   does.
 - **Where the pool offers a maximum connection lifetime, it can be long.** Keep it under the token's
-  lifetime only if something requires re-authentication, such as revoking a deleted user's access,
-  which otherwise lasts until the token expires [11].
+  lifetime only if something requires re-authentication (revoking a deleted user's access, which
+  otherwise lasts until the token expires [11]).
 
 ## 5. Keeping connections warm
 

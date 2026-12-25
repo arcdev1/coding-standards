@@ -38,9 +38,9 @@ coverage](CODING_STANDARDS.md#111-end-to-end-coverage).
 - **Migrate the worker databases once, in Vitest's `globalSetup`.** It creates and
   migrates the databases for worker ids 1 to `maxWorkers`. It hands the list to the
   workers with `project.provide`, and they read it with `inject`.
-- **Keep a setup file (`setupFiles`) small.** Vitest 4 starts a process for every test
-  file, so a setup file runs once per file. It loads only the database driver and the
-  per-file work, and migrates a database only when the list lacks it.
+- **A setup file (`setupFiles`) loads only the database driver and the per-file work.** It
+  migrates a database only when the list lacks it. Vitest 4 starts a process for every test
+  file, so a setup file runs once per file.
 
 ## 3. Playwright workers
 

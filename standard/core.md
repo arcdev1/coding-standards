@@ -448,8 +448,14 @@ driver, with no business rules.
     then visible, where "take the first" would hide it.
   - Deletes are idempotent: deleting an absent row does nothing.
   - A writer throws only for a structural reason, as an app error code
-    ([§9](#9-errors-and-middleware)). The reasons are an optimistic-lock conflict, or
-    not-found when the caller named a specific row to change.
+    ([§9](#9-errors-and-middleware)). The reasons are:
+    - an optimistic-lock conflict
+    - not-found, when the caller named a specific row to change
+    - a duplicate value that a unique index refuses. The writer turns the database's error
+      into a `CONFLICT` whose message says which value is taken, and keeps the database's
+      error as the cause. A service that needs other wording catches the `CONFLICT` and
+      throws its own. Why: only this layer then knows the database's error codes and
+      constraint names.
 - **Write an aggregate in one transaction.** On update, **replace the child collections
   it owns completely**: delete the rows and insert them again with new ordinals. Do not
   reconcile them in place. Child rows have no identity worth keeping, and inserting them
@@ -1486,7 +1492,7 @@ attention on the rest.
    ([§7.1](#71-schema-and-data-modeling)). No invalid state or move you can name, and
    the write guards a stored move ([§8.2](#82-state-machines)).
 5. **Data-access shape?** Owner scope on every query that could cross owners, finders
-   that never throw, transactional aggregate writes
+   that never throw, a duplicate value thrown as `CONFLICT`, transactional aggregate writes
    ([§7.2](#72-data-access-modules-repositories)).
 6. **Locking?** A `version` compare-and-swap in SQL ([§7.3](#73-optimistic-locking)).
 7. **Migrations generated?** Generated and run through the named scripts, and never

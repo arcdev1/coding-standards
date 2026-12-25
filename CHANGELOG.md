@@ -55,6 +55,8 @@ Rules whose meaning changes:
 - Core §12.1: a standards sync that changes `standards/` or the runner is a code change and runs
   the full gate. A sync of text alone stays in the documentation lane.
 - Core §2, §11.1: the full suite passes before a merge, or at promotion where §12.1 allows it.
+- Core §7.2, §14: a data-access writer turns a duplicate value that a unique index refuses into
+  `CONFLICT`. No earlier text said which layer does it. Existing code changes when it is touched.
 - Core §8.2: a guarded state write that returns no row is `CONFLICT`, or `NOT_FOUND` when the
   row is gone, as §7.3 already said.
 - Core §9: the 422 fallback for unmapped codes is removed. The code list is closed, so no code

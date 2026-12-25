@@ -1,0 +1,106 @@
+{
+  "name": "tanstack-lint",
+  "title": "ESLint rules for TanStack Start",
+  "files": ["index.mjs"],
+  "packages": ["eslint"],
+  "wiring": {
+    "kind": "eslint",
+    "file": "eslint.config.js",
+    "lines": [
+      "import standards from './standards/tanstack-lint/index.mjs'",
+      "",
+      "// The last entry of the exported array, after the app's own blocks:",
+      "...standards,"
+    ]
+  },
+  "settings": [
+    "submitHelpers: functions of the app that call form.handleSubmit() for a <form>, such as [\"submitForm\"]."
+  ],
+  "rules": [
+    {
+      "id": "standards/form-submit",
+      "section": "0",
+      "probe": "src/order/order-form.tsx"
+    },
+    {
+      "id": "standards/date-import",
+      "section": "0",
+      "probe": "src/order/order.ts"
+    },
+    {
+      "id": "standards/display-format",
+      "section": "0",
+      "probe": "src/order/order.ts"
+    },
+    {
+      "id": "standards/fixed-wait",
+      "section": "11.1",
+      "probe": "features/steps/order.steps.ts"
+    },
+    {
+      "id": "standards/suppression-reason",
+      "section": "5.3",
+      "probe": "src/order/order.ts"
+    },
+    {
+      "id": "standards/no-todo",
+      "section": "5.3",
+      "probe": "src/order/order.ts"
+    },
+    {
+      "id": "standards/named-export",
+      "section": "1",
+      "probe": "src/order/order.ts"
+    },
+    {
+      "id": "standards/parent-chain",
+      "section": "1",
+      "probe": "src/order/order.ts"
+    },
+    {
+      "id": "standards/edge-repo-import",
+      "section": "8",
+      "probe": "src/order/order-fns.ts"
+    },
+    {
+      "id": "standards/repo-find-first",
+      "section": "7.2",
+      "probe": "src/order/order-repo.ts"
+    },
+    {
+      "id": "standards/repo-one-argument",
+      "section": "7.2",
+      "probe": "src/order/order-repo.ts"
+    },
+    {
+      "id": "standards/repo-result",
+      "section": "5.2",
+      "probe": "src/order/order-repo.ts"
+    },
+    {
+      "id": "standards/version-increment",
+      "section": "7.3",
+      "probe": "src/order/order-repo.ts"
+    },
+    {
+      "id": "standards/timestamp-lock",
+      "section": "7.3",
+      "probe": "src/order/order-repo.ts"
+    },
+    {
+      "id": "standards/validator-transform",
+      "section": "8",
+      "probe": "src/order/order-validators.ts"
+    },
+    {
+      "id": "standards/pool-config",
+      "section": "7.5",
+      "probe": "src/db/index.ts"
+    },
+    {
+      "id": "standards/status-setter",
+      "section": "9",
+      "probe": "src/order/order.ts"
+    }
+  ]
+}

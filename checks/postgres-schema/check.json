@@ -1,0 +1,48 @@
+{
+  "name": "postgres-schema",
+  "title": "Catalog test of the migrated PostgreSQL schema",
+  "files": ["index.d.mts", "index.mjs", "schema.sql"],
+  "packages": ["pg", "vitest"],
+  "wiring": {
+    "kind": "test",
+    "file": "src/db/schema-standard.test.ts",
+    "imports": "standards/postgres-schema/index.mjs",
+    "call": "assertSchemaStandard",
+    "lines": [
+      "import { test } from 'vitest'",
+      "",
+      "import { db } from '#/db'",
+      "import { assertSchemaStandard } from '../../standards/postgres-schema/index.mjs'",
+      "",
+      "// Runs against the migrated test database. `client` is a pg Pool or Client.",
+      "test('the migrated schema keeps the coding standard', async () => {",
+      "  await assertSchemaStandard({ client: db.$client })",
+      "})"
+    ]
+  },
+  "settings": [
+    "notOwned: tables another tool generates and reads, as [{ \"tables\": [\"user\", \"session\"], \"reason\": \"Better Auth generates these\" }]."
+  ],
+  "rules": [
+    {
+      "id": "standards/schema-boolean",
+      "section": "7.1"
+    },
+    {
+      "id": "standards/schema-position",
+      "section": "7.1"
+    },
+    {
+      "id": "standards/schema-nulls-distinct",
+      "section": "7.1"
+    },
+    {
+      "id": "standards/schema-version",
+      "section": "7.3"
+    },
+    {
+      "id": "standards/schema-fk-index",
+      "section": "7.5"
+    }
+  ]
+}

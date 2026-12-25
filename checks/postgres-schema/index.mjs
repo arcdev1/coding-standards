@@ -27,7 +27,7 @@ const FIXES = {
   'standards/schema-version':
     'A lock column is `version integer NOT NULL DEFAULT 0` (§7.3).',
   'standards/schema-fk-index':
-    'Add an index that starts with the foreign key columns (§7.5).',
+    'Add an index that starts with the foreign key columns, or with those of them that are unique in the parent table (§7.5).',
 }
 
 /**

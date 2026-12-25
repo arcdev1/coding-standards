@@ -78,3 +78,28 @@ export const db = { $client: new pg.Pool(${JSON.stringify({ host, port, user, da
     assert.doesNotMatch(later.out, /public\.a\.paid/)
   })
 }
+
+test('--baseline says why when the schema test skipped itself', () => {
+  const app = makeApp({
+    files: {
+      [wiring.file]: wiring.lines
+        .join('\n')
+        .replace("import { db } from '#/db'", 'const db = {}')
+        .replace('test(', 'test.skipIf(!process.env.NO_SUCH_DATABASE)('),
+    },
+  })
+  const modules = join(app, 'node_modules')
+  mkdirSync(join(modules, '.bin'))
+  symlinkSync(join(ROOT, 'node_modules/vitest5'), join(modules, 'vitest'))
+  symlinkSync('../vitest/vitest.mjs', join(modules, '.bin/vitest'))
+  runner(app, ['--source', makeSource()])
+  const { code, out } = runner(app, ['--baseline'])
+  assert.equal(code, 1, out)
+  assert.match(out, /skipped itself: set the test database/)
+  assert.ok(
+    !(
+      'standards/schema-boolean' in
+      readJson(app, 'standards-baseline.json').adopted
+    ),
+  )
+})

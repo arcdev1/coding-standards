@@ -82,6 +82,11 @@ WHERE attname = 'version'
   -- A text `version` names a document's edition and locks nothing.
   AND type IN ('smallint'::regtype, 'integer'::regtype, 'bigint'::regtype, 'numeric'::regtype)
   AND NOT (type = 'integer'::regtype AND attnotnull AND default_value IS NOT DISTINCT FROM '0')
+  -- Nor does a number in a unique key: it says which revision a row is.
+  AND NOT EXISTS (
+    SELECT 1 FROM indexes i
+    WHERE i.oid = columns.oid AND i.indisunique AND columns.attnum = ANY (i.keys)
+  )
 
 UNION ALL
 SELECT 'standards/schema-nulls-distinct', t.name, t.name || ' ' || i.name,
@@ -107,16 +112,26 @@ FROM tables t
 JOIN pg_constraint con ON con.conrelid = t.oid AND con.contype = 'f'
 CROSS JOIN LATERAL (
   SELECT string_agg(c.attname, ', ' ORDER BY array_position(con.conkey, c.attnum)) AS names,
-    '(' || string_agg(quote_ident(c.attname), '') || ' IS NOT NULL)' AS not_null
+    array_agg('(' || quote_ident(c.attname) || ' IS NOT NULL)') AS not_null
   FROM columns c
   WHERE c.oid = t.oid AND c.attnum = ANY (con.conkey)
 ) k
 WHERE NOT EXISTS (
   SELECT 1 FROM indexes i
+  JOIN indexes parent
+    ON parent.oid = con.confrelid AND parent.indisunique AND parent.predicate IS NULL
+  CROSS JOIN generate_series(1, cardinality(con.conkey)) AS n
   WHERE i.oid = t.oid AND i.amname IN ('btree', 'hash')
-    -- The index starts with the key's columns, in any order.
-    AND i.keys[1:cardinality(con.conkey)] @> con.conkey
+    -- The index starts with n of the key's columns, in any order, and those point at a
+    -- unique key of the parent. So (order_id, tenant_id) is served by an index on
+    -- order_id when an order's id is unique by itself.
+    AND n <= cardinality(i.keys)
+    AND i.keys[1:n] <@ con.conkey
+    AND parent.keys <@ (
+      SELECT array_agg(con.confkey[array_position(con.conkey, key)])
+      FROM unnest(i.keys[1:n]) AS key
+    )
     -- A partial index serves the key only when it leaves out nothing but nulls.
-    AND (i.predicate IS NULL OR (cardinality(con.conkey) = 1 AND i.predicate = k.not_null))
+    AND (i.predicate IS NULL OR i.predicate = ANY (k.not_null))
 )
 ORDER BY 1, 3

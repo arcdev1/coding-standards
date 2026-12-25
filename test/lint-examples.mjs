@@ -16,10 +16,23 @@ export const examples = {
         form('onSubmit={(e) => submitForm(e, form)}'),
       ],
       ['src/components/ui/field.tsx', form('')],
+      // A shared wrapper submits with what its caller hands it (2257etc).
+      [
+        'src/page/form-card.tsx',
+        'export const F = ({ form }) => <form onSubmit={form.onSubmit} />\n',
+      ],
+      [
+        'src/page/plain-card.tsx',
+        'export function F({ onSubmit }) {\n  return <form onSubmit={onSubmit} />\n}\n',
+      ],
     ],
     fail: [
       ['src/order/bare-form.tsx', form('')],
       ['src/order/save-form.tsx', form('onSubmit={() => save(values)}')],
+      [
+        'src/order/local-form.tsx',
+        'const onSubmit = () => save()\nexport const F = () => <form onSubmit={onSubmit} />\n',
+      ],
     ],
   },
   'date-import': {

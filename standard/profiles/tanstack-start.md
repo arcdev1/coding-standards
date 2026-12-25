@@ -2,7 +2,7 @@
 name: tanstack-start
 title: TanStack Start
 summary: Full-stack React on TanStack Start, with Drizzle over PostgreSQL, Better Auth, shadcn/ui, Vitest and playwright-bdd.
-references: postgres, drizzle, visual-directions
+references: postgres, drizzle, ci, test-harness, tanstack-testing, visual-directions
 ---
 
 <!-- slot: stack -->
@@ -28,37 +28,29 @@ The blessed primitive for each concern on this stack:
 | Validation            | Zod schemas                                                                                        | ad-hoc `if` checks scattered across handlers                            |
 | DB access             | Drizzle                                                                                            | raw SQL strings or a hand-built query builder                           |
 | Auth                  | Better Auth                                                                                        | a hand-rolled session/password system                                   |
-| Endpoint auth         | framework middleware                                                                               | a guard function called by hand in each handler                         |
-| Server-only modules   | Start's `server-only` marker                                                                       | a hand-rolled `import.meta.env.SSR` guard                               |
 | UI components         | shadcn/ui over Radix                                                                               | hand-built dialogs, selects, menus                                      |
 | Dates and times       | date-fns, with `@date-fns/utc` or `@date-fns/tz` for calendar arithmetic, in `src/lib/datetime.ts` | `toLocaleDateString`, `Intl.DateTimeFormat`, arithmetic on milliseconds |
 | Counts and sizes      | `Intl.NumberFormat`, `pretty-bytes`, in `src/lib/numbers.ts`                                       | `toLocaleString`, `toFixed`, a hand-written byte formatter              |
-| Permissions           | Better Auth `createAccessControl` ([§8.1](#81-permissions-and-navigation))                         | role names compared in code                                             |
 
 The two wrappers take an optional locale and fall back to the app's default, never the
 runtime's, so the server render and the browser agree. Format dates with date-fns's
-`intlFormat`, which keeps each locale's own order and words; `format` with a
-locale's `PPP` writes ordinals ("November 14th"). A fixed span in milliseconds (a TTL,
-a retry window) is not calendar arithmetic and stays a constant where it is used.
+`intlFormat`: `format` with `PPP` writes ordinals ("November 14th"). A fixed span in
+milliseconds (a TTL, a retry window) is not calendar arithmetic and stays a constant
+where it is used.
 
 Install shadcn components with the generator (`pnpm dlx shadcn@latest add <name>`)
 rather than hand-authoring what it emits. **Never hand-edit a file in
 `components/ui/`**: the folder holds the generator's output and nothing else, so a
 component the app writes (a theme toggle) lives elsewhere in `components/`. Change a
-primitive by wrapping it (a `NavMenuButton` that renders `SidebarMenuButton` and
-passes its tooltip only where the tooltip shows), by its variants and `className`, or
-by the tokens in the entry CSS. Take a newer version with `add --overwrite`.
+primitive by wrapping it, by its variants and `className`, or by the tokens in the entry
+CSS. Take a newer version with `add --overwrite`.
 
-The generator needs a **committed `components.json`** — a required, checked-in file,
-not a scaffolding by-product. Its canonical shape: `style: "new-york"`, `tsx: true`,
-`rsc: false`, `tailwind.cssVariables: true`, `tailwind.config: ""` (Tailwind v4 has
-no JS config), aliases on the repo's `#/` path (`components`, `ui`,
-`utils: "#/lib/utils"`, `lib`, `hooks`), `iconLibrary: "lucide"`, and
-`tailwind.baseColor` set to whichever base matches the app's own token chroma —
-`neutral` for achromatic `oklch(L 0 0)` tokens, a tinted base (`zinc`, `stone`, …)
-only when the tokens carry that base's hue. `baseColor` feeds token generation at
-`init` only, so record the honest match even for a hand-tuned palette. Each app owns
-its styling; this file states that app's choice, it does not standardize a palette.
+The generator needs a **committed `components.json`** — a required, checked-in file, not
+a scaffolding by-product. Its canonical shape: `style: "new-york"`, `tsx: true`, `rsc:
+false`, `tailwind.cssVariables: true`, `tailwind.config: ""` (Tailwind v4 has no JS
+config), aliases on the repo's `#/` path (`components`, `ui`, `utils: "#/lib/utils"`,
+`lib`, `hooks`), `iconLibrary: "lucide"`, and `tailwind.baseColor` set to the base that
+matches the app's token hue (`neutral` for achromatic), even for a hand-tuned palette.
 
 **Never run a fresh `shadcn init` on an app that already has `components/ui/`.**
 `init` re-scaffolds the base primitives and rewrites the Tailwind entry CSS,
@@ -67,120 +59,107 @@ destroying hand-tuned tokens and any brand layer. Hand-write `components.json` i
 app, the app subfolder (e.g. `app/`) for a nested one.
 
 **One primitive foundation per app.** The set sits on Radix (the unified `radix-ui`
-package) plus `cmdk` for the command/combobox surface. Don't let `add` pull in a
-second foundation: today `shadcn add combobox` resolves to a Base UI
-(`@base-ui-components/react`) block — compose the combobox from a Radix `Popover` and
-a `cmdk` `Command` instead of adopting a parallel primitive library.
+package) plus `cmdk`. Where `add` pulls in Base UI (`@base-ui/react`), as `combobox`
+does, compose the component from Radix and `cmdk` instead.
 
-**Expect the `cn` package (shadcn, Sept 2026+).** shadcn extracted `cn` into its own
-npm package; registry components now `import { cn } from 'cn'` with no documented
-opt-out. On a project that predates this, run `pnpm dlx shadcn@latest migrate cn`
-once — it repoints the local combiner so `lib/utils` re-exports `cn` from the package
-(the same source `add` output imports), making hand-ported components and new `add`
-output share one implementation and removing any per-`add` fixup. Keep `lib/utils`
-for any project-specific helpers it also holds.
-
-Why the generator rules: an app ported without its `components.json` can't run the
-generator at all, and a later `init` to create one silently reverts every local
-component and token.
+**`cn` comes from the `cn` package.** On a project that predates it, run
+`pnpm dlx shadcn@latest migrate cn` once, so `lib/utils` re-exports the package's `cn` and
+`add` output shares it.
 <!-- /slot -->
 
 <!-- slot: 1 -->
-- **`import type` for type-only imports.** With `verbatimModuleSyntax` on, a value
-  import used only as a type is a build error. Split a mixed import into a value
-  `import { … }` and a separate `import type { … }`.
-- **The stable import path is the `#/` alias.** Map `#/*` to `./src/*` with a
-  `package.json` subpath import, which the bundler and TypeScript both honor:
-
-  ```jsonc
-  // package.json
-  { "imports": { "#/*": "./src/*" } }
-  ```
-
-  ```jsonc
-  // tsconfig.json
-  { "compilerOptions": { "paths": { "#/*": ["./src/*"] } } }
-  ```
-
-  Then `import { db } from '#/db'` from anywhere.
-
+- **The stable import path is the `#/` alias.** Map `#/*` to `./src/*` in both the
+  `package.json` `imports` field and `tsconfig.json` `paths`.
 - **Named exports.** Export named entry points from logic modules; avoid default
   exports outside the files a framework convention requires them in (some route or
   config files).
 <!-- /slot -->
 
 <!-- slot: 2 -->
-**Prettier** — no semicolons, single quotes, trailing commas everywhere:
+**Prettier** sets `{ semi: false, singleQuote: true, trailingComma: 'all' }`.
 
-```js
-// prettier.config.js
-export default { semi: false, singleQuote: true, trailingComma: 'all' }
-```
-
-**TypeScript** — the strict baseline every module compiles under:
-
-```jsonc
-// tsconfig.json → compilerOptions
-{
-  "strict": true,
-  "noUnusedLocals": true,
-  "noUnusedParameters": true,
-  "noFallthroughCasesInSwitch": true,
-  "noUncheckedSideEffectImports": true,
-  "verbatimModuleSyntax": true,
-}
-```
+**TypeScript** compiles with `strict`, `noUnusedLocals`, `noUnusedParameters`,
+`noFallthroughCasesInSwitch`, `noUncheckedSideEffectImports`, and `verbatimModuleSyntax`.
 
 **ESLint** — start from your framework's shared config (for this stack,
-`@tanstack/eslint-config`) and add as few deltas as possible. Let the config own
-import ordering; don't reintroduce hand-review of it. **Keep `no-use-before-define`
+`@tanstack/eslint-config`) and add as few deltas as possible. **Keep `no-use-before-define`
 off** (or set `{ functions: false }` if you enable it) so the stepdown module
 order in [§5](#5-module-organization) stays legal.
 
-One delta is required: every `<form>` submits through TanStack Form, so the
-[§0](#0-first-principle-idiomatic-stack-first) row for forms is checked by the linter rather than
-by review. Add it to the block that lints your `.tsx` files (excluding
-`src/components/ui/`, which shadcn generates):
+Two groups of deltas are required. Every `<form>` submits through TanStack Form, so the
+[§0](#0-first-principle-idiomatic-stack-first) row for forms is checked by the linter
+rather than by review, and the wrappers of the same section are lint rules too. Step code
+([§11.1](#111-end-to-end-coverage)) gets a ban on network quiet and fixed pauses.
+
+**Give each ban a rule name of its own.** In flat config, a later block that sets
+`no-restricted-syntax` for a file replaces the options an earlier block set, so two bans
+under that one name leave only the last. The service-code bans of
+[§8](#8-domain--service-layer-and-validation) take names here too.
 
 ```js
-'no-restricted-syntax': [
-  'error',
-  {
-    selector:
-      "JSXOpeningElement[name.name='form']:not(:has(JSXAttribute[name.name='onSubmit'] CallExpression[callee.property.name='handleSubmit']))",
-    message:
-      'A <form> is TanStack Form: submit it with form.handleSubmit() from useForm.',
+// eslint.config.js
+import { builtinRules } from 'eslint/use-at-your-own-risk'
+
+const bans = {
+  rules: {
+    'form-submit': builtinRules.get('no-restricted-syntax'),
+    'display-format': builtinRules.get('no-restricted-syntax'),
+    'page-wait': builtinRules.get('no-restricted-syntax'),
+    'date-import': builtinRules.get('no-restricted-imports'),
   },
-],
+}
+const formatMessage = 'Format through #/lib/datetime or #/lib/numbers.'
+const waitMessage = 'Wait for the response the action causes, or for what the page shows.'
+
+export default [
+  ...tanstackConfig,
+  {
+    files: ['src/**/*.tsx'],
+    ignores: ['src/components/ui/**'], // shadcn generates these
+    plugins: { bans },
+    rules: {
+      'bans/form-submit': ['error', {
+        selector:
+          "JSXOpeningElement[name.name='form']:not(:has(JSXAttribute[name.name='onSubmit'] CallExpression[callee.property.name='handleSubmit']))",
+        message: 'Submit a <form> with form.handleSubmit() from useForm.',
+      }],
+    },
+  },
+  {
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['src/lib/datetime.ts', 'src/lib/numbers.ts', 'src/**/*.test.{ts,tsx}'],
+    plugins: { bans },
+    rules: {
+      'bans/date-import': ['error', { patterns: [{
+        group: ['date-fns', 'date-fns/*', '@date-fns/*'],
+        message: 'Dates go through #/lib/datetime.',
+      }] }],
+      'bans/display-format': ['error',
+        { selector: 'CallExpression[callee.property.name=/^toLocale(Date|Time)?String$/]',
+          message: formatMessage },
+        { selector: "MemberExpression[object.name='Intl'][property.name=/^(DateTimeFormat|RelativeTimeFormat|NumberFormat)$/]",
+          message: formatMessage },
+        { selector: "CallExpression[callee.property.name='toFixed']",
+          message: formatMessage },
+      ],
+    },
+  },
+  {
+    files: ['features/**/*.ts'],
+    plugins: { bans },
+    rules: {
+      'bans/page-wait': ['error',
+        { selector: "Literal[value='networkidle']", message: waitMessage },
+        { selector: "CallExpression[callee.property.name='waitForTimeout']",
+          message: waitMessage },
+      ],
+    },
+  },
+]
 ```
 
-The rule guards the submit path, not where each field's value lives: a form that
-submits through `form.handleSubmit()` but keeps its fields in `useState` passes it,
-and review still catches that. Errors a server returns after submit (a taken email)
-may live beside the form until the field is next edited; the field values may not.
-
-The wrappers of [§0](#0-first-principle-idiomatic-stack-first) are lint rules too,
-ignoring the wrapper modules and tests:
-
-```js
-'no-restricted-imports': ['error', { patterns: [{
-  group: ['date-fns', 'date-fns/*', '@date-fns/*'],
-  message: 'Dates go through #/lib/datetime.',
-}] }],
-'no-restricted-syntax': ['error',
-  { selector: 'CallExpression[callee.property.name=/^toLocale(Date|Time)?String$/]',
-    message: 'Format through #/lib/datetime or #/lib/numbers.' },
-  { selector: "MemberExpression[object.name='Intl'][property.name=/^(DateTimeFormat|RelativeTimeFormat|NumberFormat)$/]",
-    message: 'Format through #/lib/datetime or #/lib/numbers.' },
-  { selector: "CallExpression[callee.property.name='toFixed']",
-    message: 'Format a number for display through #/lib/numbers.' },
-],
-```
-
-Step code ([§11.1](#111-end-to-end-coverage)) gets a ban on
-`waitForLoadState('networkidle')` and `page.waitForTimeout`, as a
-`no-restricted-syntax` selector on the `networkidle` literal and the
-`waitForTimeout` call.
+The form rule checks only the submit path. Review checks that no field value lives in
+`useState`; a server error (a taken email) may, until the field is next edited.
 
 A suppression with no reason fails lint ([§5.3](#53-comments)). Add
 `@eslint-community/eslint-plugin-eslint-comments` for the lint disables, and override
@@ -222,10 +201,6 @@ The five steps are package scripts:
   and inside a file-based routes folder a dot already means a route segment — one
   character with two meanings. Rule of thumb: if a tool globs the suffix, use a
   dot; otherwise use a dash.
-- **The service file is the bare slice name**: `order.ts` is the `order` service.
-  Every other layer carries a dash suffix (`order-repo`, `order-fns`,
-  `order-validators`). `order-service.ts` and `service-order.ts` are both redundant,
-  and so is `*.service.ts`.
 <!-- /slot -->
 
 <!-- slot: 4 -->
@@ -239,11 +214,6 @@ the layer:
 | `<slice>-repo.ts`       | Data access ([§7.2](#72-data-access-modules-repositories))                                        |
 | `<slice>-fns.ts`        | The transport edge: server functions over the service ([§6](#6-server--client-boundary))         |
 | `<slice>-queries.ts`    | TanStack Query options over the server functions ([§0](#0-first-principle-idiomatic-stack-first)) |
-
-A single aggregate is the worked example — for `order/`: `order-validators.ts`,
-`order.ts`, `order-repo.ts`, `order-fns.ts`, `order-queries.ts`, each test beside
-its module (`order.test.ts`, `order-validators.test.ts`). Copy its shape for a new
-slice.
 
 - **No barrels.** A slice holds server-only modules (`-repo`, the service) beside
   its one client-safe module (`-validators`), so an `index.ts` re-export would pull
@@ -267,43 +237,17 @@ The fixed homes for cross-cutting code:
 <!-- /slot -->
 
 <!-- slot: 5 -->
-TypeScript hoists `function` declarations, so definition order is a free choice:
+TypeScript hoists `function` declarations, so definition order is a free choice.
 
-```ts
-export async function placeOrder(opts: PlaceOrderOptions) {
-  const clean = cleanOrder(opts.input)
-  return insertOrder({ context: opts.context, query: { input: clean } })
-}
-
-function cleanOrder(input: OrderInput): CleanOrder {
-  /* … */
-}
-```
-
-- **Hoist with `function` declarations.** A helper that sits above its first caller
-  must be a `function` declaration (hoisted and callable before its own line), not
-  a `const` arrow (which lives in a temporal dead zone and throws if called
-  before its line runs).
-- **`const` data respects the temporal dead zone.** Read a `const` lookup table or
-  separator only from inside a function body (deferred to call time), or place it
-  above any top-level code that reads it. Types are erased and carry no ordering
-  constraint.
+- **Hoist with `function` declarations.** A helper that sits below its first caller is a
+  `function` declaration, never a `const` arrow.
+- **`const` data respects the temporal dead zone.** Read a `const` table from inside a
+  function body, or place it above any top-level code that reads it.
 <!-- /slot -->
 
 <!-- slot: 5.1 -->
-The named-argument form is **a single options object**:
-
-```ts
-// ✗ positional — the call site is a puzzle: reconcile(order, true, false)
-export function reconcile(order: Order, dryRun: boolean, force: boolean) {}
-
-// ✓ one options object — every argument names itself at the call site
-export function reconcile(opts: {
-  order: Order
-  dryRun?: boolean
-  force?: boolean
-}) {}
-```
+The named-argument form is **a single options object**: `reconcile({ order, dryRun: true
+})`, never `reconcile(order, true, false)`.
 
 The framework-owned signatures on this stack:
 
@@ -318,24 +262,11 @@ The framework-owned signatures on this stack:
       placeOrder({ context, input: data }),
     )
   ```
-- **React components take props; hooks take their conventional arguments.** A
-  component's single `props` object is already the idiom, and a hook keeps its
-  ordered arguments (`useThing(id, options)`). Don't reshape either into a
-  house options object. Component and hook files keep their own idiom
-  throughout ([§5](#5-module-organization), Scope).
-- **Any other framework callback** — a route loader, a middleware, an event
-  handler — receives the arguments the framework defines. Match them.
+- **React components take props; a hook keeps its ordered arguments**
+  (`useThing(id, options)`).
 <!-- /slot -->
 
 <!-- slot: 5.2 -->
-```ts
-// ✗ a tuple: the caller has to remember which slot is which
-return [order, true]
-
-// ✓ a named object
-return { order, operation: 'insert' }
-```
-
 Zod's `safeParse` is the model for a `Result`. Define the type once, client-safe,
 in `src/lib/result.ts`:
 
@@ -347,43 +278,25 @@ export type Result<T, E extends { code: string }> =
 
 Declare the return type and return plain literals; the compiler checks each literal
 against the declared type, so no `ok()` or `err()` constructors are needed. Add no
-Result library (neverthrow, Effect, and the like): their chaining API (`andThen`,
-`ResultAsync`) reads unlike the rest of a TanStack app, and narrowing on `ok` covers
-the need.
+Result library (neverthrow, Effect).
 
 ```ts
-export type OrderMatch = Result<
+type OrderMatch = Result<
   Order,
   { code: 'NO_MATCH' } | { code: 'AMBIGUOUS'; candidates: Order[] }
 >
 
-export async function matchOrder(opts: MatchOrderOptions): Promise<OrderMatch> {
-  const candidates = await findByReference({
-    context: opts.context,
-    query: { reference: opts.reference },
-  })
-  if (candidates.length === 0) return { ok: false, error: { code: 'NO_MATCH' } }
-  if (candidates.length > 1)
-    return { ok: false, error: { code: 'AMBIGUOUS', candidates } }
-  return { ok: true, value: candidates[0] }
-}
-
 // The caller: a rejected row is recorded and the batch continues.
-for (const row of rows) {
-  const match = await matchOrder({ context, reference: row.reference })
-  if (!match.ok) {
-    rejected.push({ row, reason: match.error.code })
-    continue
-  }
-  applied.push(await applyPayment({ context, order: match.value, row }))
+const match = await matchOrder({ context, reference: row.reference })
+if (!match.ok) {
+  rejected.push({ row, reason: match.error.code })
+  continue
 }
-return { applied, rejected }
 ```
 
-Why the edge rules bite here: TanStack Query caches a server function's
-`{ ok: false }` as a successful response, the router's `errorComponent` never sees
-it, and the [§9](#9-errors-and-middleware) middleware maps no status; Drizzle rolls
-back only when the `inTransaction` callback throws.
+Why the core's throwing rules matter here: TanStack Query caches `{ ok: false }` as a
+success, the router's `errorComponent` never sees it, and Drizzle rolls back only when the
+`inTransaction` callback throws.
 <!-- /slot -->
 
 <!-- slot: 6 -->
@@ -396,36 +309,15 @@ database credentials, auth secrets — ships to the browser.
   and the browser auth client in another; keep an isomorphic store separate from
   the server functions that read cookies. A barrel that re-exports both sides
   reintroduces the leak.
-- **Mark the leaf modules that hold secrets with Start's `server-only` marker.**
-  Give the database client and the auth instance a first-line side-effect import of
-  `@tanstack/react-start/server-only`. Start's import protection, on by default,
-  then denies the file in the client environment wherever the import chain starts.
-  A route that reaches the database client through a service and a repository fails
-  `vite build`, and the error prints the chain from the route to the marked file.
-  In dev, the default behaviour logs the same violation as a terminal warning and
-  substitutes a mock module, so the production build is the step that fails on a
-  leak. The marker resolves to an empty module, so it does nothing on the server,
-  during SSR, or under the test runner.
+- **Mark the leaf modules that hold secrets with Start's `server-only` marker.** Give
+  the database client and the auth instance a first-line side-effect import of
+  `@tanstack/react-start/server-only`. Start's import protection then fails `vite build`
+  when a client file reaches it, and prints the import chain. In dev it only warns, so
+  the build is the step that catches a leak.
 
-  ```ts
-  // db/index.ts
-  import '@tanstack/react-start/server-only'
-  // …create and export the Drizzle client
-  ```
-
-  Start's default `*.server.*` file-name rule denies the same import by path. This
-  standard uses the marker so slice files keep their [§4](#4-project-structure)
-  names. A hand-rolled guard that throws when `import.meta.env.SSR` is false
-  duplicates this built-in ([§0](#0-first-principle-idiomatic-stack-first)) and
-  catches less: the client build passes with it in place, the guarded module ships
-  in the client bundle with its secrets, and the error appears only when a browser
-  runs the module.
-
-- **Do not put the marker on server-function modules or client-safe modules.**
-  Server-function files are imported by client components to make the RPC call (the
-  framework strips their bodies); schema, validators, and the browser auth client
-  are meant to run in both places. Adding the marker there fails the client build,
-  which is the signal that the module was never server-only.
+  Do not use `*.server.*` file names, which break the [§4](#4-project-structure) names, or
+  a guard on `import.meta.env.SSR`: the client build passes with that guard in place and
+  ships the secrets.
 <!-- /slot -->
 
 <!-- slot: 7.1 -->
@@ -440,10 +332,9 @@ check('order_refunded_at_ck', sql`${t.refundedAt} IS NULL OR ${t.status} = 'refu
 <!-- /slot -->
 
 <!-- slot: 7.2 -->
-Data-access modules are server-only `*-repo.ts` files. Resolve the connection through
-two shared helpers, `conn(context)` (returning `context?.tx ?? db`) for reads and
-single writes and `inTransaction(context, work)` for writers. A by-id lookup uses
-`findMany`, not `findFirst`.
+Resolve the connection through two shared helpers, `conn(context)` (returning
+`context?.tx ?? db`) for reads and single writes and `inTransaction(context, work)` for
+writers. A by-id lookup uses `findMany`, not `findFirst`.
 
 ```ts
 type OwnerScope = { kind: 'owner'; ownerId: string } | { kind: 'all' }
@@ -465,20 +356,9 @@ export function insertOrder(opts: {
 <!-- /slot -->
 
 <!-- slot: 7.3 -->
-In Drizzle, the lock column is `version: integer('version').default(0).notNull()`,
-and the compare-and-swap is:
-
-```ts
-const rows = await tx
-  .update(order)
-  .set({ ...fields, version: sql`${order.version} + 1` })
-  .where(and(eq(order.id, id), eq(order.version, expectedVersion)))
-  .returning({ id: order.id })
-
-if (rows.length === 0) {
-  // someone else won the race, or the row is gone → CONFLICT (409) / NOT_FOUND
-}
-```
+In Drizzle, the lock column is `version: integer('version').default(0).notNull()`. The
+compare-and-swap is in [`CODING_STANDARDS.drizzle.md`](CODING_STANDARDS.drizzle.md) §3; no
+row back is `CONFLICT` or `NOT_FOUND`.
 <!-- /slot -->
 
 <!-- slot: 7.4 -->
@@ -490,45 +370,35 @@ with `pnpm db:generate --custom`. Go through the package scripts (`db:generate`,
 `db:migrate`, `db:push`, `db:studio`, …), never the bare CLI, `pnpm exec`, or
 `pnpm dlx`.
 <!-- /slot -->
+
 <!-- slot: 7.5 -->
 Mechanics: [`CODING_STANDARDS.drizzle.md`](CODING_STANDARDS.drizzle.md) for the pool
 module, queries, transactions, and the statement-counting test, and
 [`CODING_STANDARDS.postgres.md`](CODING_STANDARDS.postgres.md) for the connection
 budget and the pooler.
 
-- **`beforeLoad` is serial; `loader` is parallel.** TanStack Router runs each matched
-  route's `beforeLoad` in turn, parent first, on every navigation, and starts the
-  loaders together only after the last one finishes. A layout's `beforeLoad` makes at
-  most **one** server call, a guard function that returns every fact the guard needs
-  (session, second factor, account state, terms owed, the viewer's role) in one
-  response, read through `queryClient.query(guardQueryOptions())` with a `staleTime`
-  of a minute to a few, so a navigation inside the layout reuses it instead of
-  calling again. Use `query`, not `ensureQueryData`: `ensureQueryData` is deprecated
-  in current TanStack Query 5 and returns cached data however stale or invalidated
-  it is. Keep only an admitting answer: the guard removes the query
-  before it redirects, and sign-out and a tenant switch remove or invalidate it. The
-  layout passes the answer down through route context, so no component reads the
-  session again after hydration (`authClient.useSession()` is a second level). A fact
-  every server function already checks on the server is not re-checked by the client:
-  the call fails with its app error and the auth interrupt redirects
-  ([§9](#9-errors-and-middleware)).
-- **A route's loader prefetches everything its component reads.** The loader starts
-  every query of the screen together (`Promise.all` over `ensureQueryData`, or
-  `query` with `staleTime: 'static'`, its replacement) and the
-  component reads them with `useSuspenseQuery`, so no query starts after render and
-  no second level appears. A query that needs another's result moves into the server
-  function that produces the first, so the pair is one call.
+- **`beforeLoad` is serial; `loader` is parallel.** The router runs each matched
+  `beforeLoad` in turn, parent first, on every navigation, then starts the loaders
+  together. A layout's `beforeLoad` makes at most **one** server call, a guard function
+  that returns every fact the guard needs (session, second factor, account state, terms
+  owed, role), read through `queryClient.query(guardQueryOptions())` with a `staleTime`
+  of a minute to a few. Never `ensureQueryData`, which is deprecated and returns
+  invalidated data. Keep only an admitting answer: the guard removes the query before it
+  redirects, and sign-out and a tenant switch remove or invalidate it. Pass the answer
+  down through route context, so no component calls `authClient.useSession()`. The
+  client does not re-check a fact every server function checks: the call fails and the
+  auth interrupt redirects.
+- **A route's loader prefetches everything its component reads:** `Promise.all` over
+  `queryClient.query` with `staleTime: 'static'`, read with `useSuspenseQuery`. A query that
+  needs another's result moves into the server function that produces the first.
 - **Each server function call is one HTTP request.** Several reads that each repeat
   the same per-call overhead (a gate transaction, a rate-limit spend, an audit row)
   are one server function returning the screen's data together, which pays the
   overhead once.
-- **The after-response register is `afterResponse(work, { onFailure })`** (in
-  `src/lib/`): it starts the work without awaiting it and, when the work fails, calls
-  `onFailure`, which records a status the user or an operator sees or enqueues a
-  retry; the failure is also logged with the request's id. It is the register a test
-  drains ([§11](#11-testing)). It runs in the server process, so its work is lost on
-  a deploy or a scale-in: mail and best-effort audit rows go through it, and work that
-  must not be lost goes through an outbox row written in the request's transaction.
+- **The after-response register is `afterResponse(work, { onFailure })`** (in `src/lib/`).
+  `onFailure` is required, the failure is also logged with the request's id, and a test
+  drains the register ([§11](#11-testing)). It runs in the server process, so a deploy or a
+  scale-in loses its work: what must not be lost goes through an outbox row.
 - **Request shape is logged by global middleware** in `src/start.ts`: a request
   middleware records each request's duration, a function middleware names the server
   function, and the Drizzle logger counts statements into an `AsyncLocalStorage`
@@ -547,16 +417,6 @@ const email = z
     (v) => z.email().safeParse(v.trim().toLowerCase()).success,
     'Enter a valid email address',
   )
-```
-
-The write-type family, with the inferred types carrying the suffix:
-
-```ts
-type OrderCreatePayload = z.infer<typeof orderCreateSchema> // untrusted wire input (no ownerId)
-type OrderDraft = /* … */ //                                    service clean/fold seam
-type OrderLineInsert = /* … */ //                               one-table row insert
-type OrderCreateWrite = /* … */ //                              aggregate write-request (root + lines)
-type OrderAggregate = /* … */ //                                fully-loaded read model
 ```
 <!-- /slot -->
 
@@ -644,34 +504,15 @@ type Upload =
 
 - **A `switch` on `status` ends in a `never` check**, or lint runs
   `@typescript-eslint/switch-exhaustiveness-check`, so an unhandled state fails the gate.
-- **Most screens need no union of their own.** TanStack Query's `status`, the form's
-  `state`, and the router's pending and error components already hold loading, failure,
-  and submission. Copying `isPending` into `useState` creates the implicit machine.
+- **Most screens need no union.** Query's `status`, the form's `state`, and the router's
+  pending and error components already hold loading, failure, and submission.
 - **The library to propose is XState**, for the cases core names.
 <!-- /slot -->
 
 <!-- slot: 9 -->
-The app error is `AppError`, in `src/error/`. Throw `new AppError(code, message?)`
-and wrap an underlying error through `options.cause`:
-
-```ts
-export type ErrorCode =
-  | 'UNKNOWN' // no more specific reason — the 422 catch-all
-  | 'VALIDATION' // well-formed input that breaks a domain rule
-  | 'NOT_FOUND'
-  | 'NOT_AUTHENTICATED'
-  | 'FORBIDDEN' // authenticated, but the role lacks the permission
-  | 'CONFLICT'
-
-export class AppError extends Error {
-  readonly code: ErrorCode
-  constructor(code: ErrorCode, message?: string, options?: ErrorOptions) {
-    super(message ?? code, options)
-    this.code = code
-    this.name = new.target.name
-  }
-}
-```
+The app error is `AppError`, in `src/error/app-error.ts`: a subclass of `Error` with a
+`readonly code: ErrorCode`, the union of the six codes above. Throw `new AppError(code,
+message?, { cause })`; the message defaults to the code.
 
 - **Request middleware** runs on every server request (routes, SSR, server
   functions). Use it for concerns spanning all requests: CSRF, request logging,
@@ -682,10 +523,9 @@ export class AppError extends Error {
   and serialized by the framework before request middleware ever sees it.
 - **Order is outer-to-inner.** Put the error-mapping middleware first in the
   function chain so it wraps everything downstream.
-- **Defining your own global-middleware entry point may disable the framework's
-  auto-installed CSRF protection.** If it does, re-add CSRF explicitly, scoped to
-  server-function calls, so page navigations and OAuth callbacks (legitimately
-  cross-site) are left alone.
+- **Your own `src/start.ts` turns off the CSRF protection the framework installs.**
+  Re-add it there with `createCsrfMiddleware`, scoped to server-function calls, so page
+  navigations and OAuth callbacks (legitimately cross-site) are left alone.
 - **Fallback UI lives on the root route.** Set an app-wide `errorComponent` and
   `notFoundComponent` on the root route; any route may override either for a local
   boundary.
@@ -694,36 +534,24 @@ export class AppError extends Error {
 <!-- slot: 10 -->
 ### List reordering
 
-- **Array order is the source of truth.** Hold an ordered collection as an array in
-  form state; a drag splices that array into its new order. There is no `position`
-  property on the in-memory items to keep in sync — the array is the order.
-  `position` is only the **persistence encoding**, derived from array index at
-  write time and read back with `orderBy(position)` ([§7.1](#71-schema-and-data-modeling)).
-  Reordering then needs no schema or wire change: the wholesale-replace update path
-  can't tell a reorder from any other edit.
-- **Move array elements with the form library's array primitive** (its
-  `moveValue(from, to)`), which matches the `arrayMove(items, from, to)` a sortable
-  library performs on a plain array. Keeping one representation — the field array —
-  means one move updates both the rendered order and what gets submitted.
+- **Array order is the source of truth.** Form state holds the array with no `position` on
+  its items. `position` is derived from the index at write time and read back with
+  `orderBy(position)`, so a reorder needs no wire change.
+- **Move elements with the form's `moveValue(from, to)`,** so one move updates the order
+  shown and the order submitted.
 - **Use a maintained, accessible sortable library** (`@dnd-kit/core` +
   `@dnd-kit/sortable` on this stack); don't hand-roll drag state. Scope each
   sortable group to its own drag context so a drag only reorders within one group.
 <!-- /slot -->
 
 <!-- slot: 10.1 -->
-- **Tokens are shadcn's semantic variables, mapped through `@theme inline`.** The
-  entry CSS defines each value once per theme, on `:root` and on `.dark`, in OKLCH,
-  under shadcn's names (`--background`, `--foreground`, `--card`, `--popover`,
-  `--primary`, `--secondary`, `--muted`, `--accent`, `--destructive`, `--border`,
-  `--input`, `--ring`, `--chart-1` to `--chart-5`, `--sidebar-*`, each with its
-  `-foreground` pair, plus `--radius`). An `@theme inline` block maps each one to a
-  Tailwind token (`--color-primary: var(--primary)`), so components write
-  `bg-primary` and `text-muted-foreground`. A token the app adds (`--success`,
-  `--warning`) gets the same pair: a variable on `:root` and `.dark`, and an
-  `@theme inline` line. A component never uses an arbitrary value (`bg-[#1f6feb]`),
-  a palette step (`text-stone-500`), or an inline `style` color. Derive a
-  presentational value that can be derived (a stable accent from a hash of a name)
-  rather than storing it.
+- **Tokens are shadcn's semantic variables.** The entry CSS defines each value once per
+  theme, on `:root` and on `.dark`, in OKLCH, under shadcn's names. An `@theme inline`
+  block maps each to a Tailwind token (`--color-primary: var(--primary)`), so components
+  write `bg-primary`. A token the app adds (`--success`) gets the same three lines. A
+  component never uses an arbitrary value (`bg-[#1f6feb]`), a palette step
+  (`text-stone-500`), or an inline `style` color. Derive a presentational value that can
+  be derived (a stable accent from a hash of a name) rather than storing it.
 - **Theme resolves on the server, from a cookie.** Read the light/dark/system
   choice from a first-party cookie plus the client's color-scheme hint, render the
   resolved theme server-side, and add a pre-paint script as the fallback for
@@ -747,33 +575,14 @@ export class AppError extends Error {
 | `features/steps/a11y.ts`            | The browser check: page tracking, states, themes, widths, exemptions      |
 | `a11y-exemptions.json`              | `tokens` and `pages`, each entry with a `reason`                          |
 
-- **The token test reads `src/styles.css` as text** (`readFileSync`): Vitest stubs
-  stylesheet imports. It takes `:root` for light and `.dark` over it for dark, and
-  `vitest.config.ts` lists `styles.css` in `forceRerunTriggers`, so a token change
-  reruns it under a related-files run.
-- **The browser check is `@axe-core/playwright`** with
-  `.withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'])`,
-  run from an `AfterStep` hook in the shared steps file when the step's
-  `keywordType` is `'Outcome'` or the step is the scenario's last. An auto fixture
-  tracks every page the scenario opens, wrapping `browser.newContext` to see the
-  contexts a step opens and to mark one opened with `javaScriptEnabled: false`, whose
-  pages are skipped with a `test.info().annotations` entry. The check switches the
-  theme the way the app's toggle does (the theme cookie and the `.dark` class), holds
-  transitions still with a constructed stylesheet so no color is read mid-fade, sets
-  the viewport to 390×844 for a wider page, and puts the theme, the viewport, and the
-  focus back.
+The mechanics of both checks are in
+[`CODING_STANDARDS.tanstack-testing.md`](CODING_STANDARDS.tanstack-testing.md).
 <!-- /slot -->
 
 <!-- slot: 11 -->
-- **Set Vitest's `maxWorkers` explicitly** in `vitest.config.ts`, at eight or fewer:
-  its run-mode default is one less than the machine's cores, and each worker gets its
-  own database. Playwright's `workers` takes the same cap.
-- **Migrate the worker databases once, in Vitest's `globalSetup`.** It creates and
-  migrates the databases for worker ids 1 to `maxWorkers` and hands the list to the
-  workers with `project.provide`, read back with `inject`. Vitest 4 starts a process
-  for every test file, so a setup file (`setupFiles`) runs once per file: it loads
-  only the database driver and the per-file work, and migrates a database only when
-  the list lacks it.
+- **Set the worker cap** as Vitest's `maxWorkers` and Playwright's `workers`. How the
+  worker databases are migrated once:
+  [`CODING_STANDARDS.tanstack-testing.md`](CODING_STANDARDS.tanstack-testing.md).
 - **The default test environment is `node`.** A test file that needs a DOM declares
   `// @vitest-environment jsdom` on its first line, and one that lacks it fails on
   its first run.
@@ -787,19 +596,15 @@ export class AppError extends Error {
 <!-- slot: 11.1 -->
 playwright-bdd compiles the feature files into Playwright specs with `bddgen`.
 
-- **Undefined steps fail generation.** Keep playwright-bdd's default
-  `missingSteps: 'fail-on-gen'`.
 - **Exclude `@pending` at generation**: `defineBddConfig({ tags: 'not @pending', … })`,
-  so its undefined steps do not fail `bddgen`.
-- **One database and one app server per Playwright worker.** The config derives each
-  worker's database name from the worktree and the worker's parallel index, takes its
-  port from the run the worktree recorded ([§11](#11-testing)) at the same index,
-  provisions the databases before the run, and starts one server per worker, so
-  `workers` can be raised without scenarios sharing state. `workers: 1` against one
-  shared server is acceptable only while the full suite takes under five minutes.
+  and keep the default `missingSteps`.
+- **One database and one app server per Playwright worker.** One shared server with
+  `workers: 1` is acceptable only while the full suite takes under five minutes. The
+  mechanics are in
+  [`CODING_STANDARDS.tanstack-testing.md`](CODING_STANDARDS.tanstack-testing.md).
 - **Run against a build, never the dev server.** `vite dev` compiles each page on
   first request, and the suite pays for it on every page.
-- **Set `reducedMotion: 'reduce'`** in the Playwright `use` block.
+- **Set `contextOptions: { reducedMotion: 'reduce' }`** in the Playwright `use` block.
 - **Seeded sessions come from the auth library's own sign-in**, called from a
   test-only route under `/api/test/`, which returns the cookies the pages would set.
 - **Wait on the response, armed before the action:**
@@ -812,11 +617,9 @@ playwright-bdd compiles the feature files into Playwright specs with `bddgen`.
   await saved
   ```
 
-  Or assert on what the page shows, which Playwright's `expect` retries. Never
-  `waitForLoadState('networkidle')`, which Playwright itself discourages.
-- **Test-support code lives in `src/test-support/`**, not `src/test/`: it runs in the
-  built server, behind the one guard, while `src/test/` holds code only the test runner
-  loads. The route files under `src/routes/api/test/` stay thin and call into it.
+  Or assert on what the page shows, which Playwright's `expect` retries.
+- **The route files under `src/routes/api/test/` stay thin** and call into
+  `src/test-support/` ([§4](#4-project-structure)).
 
 | Path                            | Holds                                                  |
 | ------------------------------- | ------------------------------------------------------ |
@@ -826,12 +629,8 @@ playwright-bdd compiles the feature files into Playwright specs with `bddgen`.
 <!-- /slot -->
 
 <!-- slot: 14 -->
-1. **TanStack specifics?** Secret-holding leaf modules carry Start's `server-only`
-   marker, and no new barrel merges a server/client pair
-   ([§6](#6-server--client-boundary)); hoisted helpers written as `function`
-   declarations ([§5](#5-module-organization)); the error status set by the
-   function middleware ([§9](#9-errors-and-middleware)); migrations through
-   `db:generate` and `db:migrate`, custom SQL only via `db:generate --custom`
+1. **TanStack specifics?** The `server-only` marker ([§6](#6-server--client-boundary)), the
+   error status ([§9](#9-errors-and-middleware)), and the `db:*` scripts
    ([§7.4](#74-migrations)).
 <!-- /slot -->
 
@@ -846,12 +645,11 @@ playwright-bdd compiles the feature files into Playwright specs with `bddgen`.
   shard gets a container of its own.
 - **Versions live in the repository.** Node in `.nvmrc` and pnpm in `package.json`'s
   `packageManager`; CI reads both files and repeats neither version.
-- **`test:e2e` shards share one build.** One CI job builds the app and hands the
-  output to the shards, and each shard starts its servers from it. Use the production
-  build when the suite needs nothing that build omits. A suite that needs test-only
-  code (fault injection, a demo mode, a stub scanner) uses a test build that writes to
-  its own output directory, is listed in `.dockerignore`, and fails the deploy's
-  health check, so it can never ship as the production image.
+- **Test the production build.** Use the production build when the suite needs nothing
+  that build omits. A suite that needs test-only code (fault injection, a demo mode, a
+  stub scanner) uses a test build that writes to its own output directory, is listed in
+  `.dockerignore`, and fails the deploy's health check, so it can never ship as the
+  production image.
 - **Two Playwright workers per CI runner** is the starting point on a two-core
   runner. Billed minutes are wall-clock minutes per runner, so a second worker cuts
   the bill only if the runner keeps up: confirm it on the first runs.

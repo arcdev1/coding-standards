@@ -8,8 +8,8 @@ The menu behind the core's
 directions. When an app proposes its two or three directions, each one starts from a
 different entry here and names it, so the owner chooses between looks that differ in
 kind. A model asked for a direction with no menu in front of it returns its default
-look, and a design skill run three times returns one metaphor three times. Sources
-are listed at the end.
+look, and a design skill run three times returns one metaphor three times. The
+sources are in [`docs/sources/visual-directions.md`](https://github.com/arcdev1/coding-standards/blob/main/docs/sources/visual-directions.md).
 
 ## 1. How to use the menu
 
@@ -403,22 +403,3 @@ Faces that models reach for regardless of brief, and that a direction uses only 
 a reason specific to the app: Fraunces, Playfair Display, Cormorant, Lora,
 Newsreader, Instrument Serif, Syne, Space Grotesk, Space Mono, IBM Plex, Inter as a
 display face, Geist, DM Sans, DM Serif, Outfit, and Plus Jakarta Sans.
-
-## Sources
-
-1. Really Good Designs, "Web design trends 2026" (October 2025):
-   https://reallygooddesigns.com/web-design-trends-2026/ (entries 12 to 17: motion as
-   identity, typographic statements, noise and chromatic effects, illustrated
-   worlds, exploratory layouts, cinematic heroes, mixed scroll directions, 3D).
-2. Anthropic, `frontend-design` skill:
-   https://github.com/anthropics/skills/tree/main/skills/frontend-design (the list of
-   tones in its first version, and the calibration list of generated-design defaults
-   in the current one).
-3. Moddingflow, Better Design:
-   https://github.com/Moddingflow/better-design (`references/materials.md` and
-   `references/direction-deal.md`: material families, ground and posture axes, the
-   common rut).
-4. Impeccable: https://github.com/pbakaus/impeccable
-   (`reference/new-work.md` and `reference/new-work-world.md`: color strategies,
-   the saturated-face list, the category test, ranking several directions before
-   choosing).

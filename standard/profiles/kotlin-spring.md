@@ -2,6 +2,7 @@
 name: kotlin-spring
 title: Kotlin on Spring Boot
 summary: A Kotlin JVM service on Spring Boot 4 and Spring MVC, typically an internal HTTP service with no UI of its own, built with Gradle and checked with spotless, ktlint and detekt.
+references: ci, test-harness
 ---
 
 <!-- slot: stack -->
@@ -22,7 +23,6 @@ summary: A Kotlin JVM service on Spring Boot 4 and Spring MVC, typically an inte
 | Configuration      | `@ConfigurationProperties` data classes                | `@Value` strings spread across beans             |
 | Wiring             | constructor injection                                  | `@Autowired lateinit var` fields                 |
 | Health probes      | Spring Boot Actuator                                   | a hand-written health endpoint                   |
-| Time               | an injected `java.time.Clock` bean                     | `Instant.now()`, `System.currentTimeMillis()`    |
 | Per-caller auth    | Spring Security, once callers have identities or roles | hand-rolled session or role checks               |
 
 - **The `@SpringBootApplication` class sits in the root package.** Default component
@@ -32,8 +32,7 @@ summary: A Kotlin JVM service on Spring Boot 4 and Spring MVC, typically an inte
 <!-- slot: 1 -->
 - **Two compiler options set the strictness.** In `kotlin { compilerOptions }`,
   `allWarningsAsErrors = true` fails the build on any warning, and `-Xjsr305=strict` turns
-  the nullability annotations on Java APIs into Kotlin types. A `@Suppress` on a compiler
-  warning is the same smell as a setting switched off.
+  the nullability annotations on Java APIs into Kotlin types.
 - **Visibility names the API.** Helpers are `private` to their class or file. `internal`
   spans the whole Gradle module, so it hides nothing between the slices of one service.
 <!-- /slot -->
@@ -55,8 +54,9 @@ val typecheck by tasks.registering { dependsOn("compileKotlin", "compileTestKotl
 tasks.check { dependsOn(lint) }
 ```
 
-Gradle's `check` then depends on `spotlessCheck`, `lint` and `test`, so `./gradlew build`
-runs the gate in CI:
+**Gradle's `check` task is not the standard's `check` step.** The task depends on
+`spotlessCheck`, `lint` and `test`, so `./gradlew build` runs the gate in CI. The step is
+the formatter alone:
 
 | Step        | Runs                                                                           |
 | ----------- | ------------------------------------------------------------------------------ |
@@ -96,29 +96,21 @@ A slice is a package under the root, and the file name says the layer:
 <!-- slot: 5 -->
 - **A module doc comment, where [§5.3](#53-comments) calls for one, is the KDoc on the
   file's primary declaration.**
-- **Members follow Kotlin's class layout.** Activate detekt's `ClassOrdering` to enforce it:
-  properties and `init` blocks, secondary constructors, functions, then the companion
-  object, so constants come last. Each private helper sits beneath its first caller.
+- **Activate detekt's `ClassOrdering`.** Each private helper sits beneath its first caller.
 - **Initializers run top to bottom.** An initializer that calls a function reading a
   property declared further down sees that property at its JVM default (`null`, `0`,
   `false`), whatever its declared type.
 <!-- /slot -->
 
 <!-- slot: 5.1 -->
-The named-argument form is **named arguments at the call site**, or one parameter data class
-for a group that travels together ([§13](#13-code-smell-baseline), Data Clumps). detekt's
-`NamedArguments` checks it, with `allowedArguments: 1` and `ignoreArgumentsMatchingNames: true`:
-
-```kotlin
-reconcile(order, true, false) //                         ✗ positional: two unlabeled booleans
-reconcile(order = order, dryRun = true, force = false) // ✓ every argument names itself
-```
+The named-argument form is **named arguments at the call site**, or one parameter data
+class for a group that travels together ([§13](#13-code-smell-baseline), Data Clumps).
+detekt's `NamedArguments` checks it, with `allowedArguments: 1` and
+`ignoreArgumentsMatchingNames: true`.
 
 - **An argument named for its parameter needs no label.** `place(context, input)` passes,
   and the two swapped fails. Java parameters have no stable names, so Java calls stay
   positional.
-- **Framework-owned signatures follow Spring.** A controller method takes what Spring binds
-  (`@PathVariable`, `@RequestBody`), and an override (`doFilterInternal`) keeps its own.
 <!-- /slot -->
 
 <!-- slot: 5.2 -->
@@ -257,8 +249,6 @@ change users can observe is complete when the app's scenario for it passes.
 <!-- /slot -->
 
 <!-- slot: 14 -->
-1. **Kotlin and Spring specifics?** Named arguments ([§5.1](#51-function-signatures)), no
-   `Pair`, `Triple` or positional destructuring ([§5.2](#52-return-values)), no
-   `ResponseStatusException` ([§9](#9-errors-and-middleware)), no wall-clock read
-   ([§11](#11-testing)), and a blank token fails startup ([§6](#6-server--client-boundary)).
+1. **Kotlin and Spring specifics?** No tuple return ([§5.2](#52-return-values)), and a blank
+   token fails startup ([§6](#6-server--client-boundary)).
 <!-- /slot -->

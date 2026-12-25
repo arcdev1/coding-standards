@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import {
   commitAll,
   ESLINTS,
+  lint,
   makeApp,
   makeSource,
   readJson,
@@ -296,6 +297,29 @@ for (const eslint of ESLINTS) {
     assert.deepEqual(read().seeded, {})
   })
 }
+
+test('an exempt entry written before the first --baseline is not seeded too', () => {
+  const rule = 'standards/named-export'
+  const exempt = [
+    { rule, at: 'src/plugin.ts', count: 1, reason: 'Nitro loads the default' },
+  ]
+  const app = makeApp({
+    files: {
+      '.standards.json': { checks: { 'postgres-schema': { off: 'none' } } },
+      'standards-baseline.json': { exempt },
+      'src/plugin.ts': 'export default function plugin() {}\n',
+      'src/order.ts': 'export default function order() {}\n',
+    },
+  })
+  sync(app)
+  assert.equal(runner(app, ['--baseline']).code, 0)
+  const baseline = readJson(app, 'standards-baseline.json')
+  assert.equal(baseline.adopted[rule], 1)
+  assert.deepEqual(baseline.seeded, { [rule]: { 'src/order.ts': 1 } })
+  assert.deepEqual(baseline.exempt, exempt)
+  assertCheck(app)
+  assert.equal(lint(app)[rule], undefined)
+})
 
 test('--init on a new app syncs, says what to do, and edits nothing of its own', () => {
   const app = makeApp({

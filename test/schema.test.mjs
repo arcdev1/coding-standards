@@ -80,6 +80,8 @@ const examples = {
     pass: [
       'CREATE TABLE a (version integer NOT NULL DEFAULT 0)',
       'CREATE TABLE terms (version text NOT NULL)',
+      // A number in a unique key names a revision; it locks nothing (2257etc).
+      'CREATE TABLE revision (doc int NOT NULL, version integer NOT NULL, UNIQUE (doc, version))',
     ],
     fail: [
       ['CREATE TABLE a (version integer DEFAULT 0)', 'public.a.version'],
@@ -101,6 +103,12 @@ const examples = {
       `${PARENT} CREATE TABLE a (p int REFERENCES parent); CREATE INDEX ON a (p) WHERE p IS NOT NULL`,
       `CREATE TABLE q (a int, b int, PRIMARY KEY (a, b));
        CREATE TABLE a (x int NOT NULL, y int NOT NULL, FOREIGN KEY (x, y) REFERENCES q); CREATE INDEX ON a (y, x)`,
+      // The parent's id is unique by itself, so an index on it finds the rows
+      // (2257etc: a key that also carries the tenant or the kind).
+      `CREATE TABLE q (id int PRIMARY KEY, tenant int NOT NULL, UNIQUE (id, tenant));
+       CREATE TABLE a (q_id int NOT NULL, tenant int NOT NULL, x int, FOREIGN KEY (q_id, tenant) REFERENCES q (id, tenant)); CREATE INDEX ON a (q_id, x)`,
+      `CREATE TABLE q (id int PRIMARY KEY, kind text NOT NULL, UNIQUE (kind, id));
+       CREATE TABLE a (id int PRIMARY KEY, kind text NOT NULL, FOREIGN KEY (kind, id) REFERENCES q (kind, id))`,
     ],
     fail: [
       [`${PARENT} CREATE TABLE a (p int REFERENCES parent)`, 'public.a(p)'],
@@ -116,6 +124,11 @@ const examples = {
         `CREATE TABLE q (a int, b int, PRIMARY KEY (a, b));
          CREATE TABLE a (x int NOT NULL, y int NOT NULL, FOREIGN KEY (x, y) REFERENCES q); CREATE INDEX ON a (x)`,
         'public.a(x, y)',
+      ],
+      [
+        `CREATE TABLE q (id int PRIMARY KEY, tenant int NOT NULL, UNIQUE (id, tenant));
+         CREATE TABLE a (q_id int NOT NULL, tenant int NOT NULL, FOREIGN KEY (q_id, tenant) REFERENCES q (id, tenant)); CREATE INDEX ON a (tenant)`,
+        'public.a(q_id, tenant)',
       ],
     ],
   },

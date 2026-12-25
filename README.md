@@ -147,9 +147,17 @@ standard in the check's `check.json`. The files make no network call and read no
 baseline. `standards:check` fails until all three are in place, so a pull request with
 the sync alone is red.
 
-1. Run `node scripts/standards-sync.mjs --init` and do each step it prints.
+1. Run `node scripts/standards-sync.mjs --init` and do each step it prints. Write the settings in
+   `.standards.json` before step 2, because the first run of a rule fixes its total.
 2. With the test database running, run `node scripts/standards-sync.mjs --baseline`. It
    writes `standards-baseline.json`, the violations your app already has. Commit it.
+
+Two tools need a line of their own if your app uses them:
+
+- **knip** reports the vendored files as unused. Add `standards/**` to its `ignore`.
+- **`vitest --changed`** cannot see that the schema test reads files by path. Add
+  `**/standards/**`, `**/.standards.json` and `**/standards-baseline.json` to
+  `forceRerunTriggers`, beside your migrations.
 
 **The baseline only shrinks.** The first run of a rule seeds it. After that, a new
 violation fails lint or the schema test, and so does an entry whose code was fixed: run

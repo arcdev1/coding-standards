@@ -7,6 +7,15 @@ change, with the commit tagged `v<version>`. `MAJOR` = a rule changed or was rem
 in a way that could fail existing code review; `MINOR` = a rule added; `PATCH` =
 wording, examples, or typo fixes with no change in what passes.
 
+## 4.12.0 — 2026-12-24
+
+- Core §5.4 (new), §14: an agent instruction file (`AGENTS.md`, `CLAUDE.md`, editor rules,
+  a repo's skills) carries only what the code, the types, and the gate cannot say. A
+  checkable rule becomes a type, a lint rule, or a test, and its prose is deleted in the
+  same pull request. An existing file changes when a change edits it.
+- Core §2: a mechanical defect that review finds twice gets a check in the gate.
+- README: a change to the standard starts by deciding whether a tool can enforce the rule.
+
 ## 4.11.0 — 2026-12-24
 
 - Core §8.2 (new), §14: an implicit state machine that allows an invalid state or move

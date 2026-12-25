@@ -117,18 +117,21 @@ local checkout of this repo.
 
 ## Changing the standard
 
-1. On a branch, edit [`standard/core.md`](standard/core.md) for a rule every stack
+1. Decide whether a tool can enforce the rule. If it can, put the check in the profile
+   that names the tool, and keep only the rule and its reason in the core. If it cannot,
+   say in the pull request why it needs prose.
+2. On a branch, edit [`standard/core.md`](standard/core.md) for a rule every stack
    follows, a file in [`standard/profiles/`](standard/profiles) for one stack, or a
    file in [`standard/references/`](standard/references) for one shared technology.
-2. Run `node scripts/build.mjs` to rebuild the root `CODING_STANDARDS.md` and the
+3. Run `node scripts/build.mjs` to rebuild the root `CODING_STANDARDS.md` and the
    `CODING_STANDARDS.<name>.md` files of the references `tanstack-start` names. CI
    runs `node scripts/build.mjs --check`, which fails when a root file is stale, a
    profile fills a slot the core doesn't have, or a profile names a reference that
    doesn't exist.
-3. Bump [`VERSION`](VERSION) (semver — see [`CHANGELOG.md`](CHANGELOG.md) for what
+4. Bump [`VERSION`](VERSION) (semver — see [`CHANGELOG.md`](CHANGELOG.md) for what
    MAJOR/MINOR/PATCH mean) and add a `CHANGELOG.md` entry.
-4. Open a PR and merge it.
-5. The `release-tag` workflow tags the release: on the push to `main` that changes
+5. Open a PR and merge it.
+6. The `release-tag` workflow tags the release: on the push to `main` that changes
    `VERSION`, it creates the annotated tag `v<VERSION>` on that merge commit. It
    never moves a tag that exists. Check the tag appeared (`git ls-remote --tags
    origin v<VERSION>`); if the workflow failed, rerun it, or tag by hand with

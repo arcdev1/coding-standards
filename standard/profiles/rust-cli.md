@@ -164,7 +164,8 @@ sends a `-c` string as written:
 `createdb` and `dropdb` take the name as an argument and quote it themselves.
 
 A finder returns `Result<Vec<T>, CmdError>`. No rows is `Ok(vec![])`. A psql that fails to start
-or exits non-zero is `Err`.
+or exits non-zero is `Err`. An `Err` here is this stack's throw ([§5.2](#52-return-values)), so it
+is not the `Result` that core §5.2 forbids a data-access function to return.
 <!-- /slot -->
 
 <!-- slot: 7.3 -->

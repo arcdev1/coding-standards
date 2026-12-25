@@ -187,8 +187,8 @@ On the device the store holds documents:
 - **Make an indexed unique field required.** A unique index skips a record that lacks the field, so
   `&email` never rejects two records that both omit `email`.
 - **Index only what a query filters or sorts on.**
-- **Make a new embedded field optional.** Every reader tolerates its absence, because older documents
-  and backups lack it.
+- **Make a new embedded field optional.** All code that reads it tolerates its absence,
+  because older documents and backups lack it.
 - **Store timestamps as epoch milliseconds.**
 - **Keep preferences in `safeStorage`**, out of the backup.
 

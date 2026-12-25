@@ -208,7 +208,7 @@ Once the service has a PostgreSQL database, add `"references": ["postgres"]` to
 - **Put a rule that needs decoded content or other state in the service**, thrown as
   `VALIDATION`.
 - **Keep constraints lenient.** Where a stock constraint judges the raw value (`@Email` on
-  `" ada@x.com "`), write a custom one that judges the trimmed, case-folded value.
+  `" ada@x.com "`), write a custom one that judges the trimmed, lowercased value.
 <!-- /slot -->
 
 <!-- slot: 9 -->

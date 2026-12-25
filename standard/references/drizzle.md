@@ -188,23 +188,29 @@ multi-row `INSERT`, never a statement per child.
 For a list a person scrolls or pages through, use a cursor over a unique, indexed ordering [6], as below.
 Offset pagination needs an `orderBy` with a unique tie-breaker, and slows as the offset grows [5].
 
+Carry the cursor's timestamp as text, at the column's full precision. PostgreSQL stores microseconds
+and a JavaScript `Date` holds milliseconds, so a `Date` cursor can skip rows from the same
+millisecond.
+
 ```ts
 export function listOrders(opts: {
   context: { scope: OwnerScope; tx?: Transaction }
-  query: { after?: { createdAt: Date; id: string }; limit: number }
+  query: { after?: { cursorAt: string; id: string }; limit: number }
 }) {
   const { after, limit } = opts.query
   return conn(opts.context)
-    .select({ id: order.id, number: order.number, createdAt: order.createdAt })
+    .select({
+      id: order.id,
+      number: order.number,
+      createdAt: order.createdAt, // for display
+      cursorAt: sql<string>`${order.createdAt}::text`, // for the next page's `after`
+    })
     .from(order)
     .where(
       and(
         ownerClause(opts.context.scope),
         after
-          ? or(
-              lt(order.createdAt, after.createdAt),
-              and(eq(order.createdAt, after.createdAt), lt(order.id, after.id)),
-            )
+          ? sql`(${order.createdAt}, ${order.id}) < (${after.cursorAt}::timestamptz, ${after.id}::uuid)`
           : undefined,
       ),
     )

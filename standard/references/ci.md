@@ -8,8 +8,8 @@ summary: How the push lane fits in one job, how the required check is named so a
 
 The mechanics behind the core's [§12.1 Continuous integration and
 deploys](CODING_STANDARDS.md#121-continuous-integration-and-deploys). The core states
-the lanes, the merge rules, and the rules for secrets and deploys; this file states how
-the workflow is built.
+the lanes, the merge rules, and the rules for secrets and deploys. This file states how
+to build the workflow.
 
 ## 1. The push lane is one job by default
 
@@ -17,43 +17,53 @@ This section describes the one-job lane. The trial that gives the browser step a
 own, and the last job that reports the required check for it, are in
 [§12.1](CODING_STANDARDS.md#121-continuous-integration-and-deploys).
 
-GitHub bills each job rounded up to a whole minute, and every job repeats the runner
-start, checkout, and install: split push lanes billed 7 to 8 minutes for 2 to 3 minutes
-of checks, and the same lanes folded into one job billed 4. On a self-hosted pool each
-job also takes a runner slot and waits in the queue again, and on a CI service with a
-single runner every pipeline, the deploy included, is one job.
+One job costs less than several:
 
-The push lane's job runs each check as a named step that a failed earlier check does not
-stop, starts slow setup such as a browser install in the background while the fast
-checks run, and reports the required check itself, named by an expression from the first
-job, with no gate job after it. A run adds a job only for work that runs beside it, such
-as a shard of the full suite.
+- **On GitHub**, each job is billed rounded up to a whole minute, and every job repeats the
+  runner start, checkout, and install. Split push lanes billed 7 to 8 minutes for 2 to 3
+  minutes of checks. The same lanes in one job billed 4.
+- **On a self-hosted pool**, each job also takes a runner slot and waits in the queue again.
+- **On a CI service with a single runner**, every pipeline, the deploy included, is one job.
+
+The push lane's job:
+
+- runs each check as a named step that a failed earlier check does not stop
+- starts slow setup, such as a browser install, in the background while the fast checks run
+- reports the required check itself, named by an expression from the first job, with no gate
+  job after it
+
+Add a job to a run only for work that runs beside it, such as a shard of the full suite.
 
 ## 2. The names of the checks
 
-A push run of a code change reports the same last job under another name (such as
-`push-ok`), green when the push jobs passed, so the pull request waits for the required
-check without a failure on every push, and a red check always means something failed.
-Where the lane is one job, name it by an expression rather than splitting it in two: a
-required job that is skipped counts as passing. GitHub shows a skipped job under its raw
-`name:` expression, which is not the required check's name; this is undocumented, so
-check a push run's check names again after changing them.
-
-The full run may skip the checks that a passed push run ran on the same merge tree.
+- **On a push run of a code change, report the same last job under another name** (such as
+  `push-ok`). It is green when the push jobs passed. The pull request then waits for the
+  required check without a failure on every push, and a red check always means something
+  failed.
+- **Where the lane is one job, name it by an expression. Do not split it in two.** A required
+  job that is skipped counts as passing.
+- **Check a push run's check names again after changing them.** GitHub shows a skipped job
+  under its raw `name:` expression, which is not the required check's name. This is
+  undocumented.
+- **The full run may skip the checks that a passed push run ran on the same merge tree.**
 
 ## 3. Labels
 
-GitHub cannot filter the `labeled` trigger by label name, so any label starts a run, and
-the pull request's cancel-in-progress concurrency group then cancels the run in flight.
-A run for any other label skips every job, by a condition on the first job that reads
-the label's name, and runs in a concurrency group of its own (keyed by its run id). It
-holds no runner, and the pull request keeps the checks of the run before.
+GitHub cannot filter the `labeled` trigger by label name, so any label starts a run. The pull
+request's cancel-in-progress concurrency group then cancels the run in progress.
+
+For any label other than the ready-to-merge mark, the run must:
+
+- skip every job, by a condition on the first job that reads the label's name
+- run in a concurrency group of its own (keyed by its run id)
+
+It then holds no runner, and the pull request keeps the checks of the run before.
 
 ## 4. Areas a change can skip
 
-The first job outputs the areas the change touches, and each later job runs when its
-area is touched. A repository may list further areas in its CI notes, each with its
-paths and the reason the app suite cannot see a change to them:
+The first job outputs the areas the change touches. Each later job runs when its area is
+touched. A repository may list further areas in its CI notes, each with its paths and the
+reason the app suite cannot see a change to them:
 
 | The change touches only                                  | Runs                                                                                     | Skips                                    |
 | -------------------------------------------------------- | ---------------------------------------------------------------------------------------- | ---------------------------------------- |
@@ -64,14 +74,15 @@ paths and the reason the app suite cannot see a change to them:
 
 ## 5. Shards and caches
 
-Build what the shards serve once and share it only when the build costs more than a
-job's own setup plus the artifact upload and download; otherwise each shard builds it
-while its browser installs.
-
-Where the CI service scopes caches by branch, as GitHub does, a cache that a
-pull-request run saves serves only that pull request, and every pull request can restore
-the trunk's. A trunk workflow fills the caches whenever what their keys hash changes
-(the lockfile, the build files, the workflow), on the same runner labels and
-architecture as the pull-request jobs so the keys match. A pull request's first push
-then restores the caches instead of downloading every dependency and saving a copy no
-other pull request can read.
+- **Share one build between the shards only when the build costs more than a job's own setup
+  plus the artifact upload and download.** Otherwise each shard builds what it serves while
+  its browser installs.
+- **Fill the caches from a trunk workflow where the CI service scopes caches by branch**, as
+  GitHub does. There, a cache that a pull-request run saves serves only that pull request, and
+  every pull request can restore the trunk's.
+  - Run the workflow whenever what the cache keys hash changes (the lockfile, the build files,
+    the workflow).
+  - Run it on the same runner labels and architecture as the pull-request jobs, so the keys
+    match.
+  - A pull request's first push then restores the caches. It does not download every dependency
+    and save a copy no other pull request can read.

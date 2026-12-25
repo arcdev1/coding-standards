@@ -12,32 +12,34 @@ machine.
 
 ## 1. Ports
 
-- On a Linux runner, keep every port a test binds below 32768, out of the kernel's range
-  for outgoing connections (32768 to 60999), or reserve the band before anything boots
-  (`sysctl net.ipv4.ip_local_reserved_ports`); a port in that range can already be taken
-  by an outgoing connection.
-- **When the derived port is taken, claim the next free one in the project's block**,
-  the range of ports the project reserves. Taken means recorded by another live
-  worktree or bound by another process. Where each test worker has its own server,
-  claim a run of ports, one per worker. Why: two worktree names can hash to the same
-  port.
-- **Record the port on the worktree's first start, derived or claimed, and read the
-  record on every later start.** Choose it under a lock in the shared git directory,
-  so two worktrees starting at once cannot take the same port, and record it in the
-  worktree's own git directory, which `git worktree remove` deletes. Why: a worktree
-  keeps its port while it is stopped.
-- **When another process holds the recorded port, the start fails and names the
-  port.** Why: a server that moves by itself leaves tests and open pages pointing at
-  whatever holds the old port.
+- **On a Linux runner, keep every port a test binds below 32768**, or reserve the band
+  before anything boots (`sysctl net.ipv4.ip_local_reserved_ports`). The kernel uses 32768
+  to 60999 for outgoing connections, so one of them can already hold a port in that range.
+- **When the derived port is taken, claim the next free one in the project's block**, the
+  range of ports the project reserves.
+  - Taken means recorded by another live worktree or bound by another process.
+  - Where each test worker has its own server, claim a run of ports, one per worker.
+  - Why: two worktree names can hash to the same port.
+- **Record the port on the worktree's first start, derived or claimed, and read the record
+  on every later start.**
+  - Choose it under a lock in the shared git directory, so two worktrees starting at once
+    cannot take the same port.
+  - Record it in the worktree's own git directory, which `git worktree remove` deletes.
+  - Why: a worktree keeps its port while it is stopped.
+- **When another process holds the recorded port, the start must fail and name the port.**
+  Why: when a server moves by itself, tests and open pages still point at whatever holds the
+  old port.
 
 ## 2. Pruning test databases
 
-- The test setup prunes every family whose worktree is gone **or stale**: no longer
-  registered with git, or registered but clean with its work merged into the trunk (HEAD
-  reachable from the trunk, or its pull request merged, since a squash merge leaves HEAD
-  unreachable). Registered alone is not alive: a finished agent worktree stays
-  registered indefinitely, and its databases leak with it. A database with live
-  connections is never dropped.
-- The in-repo prune runs only when that repository's tests run, so a shared
-  development host also runs a host-level reaper keyed on the same scheme. It is a
-  backstop for repositories nobody is testing, not a substitute for the prune.
+- **The test setup prunes (deletes) every database family whose worktree is gone or stale.**
+  - Gone means no longer registered with git.
+  - Stale means registered but clean, with its work merged into the trunk. The work is merged
+    when HEAD is reachable from the trunk or when its pull request is merged, since a squash
+    merge leaves HEAD unreachable.
+  - Registration alone does not make a worktree live. A finished agent worktree stays
+    registered indefinitely, and so do its databases.
+- **Never drop a database with live connections.**
+- **On a shared development host, also run a host-level reaper that reads the same naming
+  scheme.** The in-repo prune runs only when that repository's tests run. The reaper covers
+  repositories nobody is testing, and does not replace the prune.

@@ -939,7 +939,9 @@ async function findingsOf({ dest, check }) {
         encoding: 'utf8',
       })
       if (!existsSync(file))
-        throw new Error(`${path} passed without running ${check.wiring.call}()`)
+        throw new Error(
+          `${path} skipped itself: set the test database it needs, and run this again`,
+        )
       for (const { rule, at } of JSON.parse(readFileSync(file, 'utf8')))
         add(rule, at)
     }

@@ -82,9 +82,9 @@ function rule(message, find) {
 
 /** A rule that refuses every node a selector matches, and `accept` turns down. */
 const refuse = (selector, message, accept = () => false) =>
-  rule(message, ({ report }) => ({
+  rule(message, ({ context, report }) => ({
     [selector](node) {
-      if (!accept(node)) report(node)
+      if (!accept(node, context)) report(node)
     },
   }))
 
@@ -178,6 +178,26 @@ const comments = (message, check) =>
     },
   }))
 
+/**
+ * True for the <form> of a shared wrapper, whose `onSubmit` is a prop: the caller
+ * holds the form, and its handler is the one to judge.
+ */
+function submitsForCaller(node, context) {
+  const attribute = node.attributes.find((a) => a.name?.name === 'onSubmit')
+  let root = bare(attribute?.value?.expression)
+  while (root?.type === 'MemberExpression') root = bare(root.object)
+  if (root?.type !== 'Identifier') return false
+  for (
+    let scope = context.sourceCode.getScope(node);
+    scope;
+    scope = scope.upper
+  ) {
+    const variable = scope.set.get(root.name)
+    if (variable) return variable.defs[0]?.type === 'Parameter'
+  }
+  return false
+}
+
 const submitCall = [
   "[callee.property.name='handleSubmit']",
   ...submitHelpers.map((name) => `[callee.name='${name}']`),
@@ -187,6 +207,7 @@ const rules = {
   'form-submit': refuse(
     `JSXOpeningElement[name.name='form']:not(:has(JSXAttribute[name.name='onSubmit'] CallExpression:matches(${submitCall})))`,
     'A <form> is TanStack Form: submit it with form.handleSubmit() from useForm (§0).',
+    submitsForCaller,
   ),
   'date-import': refuseImport(
     'Dates go through #/lib/datetime, the one module that imports date-fns (§0).',

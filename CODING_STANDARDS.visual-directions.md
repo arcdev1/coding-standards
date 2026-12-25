@@ -3,39 +3,41 @@
 
 # A menu of visual directions
 
-The menu behind the core's
+This menu supports the core's
 [§10.1 Visual design](CODING_STANDARDS.md#101-visual-design) rule on proposing
-directions. When an app proposes its two or three directions, each one starts from a
-different entry here and names it, so the owner chooses between looks that differ in
-kind. A model asked for a direction with no menu in front of it returns its default
-look, and a design skill run three times returns one metaphor three times. The
-sources are in [`docs/sources/visual-directions.md`](https://github.com/arcdev1/coding-standards/blob/main/docs/sources/visual-directions.md).
+directions. When you propose an app's two or three directions, start each one from a
+different entry here and name the entry. The owner then chooses between looks that differ
+in kind. Why: a model with no menu returns its default look, and a design skill run three
+times returns one metaphor three times. The sources are in [`docs/sources/visual-directions.md`](https://github.com/arcdev1/coding-standards/blob/main/docs/sources/visual-directions.md).
 
 ## 1. How to use the menu
 
-- **An entry is a starting point.** The app's domain and users supply the specific
-  hues, faces, imagery, and copy. Two apps that start from the same entry should end
-  with two systems that no one would confuse.
-- **Pick entries that are far apart.** Two directions taken from neighbouring
-  entries (Swiss grid and the ledger, say) give the owner one choice in two variants.
-  Aim for directions that differ on ground (light, mid, or dark), on display type
-  class, and on how much of the screen the color takes.
-- **Respect "Fits".** An entry marked _public pages only_ is a site-level look: on a
-  screen that someone operates all day it costs speed and attention. A tool may still
-  borrow one move from it (a cinematic sign-in page, a grain texture on an empty
-  state) while the working screens follow another entry.
-- **Name the color posture.** Each entry gives one of four postures: _restrained_
-  (an accent on under about 5% of a screen), _committed_ (one color carries 30 to
-  60% of the surface), _full_ (three or four named colors share the surface), or
-  _drenched_ (the ground itself is the color).
-- **Look past the saturated faces.** Faces that models reach for whatever the brief
-  are listed in §18. Each entry suggests a type class and a few open faces as
-  examples. Choose from the class, and pick from the subject's world before the
-  examples.
-- **Every entry still meets §10.1.** Contrast at WCAG AA in both themes, a visible
-  focus ring, semantic tokens, motion that stops under `prefers-reduced-motion`. An
-  entry's texture or motion never excuses a failure on any of them, and the "Fails"
-  line names where each entry tends to break them.
+In the entries, "ground" means the page background, and "face" means a typeface.
+
+- **Use an entry as a starting point.** The app's domain and users supply the specific
+  hues, faces, imagery, and copy. Two apps that start from the same entry should end with
+  two systems that no one would confuse.
+- **Pick entries that are far apart.** Two directions taken from similar entries (Swiss
+  grid and the ledger, for example) give the owner one choice in two variants. Aim for
+  directions that differ in three ways: the ground (light, mid, or dark), the class of
+  display type, and how much of the screen the color takes.
+- **Follow "Fits".** An entry marked _public pages only_ is a look for a site. On a screen
+  that someone operates all day it costs speed and attention. A tool may still use one
+  element of it (a cinematic sign-in page, a grain texture on an empty state) while the
+  working screens follow another entry.
+- **Name the color posture**, which is how the color is spread over the screen. Each entry
+  gives one of four:
+  - _restrained_: an accent on under about 5% of a screen
+  - _committed_: one color covers 30 to 60% of the surface
+  - _full_: three or four named colors share the surface
+  - _drenched_: the ground itself is the color
+- **Do not default to the overused faces.** §18 lists the faces that models choose whatever the brief.
+  Each entry suggests a type class and a few open faces as examples. Choose from the class.
+  Prefer a face from the subject's world to one of the examples.
+- **Meet §10.1 with every entry.** That means contrast at WCAG AA in both themes, a visible
+  focus ring, semantic tokens, and motion that stops under `prefers-reduced-motion`. An
+  entry's texture or motion never excuses a failure on any of them. The "Fails" line names
+  where each entry tends to break them.
 
 | #   | Entry              | Ground       | Display type           | Color posture | Fits                         |
 | --- | ------------------ | ------------ | ---------------------- | ------------- | ---------------------------- |
@@ -67,22 +69,22 @@ decoration does elsewhere.
   Grotesk, Hanken Grotesk).
 - **Color.** White or a cool light grey, black type, and one committed field color
   (vermilion, cobalt, or a yellow) that fills whole blocks.
-- **Surface.** Flat. No shadows, no radius, rules only where the grid needs them.
+- **Surface.** Flat, with no shadows, no radius, and rules only where the grid needs them.
 - **Motion.** Almost none: state changes cut or fade in under 150 ms.
 - **Layout.** A visible 6- or 12-column grid; headings hang in their own column;
-  large negative space is part of the composition.
+  large empty areas are part of the composition.
 - **Fits:** data-dense tools, documentation, public pages for a firm or a
   conference.
-- **Fails:** a committed red field reads as an error state in a tool, so pick a
-  field color the status palette does not use. Tight grids break at 390px unless
-  the columns collapse by design.
+- **Fails:** in a tool, a committed red field looks like an error state. Pick a field color
+  the status palette does not use. Tight grids break at 390px unless the columns are
+  designed to collapse.
 - **Reduced motion and dark mode.** Little motion to remove. Dark mode inverts to
   near-black with white type, and the field color keeps its hue at a lighter step.
 
 ## 3. Blueprint
 
 A technical drawing: white linework on a deep blue ground, with dimensions and
-annotations as the interface's language.
+annotations as interface elements.
 
 - **Type.** A condensed technical sans for labels and headings (Barlow Condensed,
   Saira Condensed), a mono for measured values only (Martian Mono, Azeret Mono).
@@ -96,9 +98,8 @@ annotations as the interface's language.
   date) in one corner.
 - **Fits:** engineering and infrastructure tools, internal documentation, architecture
   diagrams.
-- **Fails:** long-form reading on a saturated blue tires the eye; keep body copy
-  panels a step lighter. A grid texture under text lowers contrast, so stop it at
-  text containers.
+- **Fails:** long text on a saturated blue is tiring to read, so keep body copy panels a
+  step lighter. A grid texture under text lowers contrast, so stop it at text containers.
 - **Reduced motion and dark mode.** Lines appear drawn. The blue ground is already
   dark; the light theme is the printed sheet: white paper, blue linework, the same signal.
 
@@ -110,15 +111,15 @@ Ruled paper that holds figures, built for reading numbers down a column.
   Public Sans), with weight and size to separate levels.
 - **Color.** Cool white, ruled lines in a pale green-grey, one bank-note green as
   the restrained accent, red kept for negatives and errors.
-- **Surface.** Horizontal rules that carry the rows, a double rule above totals,
+- **Surface.** Horizontal rules that separate the rows, a double rule above totals,
   no cards.
 - **Motion.** None beyond focus and a brief highlight on a changed value.
 - **Layout.** Wide tables as the main surface, numbers right-aligned, totals pinned,
   filters in a narrow column at the side.
 - **Fits:** finance, timesheets, inventory, any tool whose main job is reading and
   entering figures.
-- **Fails:** on a phone a 10-column ledger needs a designed card or row-detail view,
-  and green-versus-red needs a second cue (sign, icon) for color-blind readers.
+- **Fails:** on a phone a 10-column ledger needs a designed card or row-detail view.
+  Green against red needs a second cue (sign, icon) for color-blind readers.
 - **Reduced motion and dark mode.** The highlight becomes a static tint. Dark mode
   uses a green-black ground with grey rules; check rule contrast at 3:1.
 
@@ -130,7 +131,7 @@ pictogram, and a short name, and the reader always knows where they are.
 - **Type.** A high-legibility signage sans with open apertures (Atkinson
   Hyperlegible, Overpass, Lexend).
 - **Color.** A full palette of four to six saturated route colors on white, each
-  assigned to one area of the app; neutrals stay quiet.
+  assigned to one area of the app; neutrals do not draw attention.
 - **Surface.** Rounded plates and pill badges like enamel signs; pictograms drawn
   in one stroke weight.
 - **Motion.** Short directional slides that show where a navigation step went.
@@ -138,16 +139,15 @@ pictogram, and a short name, and the reader always knows where they are.
   carries its area's plate.
 - **Fits:** consumer apps with several distinct areas, booking and scheduling, tools
   that new staff learn on the job.
-- **Fails:** color alone cannot carry the route, so the pictogram and name always
-  travel with it. Six saturated colors on white need checking one by one for AA on
-  text.
+- **Fails:** color alone cannot identify the route, so always show the pictogram and name
+  with it. Check six saturated colors on white one by one for AA on text.
 - **Reduced motion and dark mode.** Slides become cuts. Dark mode keeps the route
   hues and darkens the ground; plates keep light text on the route color.
 
 ## 6. Industrial utility
 
-The plant floor: raw concrete grey, safety orange, stencil labels, and controls that
-look like they could take a gloved hand.
+The look of a factory floor: raw concrete grey, safety orange, stencil labels, and controls
+that look usable with a gloved hand.
 
 - **Type.** A condensed industrial sans for headings (Big Shoulders Display, Archivo
   Narrow), a plain sans for body.
@@ -162,7 +162,7 @@ look like they could take a gloved hand.
 - **Fails:** mid-grey grounds make AA contrast tight for secondary text. Hazard
   stripes used as decoration teach users to ignore them.
 - **Reduced motion and dark mode.** Motion is already short and can stop. Dark mode
-  uses a graphite ground, orange stays, grey text lightens.
+  uses a graphite ground, keeps the orange, and lightens grey text.
 
 ## 7. Color field
 
@@ -177,9 +177,9 @@ shade of it.
 - **Motion.** Color transitions between sections or states, kept slow and broad.
 - **Layout.** Large blocks, few of them per screen, square-cropped images.
 - **Fits:** consumer apps with a strong brand, music and media, public pages.
-- **Fails:** a mid-value hue cannot hold both dark and light text at AA, so pick a
-  hue that is clearly dark or clearly light. Long sessions on a saturated ground
-  fatigue; dense tools need a calmer work area inside the field.
+- **Fails:** dark and light text cannot both meet AA on a mid-value hue, so pick a hue that
+  is clearly dark or clearly light. Long sessions on a saturated ground are tiring, so
+  dense tools need a calmer work area inside the field.
 - **Reduced motion and dark mode.** Color transitions become instant. Dark mode keeps
   the hue and drops its value; a hue that only works light fails this entry.
 
@@ -196,9 +196,9 @@ halftone images.
 - **Motion.** A small misregistration shift on hover; nothing autonomous.
 - **Layout.** Loose, poster-like stacking with overlaps, cut-out images.
 - **Fits:** playful and craft apps, community and event pages, zines, small shops.
-- **Fails:** misregistered text and fluorescent ink on off-white both fail contrast
-  if used for body copy, so keep the effect on display type and images. Grain
-  textures as large images cost bytes; use a small tiled image or an SVG filter.
+- **Fails:** misregistered text and fluorescent ink on off-white both fail contrast in body
+  copy, so keep the effect on display type and images. Grain textures as large images add
+  download size, so use a small tiled image or an SVG filter.
 - **Reduced motion and dark mode.** Hover shifts stop. Dark mode prints on black
   stock: inks stay fluorescent, overprint switches to a screen blend.
 
@@ -217,9 +217,9 @@ links, visible borders, and no decoration that the browser did not supply.
   list of links.
 - **Fits:** internal tools, documentation, personal sites, apps whose users value
   speed above polish.
-- **Fails:** reads as unfinished to a consumer audience. It drifts toward the
-  neo-brutalist cliché (hard offset shadows, black boxes on flat saturated color),
-  which §18 lists as a default look.
+- **Fails:** it looks unfinished to a consumer audience. It easily becomes the neo-brutalist
+  cliché (hard offset shadows, black boxes on flat saturated color), which §18 lists as a
+  default look.
 - **Reduced motion and dark mode.** Nothing moves. Dark mode follows
   `color-scheme: light dark` and the system colors.
 
@@ -236,8 +236,8 @@ Symmetry, stepped geometric ornament, and metallic accents on a deep jewel groun
 - **Motion.** Ornament unfolds symmetrically once on load.
 - **Layout.** Centered, symmetrical compositions, framed panels, generous margins.
 - **Fits:** events, hospitality, invitations, premium consumer products.
-- **Fails:** thin display faces lose legibility below about 24px. Gold on a dark
-  ground looks rich and often fails AA for small text.
+- **Fails:** thin display faces lose legibility below about 24px. Gold on a dark ground
+  looks rich but often fails AA for small text.
 - **Reduced motion and dark mode.** Ornament appears complete. The entry is dark
   first; its light theme is ivory paper with deep jewel type and the same brass.
 
@@ -255,7 +255,7 @@ friendly, and a little toy-like.
 - **Layout.** Large touch targets, cards that look physical, a playful but
   predictable grid.
 - **Fits:** family and kids' apps, learning, habit and fitness trackers, onboarding.
-- **Fails:** shadows and radius on everything give dense data no room; keep tables
+- **Fails:** shadows and radius on everything give dense data no room, so keep tables
   flat. Spring motion repeated on every tap becomes tiring.
 - **Reduced motion and dark mode.** Springs become a color change on press. Dark mode
   uses deep-colored paper (navy, aubergine) with brighter inks; shadows become
@@ -263,13 +263,13 @@ friendly, and a little toy-like.
 
 ## 12. Illustrated world
 
-A commissioned or drawn set of illustrations carries the identity: characters, spot
+A commissioned or drawn set of illustrations gives the app its identity: characters, spot
 drawings, and hand-lettered headings that make the app feel made by people.
 
 - **Type.** A lettered or brush display face for headings (from the illustrator, or
   Caveat Brush and Patrick Hand as stand-ins), a friendly sans for body.
-- **Color.** Full, taken from the illustrations' palette; UI chrome stays neutral so
-  the drawings lead.
+- **Color.** Full, taken from the illustrations' palette; the UI around the drawings
+  stays neutral so they stand out.
 - **Surface.** Hand-drawn borders and icons in the same line, paper or flat ground as
   the illustration style needs.
 - **Motion.** Small idle loops and micro-interactions on illustrated elements, such
@@ -277,11 +277,11 @@ drawings, and hand-lettered headings that make the app feel made by people.
 - **Layout.** Illustrations hold the empty states, onboarding, and section headers;
   working screens stay conventional.
 - **Fits:** consumer apps, community products, public pages that need warmth.
-- **Fails:** needs real illustration work; generated or clip-art drawings read as
+- **Fails:** it needs real illustration work, because generated or clip-art drawings look
   generic. Lettered faces fail in body text and long labels.
 - **Reduced motion and dark mode.** Idle loops stop on a resting frame. Each
-  illustration needs a dark variant with adjusted fills; a white-background drawing
-  dropped on a dark ground fails.
+  illustration needs a dark variant with adjusted fills. A white-background drawing
+  placed on a dark ground fails.
 
 ## 13. Open canvas
 
@@ -289,22 +289,22 @@ The content sits on a large plane that the user pans and zooms, arranged by mean
 or by the user, instead of a stack of pages.
 
 - **Type.** One quiet sans for everything (Figtree, Albert Sans); the arrangement
-  carries the personality.
+  gives the app its character.
 - **Color.** Restrained: a neutral plane, items colored by type or owner.
 - **Surface.** Items float with light shadows or outlines; a subtle dot grid gives
   scale.
 - **Motion.** Smooth pan and zoom, items rearranging with layout animation.
 - **Layout.** A spatial map, with a list or outline view as a second way in.
 - **Fits:** whiteboards, mind-mapping, planning and rehearsal tools, portfolios.
-- **Fails:** findability and keyboard access are hard on a free plane, so the list
-  view is required and every item is reachable by Tab. Performance degrades with
+- **Fails:** finding items and using the keyboard are hard on a free plane. The list view is
+  therefore required, and every item is reachable by Tab. Performance degrades with
   thousands of items.
 - **Reduced motion and dark mode.** Pan and zoom jump to their target; rearranging
   cuts. Dark mode is a dark plane with the same item colors at a lighter step.
 
 ## 14. Kinetic type
 
-_Public pages only._ Type at the size of the viewport carries the page, and it moves:
+_Public pages only._ Type at the size of the viewport fills the page, and it moves:
 words stretch, shift weight, or assemble as the reader scrolls.
 
 - **Type.** A variable display face with weight or width axes (Anybody, Roboto Flex,
@@ -316,7 +316,7 @@ words stretch, shift weight, or assemble as the reader scrolls.
   runs of type.
 - **Layout.** One statement per screen, followed by conventional content sections.
 - **Fits:** launches, portfolios, campaign pages.
-- **Fails:** scroll-linked motion is costly on low-end phones and fails users with
+- **Fails:** scroll-linked motion is slow on low-end phones, and harms users with
   vestibular disorders unless it stops. Text split into spans for animation must
   still read as one string to a screen reader.
 - **Reduced motion and dark mode.** Each statement renders at its final weight and
@@ -335,9 +335,9 @@ chromatic fringes and negative-color effects: polished light against a raw textu
 - **Motion.** Gradient forms drift slowly; grain may flicker.
 - **Layout.** A centered statement over the glow, then quieter content.
 - **Fits:** music, events, creative studios, launches.
-- **Fails:** blur and animated grain are costly to paint, so render them once to an
-  image or a single canvas. Text over shifting gradients loses contrast; put it on
-  a solid layer. On a working screen it pulls attention from the task.
+- **Fails:** blur and animated grain are slow to paint, so render them once to an image or a
+  single canvas. Text over shifting gradients loses contrast, so put it on a solid layer. On
+  a working screen the look distracts from the task.
 - **Reduced motion and dark mode.** Forms and grain hold still. The entry is dark;
   its light theme is a pale noisy ground with the same hues desaturated.
 
@@ -355,9 +355,9 @@ page that unfolds in chapters, some of them scrolling sideways.
   page, slow pans on still images.
 - **Layout.** Full-viewport chapters, each one image and one message.
 - **Fits:** hospitality, travel, film, places, products with strong photography.
-- **Fails:** heavy media hurts load time, so poster frames, compressed video, and lazy
-  loading are required. Sideways scroll confuses trackpad and keyboard users unless
-  it is also reachable with buttons and arrow keys. Needs real photography.
+- **Fails:** heavy media slows loading, so poster frames, compressed video, and lazy loading
+  are required. Sideways scroll confuses trackpad and keyboard users unless buttons and
+  arrow keys also work. The look needs real photography.
 - **Reduced motion and dark mode.** Video shows its poster frame and a play control;
   sideways chapters become a vertical stack. Scrims keep type legible in both themes.
 
@@ -374,16 +374,16 @@ visitor turns, tilts, or explores with the pointer and scroll.
   page advances.
 - **Layout.** The object at the center of each screen, short text beside it.
 - **Fits:** physical products, hardware, visual identities with a signature form.
-- **Fails:** WebGL weight, battery drain, and blank screens when the GPU path fails.
-  A static image fallback is required, and no content may depend on the 3D scene.
+- **Fails:** WebGL is heavy, drains the battery, and shows a blank screen when the GPU path
+  fails. A static image fallback is required, and no content may depend on the 3D scene.
 - **Reduced motion and dark mode.** The object renders as a still image at a chosen
   angle. Each theme needs its own lighting and ground.
 
 ## 18. Do not propose
 
-These looks are what a model produces when nothing pushes it elsewhere, so a
-direction that lands on one gives the owner no choice. Never propose them as one of
-the two or three directions. An owner who asks for one by name gets it.
+Never propose one of these looks as one of the two or three directions. A model produces them by
+default, so a direction that matches one gives the owner no choice. An owner who asks for one by
+name gets it.
 
 - **Warm paper and serif.** An off-white or cream ground near `#F4F1EA`, near-black
   ink, a serif display (Newsreader, Fraunces, Instrument Serif, Playfair Display,
@@ -399,7 +399,7 @@ the two or three directions. An owner who asks for one by name gets it.
 - **Neo-brutalist kit.** Flat saturated fields, black boxes, hard offset shadows, and
   heavy condensed display type.
 
-Faces that models reach for regardless of brief, and that a direction uses only with
-a reason specific to the app: Fraunces, Playfair Display, Cormorant, Lora,
+Use these faces in a direction only with a reason specific to the app, because models choose them
+whatever the brief: Fraunces, Playfair Display, Cormorant, Lora,
 Newsreader, Instrument Serif, Syne, Space Grotesk, Space Mono, IBM Plex, Inter as a
 display face, Geist, DM Sans, DM Serif, Outfit, and Plus Jakarta Sans.

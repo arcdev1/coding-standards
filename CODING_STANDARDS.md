@@ -3,13 +3,13 @@
 
 # Coding standards
 
-The Arcnovus coding standard. The **core** holds the rules for every stack, and a
-**stack profile** holds one stack's mechanics. A project's copy is generated from the
-core plus its profiles, so the copy you are reading is the whole standard for this
-project. Every rule states its reason inline.
+This is the Arcnovus coding standard. The **core** holds the rules for every stack. A
+**stack profile** holds the details for one stack. A project's copy is generated from
+the core plus its profiles, so the copy you are reading is the whole standard for this
+project. Every rule states its reason beside it.
 
-Where a section carries stack rules, they follow the core rule under the same section
-number, so a section number means the same thing in every project.
+Where a section has stack rules, they follow the core rule under the same section
+number. A section number therefore means the same thing in every project.
 
 _Edit this file in place. Record why a rule changed in an ADR, not here._
 
@@ -33,25 +33,38 @@ _Edit this file in place. Record why a rule changed in an ADR, not here._
 
 ## How this standard relates to a project's own docs
 
-Beside this file, a project keeps two current-state companions: **`docs/conventions/`**,
-the same rules as worked examples against that app's own domain (each linking its
-decision record), and **`docs/adr/`**, short records of what was decided and why. A rule
-only this project needs goes in its **local profile**, which the sync assembles into
-this file; a rule every project needs goes upstream as a change to the canonical
-standard. Conventions and code comments are current-state: edit them in place, never
-write "used to" or "previously", and let git and the ADRs hold the history.
+A project keeps two sets of documents beside this file. Both describe the current state:
 
-**Superseded records leave the read path, they are not deleted.** An accepted ADR's
-decision is not rewritten in place. When a later ADR supersedes it, give the old one a
-machine-readable `status:` (`superseded by ADR NNNN`) and a forward link, cut its body
-to the decision and the reasons that carry forward, and move it to a folder outside the
-default search path, such as `docs/adr/superseded/`. Why: a search ranks a superseded
-record as readily as its replacement, so an agent reads stale guidance as current.
+- **`docs/conventions/`** shows the same rules as worked examples in that app's own
+  domain. Each example links its decision record.
+- **`docs/adr/`** holds architecture decision records (ADRs): short records of what was
+  decided and why.
+
+Put a new rule where it applies:
+
+- **A rule only this project needs** goes in its **local profile**. The sync assembles
+  that profile into this file.
+- **A rule every project needs** goes upstream, as a change to the canonical standard.
+
+Conventions and code comments describe the current state. Edit them in place, and never
+write "used to" or "previously". Git and the ADRs hold the history.
+
+**Move a superseded ADR out of the folders a search covers by default. Do not delete
+it.** Do not rewrite an accepted ADR's decision in place. When a later ADR supersedes
+it:
+
+1. Give the old one a machine-readable `status:` (`superseded by ADR NNNN`) and a link
+   to the new one.
+2. Cut its body to the decision and the reasons that still apply.
+3. Move it to a folder outside the default search path, such as `docs/adr/superseded/`.
+
+Why: a search ranks a superseded record as high as its replacement, so an agent reads
+old guidance as current.
 
 ## The stack these standards assume
 
-This copy is assembled for the stack below. The core rules carry to any stack; the
-stack rules under each section are specific to it.
+This copy is assembled for the stack below. The core rules apply to any stack. The stack
+rules under each section apply only to this one.
 
 - **Framework:** TanStack Start (full-stack React), TanStack Router (file-based
   routing), React 19, TypeScript, Vite.
@@ -63,9 +76,9 @@ stack rules under each section are specific to it.
 - **Tests:** Vitest (unit and integration), Playwright with playwright-bdd (E2E).
 - **Tooling:** ESLint, Prettier, pnpm.
 
-**Reference files.** Mechanics too detailed for this file (a database, a data-access
-library, CI, the test harness, the menu of visual directions) are vendored beside it.
-Open one when the change at hand touches it:
+**Reference files.** Some details are too long for this file: a database, a data-access
+library, CI, the test harness, the menu of visual directions. They are in separate files
+beside it. Open one when your change touches its subject:
 
 - [`CODING_STANDARDS.postgres.md`](CODING_STANDARDS.postgres.md): **PostgreSQL.** Connection cost, pool sizing against `max_connections`, poolers (PgBouncer, Azure's built-in one) and their transaction-mode limits, managed identity tokens, transactions, indexes, pagination, and how to measure statements. Read it when a change opens a connection, configures a pool, writes a query, or adds a transaction.
 - [`CODING_STANDARDS.drizzle.md`](CODING_STANDARDS.drizzle.md): **Drizzle ORM on node-postgres.** The pool module, eager loading and joins instead of N+1, batched reads and multi-row writes, partial selects, counts, keyset pages, indexes in the schema, transactions with `context.tx`, concurrency limits, and a statement-counting test, with code for drizzle-orm 0.45 on `pg`. Read it when a change writes a query, a data-access module, a transaction, or the database client.
@@ -74,10 +87,13 @@ Open one when the change at hand touches it:
 - [`CODING_STANDARDS.tanstack-testing.md`](CODING_STANDARDS.tanstack-testing.md): **Test mechanics on TanStack Start.** How the contrast test reads the stylesheet, how the axe check hooks into playwright-bdd and switches theme and width, how Vitest migrates its worker databases once, and how each Playwright worker gets its own database and server. Read it when a change touches the contrast test, the browser accessibility check, `globalSetup`, or the Playwright config.
 - [`CODING_STANDARDS.visual-directions.md`](CODING_STANDARDS.visual-directions.md): **A menu of visual directions.** Sixteen visual directions that differ in concept, type, color, surface, motion, and layout, each with the apps it fits, where it fails, and how it holds up under reduced motion and in dark mode, plus the default looks that are never proposed. Read it when proposing the directions for a new visual system or a redesign (§10.1).
 
+**Checks.** When the stack's profile names any shipped checks, they are vendored in
+`standards/`.
+
 ## How to use this document
 
-- **Writing code:** read [§0](#0-first-principle-idiomatic-stack-first) and the
-  sections for the change at hand before you start:
+- **Writing code:** before you start, read
+  [§0](#0-first-principle-idiomatic-stack-first) and the sections for your change:
 
   | When you change…                                        | Read                           |
   | ------------------------------------------------------- | ------------------------------ |
@@ -97,40 +113,41 @@ Open one when the change at hand touches it:
   | an agent instruction file                               | §5.4                           |
   | anything                                                | §0, §2, §12, §14               |
 
-- **Reviewing code:** run the diff against the [review checklist](#14-review-checklist)
-  and the [code-smell baseline](#13-code-smell-baseline), on top of the per-layer
-  rules.
+- **Reviewing code:** check the diff against the [review
+  checklist](#14-review-checklist) and the [code-smell
+  baseline](#13-code-smell-baseline), as well as the rules for each layer.
 
 ---
 
 ## 0. First principle: idiomatic stack first
 
-Before writing any cross-cutting capability — data fetching, caching, server
-state, forms, validation, routing, auth, HTTP calls, serialization, dates, command-line
-parsing — use the primitive your framework or your language's established ecosystem
-already provides. Reinventing a framework primitive is a defect, not a matter of
-taste.
+Before you write any cross-cutting capability, use the primitive (the ready-made
+building block) that your framework or your language's established ecosystem already
+provides. This covers data fetching, caching, server state, forms, validation, routing,
+auth, HTTP calls, serialization, dates, and command-line parsing. Writing your own
+version of a framework primitive is a defect, not a matter of taste.
 
-If the right library isn't installed, propose adding it rather than hand-rolling a
-substitute. If a bespoke mechanism is genuinely needed, state why the idiomatic
-one doesn't fit before building it.
+- If the right library is not installed, propose adding it. Do not write a substitute.
+- If you need a mechanism of your own, first state why the idiomatic one does not fit.
+  Then build it.
 
-Why: one canonical way per concern means every part of the app reads the same, and a
-fix in the primitive reaches every caller.
+Why: with one standard way per concern, every part of the app reads the same, and a fix
+in the primitive reaches every caller.
 
-- **A well-known library over a hand-written one, behind one wrapper.** Formatting and
-  arithmetic the whole app shares (dates and times, counts, byte sizes, money) use a
-  well-known, maintained library or the platform's own formatter, never a hand-written
-  calculation. Each such library is imported by exactly one wrapper module the app
-  owns, and every other module calls the wrapper. Lint fails an import of the library
-  anywhere else, and fails the platform's display formatting outside the wrapper
-  (locale-string methods, the built-in date and number formatters, fixed-point
-  rounding for display). Why: the wrapper fixes the locale and the time zone once, so
-  a server render and a client render print the same text, and replacing the library
-  edits one file.
-- **Generated code is never hand-edited.** A file a generator writes (the UI
-  primitives a component generator adds, a route tree, an API client) changes only
-  when the generator runs again. To change how a generated component looks or
+- **Use a well-known library behind one wrapper, never a hand-written calculation.**
+  This covers formatting and arithmetic the whole app shares: dates and times, counts,
+  byte sizes, money.
+  - Use a well-known, maintained library or the platform's own formatter.
+  - Exactly one wrapper module, which the app owns, imports each such library. Every
+    other module calls the wrapper.
+  - Lint fails an import of the library anywhere else. Lint also fails the platform's
+    display formatting outside the wrapper: locale-string methods, the built-in date and
+    number formatters, and fixed-point rounding for display.
+  - Why: the wrapper sets the locale and the time zone once, so a server render and a
+    client render print the same text. Replacing the library changes one file.
+- **Never edit generated code by hand.** A file that a generator writes changes only
+  when the generator runs again. Examples are the UI primitives a component generator
+  adds, a route tree, and an API client. To change how a generated component looks or
   behaves, wrap it or compose it in a module of your own, outside the generator's
   folder. Why: the next generator run overwrites a hand edit without warning.
 
@@ -186,12 +203,13 @@ does, compose the component from Radix and `cmdk` instead.
 
 ## 1. Language and imports
 
-- **The strictest type checking the language offers, always.** The configuration is
-  in [§2](#2-formatting-lint-and-types-automated). Code that needs a strictness
-  setting switched off is a design smell, not a config problem.
-- **Import through a stable path from the project root** instead of deep relative
-  chains (`../../..`). Reserve relative imports for siblings inside the same slice.
-- **Name your exports.** The import name is then stable and greppable.
+- **Always use the strictest type checking the language offers.** The configuration is
+  in [§2](#2-formatting-lint-and-types-automated). If code needs a strictness setting
+  switched off, suspect the design, not the configuration.
+- **Import through a stable path from the project root**, not a deep relative chain
+  (`../../..`). Use relative imports only for siblings inside the same slice.
+- **Name your exports.** The import name then stays the same everywhere, and a text
+  search finds it.
 
 - **The stable import path is the `#/` alias.** Map `#/*` to `./src/*` in both the
   `package.json` `imports` field and `tsconfig.json` `paths`.
@@ -203,12 +221,12 @@ does, compose the component from Radix and `cmdk` instead.
 
 ## 2. Formatting, lint, and types (automated)
 
-These are machine-enforced. **Do not flag them in review** — run the command.
+Tools enforce these rules. **Do not flag them in review.** Run the command.
 
-**The gate.** Every project wires the same five steps under the same names, so
-people, agents, and CI call them the same way on every stack. The first four must
-pass on every commit. `test:e2e` must pass before a change merges, in the lane
-[§12.1](#121-continuous-integration-and-deploys) gives it.
+**The gate.** Every project sets up the same five steps under the same names, so people,
+agents, and CI call them the same way on every stack. The first four must pass on every
+commit. `test:e2e` must pass before a change merges, or at promotion where
+[§12.1](#121-continuous-integration-and-deploys) allows it. That section gives its lane.
 
 | Step        | Runs                                  |
 | ----------- | ------------------------------------- |
@@ -218,8 +236,8 @@ pass on every commit. `test:e2e` must pass before a change merges, in the lane
 | `test`      | the unit/integration suite            |
 | `test:e2e`  | the end-to-end suite                  |
 
-The stack rules below name the tool behind each step. A step the toolchain folds into
-another keeps its name and runs the folded command.
+The stack rules below name the tool behind each step. If the toolchain combines a step
+with another, the step keeps its name and runs the combined command.
 
 **Prettier** sets `{ semi: false, singleQuote: true, trailingComma: 'all' }`.
 
@@ -281,12 +299,12 @@ The five steps are package scripts:
 
 ## 3. Naming
 
-- **Follow the language's naming conventions** for files, modules, types, and
-  functions. The stack rules below state them.
-- **The service wears no role-tag — the bare slice name _is_ the service.** Every other
-  layer carries a suffix ([§4](#4-project-structure)), so the unmarked module is the
-  slice's only entry point ([§8](#8-domain--service-layer-and-validation)). Add no
-  `service` tag in either position.
+- **Follow the language's naming conventions** for files, modules, types, and functions.
+  The stack rules below state them.
+- **The service has no layer tag: the slice name alone is the service.** Every other
+  layer has a suffix ([§4](#4-project-structure)). The module without one is therefore
+  the slice's only entry point ([§8](#8-domain--service-layer-and-validation)). Do not
+  add a `service` tag before or after the name.
 
 **Dash names a module; the dot marks structure.**
 
@@ -304,29 +322,32 @@ The five steps are package scripts:
 
 ## 4. Project structure
 
-**One folder per slice; the name carries the layer.** A slice is one bounded concern
-— an aggregate (`order`, `invoice`), a feature or process (`export`, `ingestion`),
-or a value concept (`money`). Everything about it lives in its folder (or package,
-or module), named for its entity in the singular using the project's own domain
-vocabulary — the word the glossary already uses. A slice that names a process, not
-an entity, is exempt from the singular rule. Inside a slice, each layer has a fixed
-name, so a reader knows what a file is before opening it; the stack rules below give
-the layer names.
+**Use one folder per slice, and show the layer in the name.** A slice is one bounded
+concern:
 
-- **A satellite earns its file.** A pure rule with one consumer folds into that
-  consumer, its unit test keeping its own file and importing the host module. Split
-  a satellite out only when folding would cost a fast pure test or collapse a
-  deliberate boundary.
-- **Tests sit beside their module, or mirror its path where the toolchain expects a
-  separate test tree**, named after it.
-- **Cross-cutting code that no slice owns has fixed homes**, listed in the stack
-  rules below. Move a module out of a shared home the moment it gains a single owning
-  slice.
+- an aggregate (`order`, `invoice`)
+- a feature or process (`export`, `ingestion`)
+- a value concept (`money`)
 
-**Dependency direction is a design constraint.** Slices depend downward toward
-shared kernels; a composition root (the auth singleton) may import the slices it
-wires, but slices do not cycle through each other. Two slices importing each other
-at runtime means one is misfiled.
+Everything about a slice is in its folder, package, or module. Name it for its entity,
+in the singular, with the word the project's glossary already uses. A slice that names a
+process, not an entity, does not have to be singular. Inside a slice, each layer has a
+fixed name, so a reader knows what a file is before opening it. The stack rules below
+give the layer names.
+
+- **Put a pure rule with one consumer in that consumer's file.** Its unit test keeps its
+  own file and imports the host module. Split the rule into its own module only when
+  keeping it there would cost a fast pure test or remove a deliberate boundary.
+- **Name a test after its module and put it beside the module.** Where the toolchain
+  expects a separate test tree, mirror the module's path instead.
+- **Put cross-cutting code that no slice owns in its fixed home.** The stack rules below
+  list the homes. As soon as one slice owns such a module, move it out of the shared
+  home.
+
+**Slices depend downward, toward shared modules, and never on each other in a cycle.** A
+module that wires slices together (a composition root, here the auth singleton) may
+import the slices it wires. If two slices import each other at runtime, one of them is
+in the wrong place.
 
 Slices live under `src/`, one folder each. Inside a slice, the filename suffix names
 the layer:
@@ -363,13 +384,13 @@ The fixed homes for cross-cutting code:
 
 ## 5. Module organization
 
-**Read top-down: exports first, helpers beneath, leaves last.** A module opens with its
-**exported entry points, highest level first**, then each helper **directly beneath the
-function that first calls it**, so a reader meets what the module does before how.
+**Order a module from the top down.** Put the **exported entry points first, highest
+level first**. Put each helper **directly beneath the function that first calls it**. A
+reader then meets what the module does before how it does it.
 
-- **Scope.** This governs modules that carry logic (service, data-access, and
-  library layers). UI component files keep their framework's component-first idiom,
-  which is already top-down. Test files are exempt.
+- **Scope.** This applies to modules that carry logic: the service, data-access, and
+  library layers. UI component files keep their framework's component-first order, which
+  already runs from the top down. Test files are exempt.
 
 TypeScript hoists `function` declarations, so definition order is a free choice.
 
@@ -380,20 +401,21 @@ TypeScript hoists `function` declarations, so definition order is a free choice.
 
 ### 5.1 Function signatures
 
-**Prefer one named-argument form over positional parameters in the code you
-write.** A named argument reads at the call site without counting, and takes a new field
-without reordering every caller. The form is the language's own (an options object,
-keyword-only parameters, named arguments). This governs every function you author, on
-the server and in the client.
+**In the code you write, prefer one named-argument form over positional parameters.**
+Use the language's own form: an options object, keyword-only parameters, or named
+arguments. This applies to every function you write, on the server and in the client. A
+named argument is clear at the call site without counting. A new field does not reorder
+every caller.
 
 - **A single, obvious argument stays positional.** `cleanOrder(input)` documents itself.
   Use the named form at the second parameter, or at the first when a boolean or another
   field is coming.
-- **A framework-owned signature follows the framework, never this rule.** Where a
-  framework hands your function its arguments (a request handler, a component, a
-  hook, a route loader, a middleware, an event callback), use the shape it passes.
+- **A signature the framework owns follows the framework, never this rule.** Where a
+  framework passes your function its arguments, use the shape it passes. Examples are a
+  request handler, a component, a hook, a route loader, a middleware, and an event
+  callback.
 
-Why: a reader learns one call convention, and framework code still reads as idiomatic.
+Why: a reader learns one call convention, and framework code still looks idiomatic.
 
 The named-argument form is **a single options object**: `reconcile({ order, dryRun: true
 })`, never `reconcile(order, true, false)`.
@@ -416,46 +438,44 @@ The framework-owned signatures on this stack:
 
 ### 5.2 Return values
 
-**Return a named object when a function has more than one thing to report.** The
-caller reads each field by name, and a new field breaks no existing caller. Never
-return a tuple or positional array from a function you write. A single obvious
-value stays bare: a finder returns its collection, a predicate returns its boolean.
+**Return a named object when a function has more than one thing to report.** The caller
+reads each field by name, and a new field breaks no existing caller. Never return a
+tuple or positional array from a function you write. Return a single obvious value bare:
+a finder returns its collection, a predicate returns its boolean.
 
-**Return a `Result` when failure is an ordinary branch the direct caller handles.**
-A thrown failure is invisible in a function's signature. A `Result` puts each
-failure in the return type, and the caller narrows on the failure's `code`, so the
-data a failure carries is typed where it is handled. Use it for:
+**Return a `Result` when failure is an ordinary branch that the direct caller handles.**
+A function's signature does not show that it throws. A `Result` puts each failure in the
+return type. The caller narrows on the failure's `code`, so the data a failure carries
+is typed where it is handled. Use a `Result` for:
 
-- **Classifying functions** that sort an input into one of several expected
-  outcomes: a parse, a match, or a lookup whose "no match" or "ambiguous" is a normal
-  answer.
-- **Batch work** with per-item outcomes, so a rejected item is recorded and the
-  batch continues.
-- **A service call the caller recovers from** by falling back, retrying with other
-  input, or recording the failure and moving on.
+- **A function that classifies input** into one of several expected outcomes. Examples
+  are a parse, a match, or a lookup where "no match" or "ambiguous" is a normal answer.
+- **Batch work** with an outcome per item, so a rejected item is recorded and the batch
+  continues.
+- **A service call the caller recovers from** by falling back, by retrying with other
+  input, or by recording the failure and moving on.
 
-The project defines one `Result` shape, `ok` with a value or a failure with a
-`code`, and each function declares its own failure union with whatever data the
-caller needs to act on. The stack rules below give the shape.
+The project defines one `Result` shape: `ok` with a value, or a failure with a `code`.
+Each function declares its own union of failures, with the data the caller needs to act
+on. The stack rules below give the shape.
 
 **Everywhere else, throw.** A `Result` stops at the direct caller:
 
 - **A failure that ends the request throws the app error**
-  ([§9](#9-errors-and-middleware)). If the caller's only move on a failed `Result`
-  would be to throw, throw at the source.
-- **A transport edge never returns a `Result`.** A server function, RPC, or HTTP
-  handler that receives a failed `Result` throws the app error for it, so the
-  client's cache, the router's error boundary, and the error mapping all see a
-  failure.
-- **A transaction aborts by throwing.** A transaction rolls back only when its
-  callback throws, so work inside a transaction that returns a failed `Result`
-  commits whatever it already wrote. Throw inside the transaction, and build the
-  `Result` outside it when the caller needs one.
+  ([§9](#9-errors-and-middleware)). If the caller could only throw on a failed `Result`,
+  throw at the source.
+- **A transport edge never returns a `Result`.** A server function, RPC, or HTTP handler
+  that receives a failed `Result` throws the app error for it. The client's cache, the
+  router's error boundary, and the error mapping then all see a failure.
+- **Throw to abort a transaction.** A transaction rolls back only when its callback
+  throws. If work inside it returns a failed `Result`, whatever it already wrote is
+  committed. Throw inside the transaction, and build the `Result` outside it when the
+  caller needs one.
 - **A data-access function never returns a `Result`**
-  ([§7.2](#72-data-access-modules-repositories)). The service classifies what a reader
+  ([§7.2](#72-data-access-modules-repositories)). The service classifies what a finder
   returned.
-- **Unexpected failures still throw.** A dropped connection or a bug propagates as
-  a throw. Never wrap arbitrary code in a catch-all to turn every error into a
+- **Unexpected failures still throw.** Let a dropped connection or a bug propagate as a
+  throw. Never wrap arbitrary code in a catch-all that turns every error into a
   `Result`.
 
 Zod's `safeParse` is the model for a `Result`. Define the type once, client-safe,
@@ -491,76 +511,87 @@ success, the router's `errorComponent` never sees it, and Drizzle rolls back onl
 
 ### 5.3 Comments
 
-**A comment carries what the code cannot say:** a fact from outside it (a library
-default, a platform limit), the reason an obvious alternative fails, or a constraint
-the types do not show. Comments are current-state
+**Write a comment only for what the code cannot say.** That is a fact from outside the
+code (a library default, a platform limit), the reason an obvious alternative fails, or
+a constraint the types do not show. Comments describe the current state
 ([above](#how-this-standard-relates-to-a-projects-own-docs)).
 
-- **Never write a comment a reader could deduce from the code, and delete one you
-  find.** Why: it doubles the reading, nothing checks it, and it goes stale with the
-  next change to the code it restates.
-- **A comment that justifies breaking a rule, or excuses bad code, is a prompt to fix
-  the code.** Look for a solution that complies before you write one. Why: a compliant
-  solution needs no comment, and the excuse leaves a known defect in place.
-- **A suppression or an exemption is the same excuse, and a defect until the pull
-  request shows that compliant code is not possible and says what was tried.** This
-  covers each one a change adds or edits: a lint disable, a type suppression
-  (`@ts-expect-error`, `@ts-ignore`, a cast that silences the checker), an entry in an
-  allowlist or exemption file, and a "deviations kept" line. Declaring a deviation does
-  not make it accepted.
-- **Only the project owner's decision settles a deviation that compliant code could
-  avoid.** It is recorded in an ADR or the local profile, and the pull request links it.
-  Why: the author who declares a deviation is the one asking for it.
-- **A `TODO` or `FIXME` never merges.** Open an issue for the work and delete the
+- **Never write a comment that a reader could work out from the code. Delete one you
+  find.** Why: it doubles the reading, nothing checks it, and it goes out of date with
+  the next change to the code it repeats.
+- **A comment that justifies breaking a rule, or excuses bad code, means the code needs
+  fixing.** Fix the code. Look for a solution that complies before you write such a
+  comment. Why: a compliant solution needs no comment, and the excuse leaves a known
+  defect in place.
+- **A suppression or an exemption is the same kind of excuse.** It is a defect until the
+  pull request shows that compliant code is not possible and says what was tried.
+  Declaring a deviation does not make it accepted. This applies to each one a change
+  adds or edits:
+  - a lint disable
+  - a type suppression (`@ts-expect-error`, `@ts-ignore`, a cast that silences the
+    checker)
+  - an entry in an allowlist or exemption file
+  - a "deviations kept" line
+- **If compliant code could avoid a deviation, only the project owner's decision settles
+  it.** Record the decision in an ADR or the local profile, and link it from the pull
+  request. Why: the author who declares a deviation is the one asking for it.
+- **Never merge a `TODO` or `FIXME`.** Open an issue for the work and delete the
   comment. Why: an issue is assigned and closed, and nothing tracks a comment.
-- **An entry that excuses code from a rule is an exemption; one that records a fact is
-  not.** A census that classifies each table, or a list of the functions that wear a
+- **An entry that excuses code from a rule is an exemption. An entry that records a fact
+  is not.** A list that classifies each table, or a list of the functions that use a
   given guard, records facts. An entry for a tool's false positive says why the tool is
-  wrong and needs no rewrite, since the code already complies.
-- **The change that first adopts a check may seed its exemption file with what the first
-  run finds.** Every entry added after that change is held to the rules above. Why: the
+  wrong. It needs no rewrite, since the code already complies.
+- **The change that first adopts a check may fill its exemption file with what the first
+  run finds.** Every entry added after that change must meet the rules above. Why: the
   check can start guarding new code before the old findings are fixed.
+- **`standards-baseline.json` is the exemption file of the shipped checks.** Its seeded
+  entries only shrink, and each `exempt` entry gives its reason.
 - **A suppression or an exemption entry with no reason fails the gate**, wherever the
   stack's linter, or the test that reads the exemption file, can check it. Why: a
   reviewer can judge a stated reason, and a missing one is easy to overlook.
 - **A module doc comment is optional.** Write one only where the module's name, place,
-  and exports leave its purpose unclear, and first consider a rename or a restructure.
-  Why: a module that needs a paragraph to explain it is often misnamed or does two
+  and exports leave its purpose unclear. First consider a rename or a restructure. Why:
+  a module that needs a paragraph to explain it often has the wrong name or does two
   things ([§13](#13-code-smell-baseline)).
 
 ### 5.4 Agent instructions
 
-**An instruction file carries what the code, the types, and the gate cannot say.** This
-covers `AGENTS.md`, `CLAUDE.md`, editor rules, and skills kept in the repo. Why: an agent
-reads the root file on every task, and a sentence that repeats the code goes stale when
-the code changes.
+**An instruction file holds only what the code, the types, and the gate cannot say.**
+This covers `AGENTS.md`, `CLAUDE.md`, editor rules, and skills kept in the repo. Why: an
+agent reads the root file on every task, and a sentence that repeats the code goes out
+of date when the code changes.
 
-- **Delete a line that restates code.** A file list, a type's fields, or a script's flags
-  are read from the source. Name the file to open when it is hard to find.
-- **Turn a checkable rule into a check.** Use the first that fits: a type that makes the
-  mistake impossible, a lint rule, then a test. Show that the check fails on a
-  violation, then delete the prose in the same pull request. Keep the reason in the
-  check's failure message. When review finds the same mechanical defect in code twice,
-  add a check for it the same way.
-- **Keep a judgment call, and say it briefly.** Include the reason, so a reader can apply
-  it to a case it does not name.
+- **Delete a line that restates code.** An agent can read a file list, a type's fields,
+  or a script's flags from the source. Name the file to open when it is hard to find.
+- **Turn a rule that a tool can check into a check.** Use the first that fits:
+  1. a type that makes the mistake impossible
+  2. a lint rule
+  3. a test
+
+  Show that the check fails on a violation, then delete the prose in the same pull
+  request. Keep the reason in the check's failure message. When review finds the same
+  mechanical defect in code twice, add a check for it the same way.
+- **Keep a rule that needs judgment, and state it briefly.** Include the reason, so a
+  reader can apply it to a case it does not name.
 - **State each rule in one place.** An instruction file links to this standard, a
   convention, or an ADR, and never copies from it.
-- **The root file holds what every task needs.** Anything else goes in a file the root
-  names, with the kind of change that calls for it.
-- **Existing files change when they are touched.** A change that edits an instruction
+- **The root file holds what every task needs.** Anything else goes in another file. The
+  root names that file and the kind of change that calls for it.
+- **Existing files change when they are edited.** A change that edits an instruction
   applies these rules to that instruction.
 
 ---
 
 ## 6. Server / client boundary
 
-**Server-only code and secrets never reach a client.** A module that holds
-credentials, secrets, or a database connection is server-only. It never shares a
-file with code a client imports, and it fails loudly if it is ever loaded on the
-client, so a misplaced import breaks the build instead of shipping a secret. A
-component with no client of its own (an internal service, a CLI) has no such
-boundary.
+**Server-only code and secrets never reach a client.** A module that holds credentials,
+secrets, or a database connection is server-only:
+
+- It never shares a file with code a client imports.
+- It fails loudly if it is ever loaded on the client. A misplaced import then breaks the
+  build instead of shipping a secret.
+
+A component with no client of its own (an internal service, a CLI) has no such boundary.
 
 Only **server-function handler bodies** are stripped from the client bundle. A
 top-level singleton like `export const auth = betterAuth(…)` is **not** stripped,
@@ -587,30 +618,30 @@ database credentials, auth secrets — ships to the browser.
 
 ### 7.1 Schema and data modeling
 
-Model so that invalid states can't be represented. [§8.2](#82-state-machines) applies
-the same rule to state in code, and to the moves between states.
+Design the schema so that it cannot store an invalid state. [§8.2](#82-state-machines)
+applies the same rule to state in code, and to the moves between states.
 
-- **No boolean columns.** A boolean can't grow a third state and usually flattens
-  richer information into yes/no. Reach for:
-  - an **enum / status** for a closed set of states — whether something happened or
-    what state it's in (deleted, verified, published). Make the state explicit;
-    don't infer it. Split enums so no table can hold a value that is meaningless for
-    it.
+- **No boolean columns.** A boolean cannot gain a third state, and it usually reduces
+  richer information to yes or no. Use one of these instead:
+  - an **enum / status** for a closed set of states: whether something happened, or what
+    state it is in (deleted, verified, published). Make the state explicit. Do not infer
+    it. Split enums so that no table can hold a value that is meaningless for it.
   - an **ordinal `position`** for "which is primary / what order" (below).
   - a **nullable foreign key** for "the chosen one" among children.
-- **A nullable timestamp is not a boolean substitute.** `deleted_at IS NULL` hides a
-  flag in a temporal column and mixes "hasn't happened" with "time unknown". A timestamp
-  records _when_; an enum records _whether_. When both matter, that's two columns, and a
-  `CHECK` constraint stops them contradicting each other: the timestamp is null unless
-  the status is one the event leads to (`CHECK (deleted_at IS NULL OR status =
-  'deleted')`). A null timestamp in that status still means "time unknown".
-- **Ordered owned collections use an ordinal `position`**: a non-null `smallint`
-  plus a unique constraint on `(parent_id, position)`. Primary is the lowest
-  position; the same column carries display order; no `is_primary` flag. Assign
-  `position` from array order at write time — the parent's data-access module owns
-  it.
-- **Uniqueness spanning nullable columns must be `NULLS NOT DISTINCT`** (Postgres
-  15+). By default two rows that share a `null` both slip through.
+- **Do not use a nullable timestamp in place of a boolean.** `deleted_at IS NULL` hides
+  a flag in a time column, and it mixes "has not happened" with "time unknown". A
+  timestamp records _when_. An enum records _whether_. When both matter, use two columns
+  and a `CHECK` constraint that stops them contradicting each other. The timestamp is
+  null unless the status is one the event leads to (`CHECK (deleted_at IS NULL OR status
+  = 'deleted')`). A null timestamp in that status still means "time unknown".
+- **An ordered collection that a parent owns uses an ordinal `position`.** This is a
+  non-null `smallint` plus a unique constraint on `(parent_id, position)`.
+  - The lowest position is the primary one. Add no `is_primary` flag.
+  - The same column gives the display order.
+  - Assign `position` from array order at write time. The parent's data-access module
+    does this.
+- **Uniqueness that spans nullable columns must be `NULLS NOT DISTINCT`** (Postgres
+  15+). By default, two rows that share a `null` are both accepted.
 
 In Drizzle: a status is a `pgEnum`; the ordinal is
 `position: smallint('position').notNull()` plus `unique(parentId, position)`; and a
@@ -623,47 +654,54 @@ check('order_refunded_at_ck', sql`${t.refundedAt} IS NULL OR ${t.status} = 'refu
 
 ### 7.2 Data-access modules (repositories)
 
-Data access lives in server-only data-access modules: plain functions over the ORM
-or driver, free of business rules.
+Data access is in server-only data-access modules: plain functions over the ORM or
+driver, with no business rules.
 
-- **One module per aggregate**, exporting plain functions that own the SQL, so
-  callers — server functions, route loaders, handlers — never hand-write queries.
-- **One argument holding `context` and `query`; no positional params.** Every
-  exported function takes a single argument with up to two parts:
-  - **`context`** carries cross-cutting concerns. The transaction is its only
-    optional field: an enlist-or-open transaction, so several calls compose
-    atomically. When the module scopes rows by owner (below), that owner scope is a
-    required field of a required `context`; a module with no such scope can leave
-    `context` itself optional. The clock and the outside transports a service takes
-    from its `context` ([§8](#8-domain--service-layer-and-validation)) never reach a
-    data-access module: a query that compares with the time takes `now` in `query`,
-    and a stored timestamp otherwise comes from the database's own default.
-  - **`query`** holds the call's own parameters, the lookup criteria (`{ email }`) or
+- **Write one module per aggregate.** It exports plain functions that own the SQL.
+  Callers (server functions, route loaders, handlers) never write queries by hand.
+- **Take one argument holding `context` and `query`, and no positional parameters.**
+  Every exported function takes a single argument with up to two parts:
+  - **`context`** carries cross-cutting concerns.
+    - Its only optional field is the transaction. The transaction is enlist-or-open: the
+      function uses the caller's transaction, or opens one. Several calls can then run
+      as one atomic unit.
+    - When the module limits rows by owner (below), the owner scope is a required field
+      of a required `context`. A module with no such scope may leave `context` itself
+      optional.
+    - The clock and the outside transports that a service takes from its `context`
+      ([§8](#8-domain--service-layer-and-validation)) never reach a data-access module.
+      A query that compares with the time takes `now` in `query`. Otherwise a stored
+      timestamp comes from the database's own default.
+  - **`query`** holds the call's own parameters: the lookup criteria (`{ email }`) or
     the write payload (`{ id, expectedVersion, input }`).
-- **Owner scope is a required, closed value on `context`, and fails closed by
-  construction.** When rows belong to owners and a caller may see only its own, the
-  scope travels as a required field of a required `context`, typed as a closed union
-  with no unset state: `{ kind: 'owner'; ownerId } | { kind: 'all' }`, the `all` case
-  reserved for a caller the service has cleared to cross owners. Omitting the scope
-  fails the type check, and the `WHERE` clause is exhaustive over the union, so a
-  value that defeats the types matches no rows. Every read and write that could cross
-  owners applies it, the finders included, so a new query cannot leak across owners
-  by forgetting a filter. The scope is a value the service decides from the caller's
-  permission; the module applies the clause and never sees a role. Create takes its
-  owner from `context` the same way ([§8](#8-domain--service-layer-and-validation)).
-- **No business rules here.** An invariant that can't be a database constraint
-  belongs to the service layer above ([§8](#8-domain--service-layer-and-validation)).
-- **Reads are total; only writers throw.** A finder returns a collection and never
-  throws — no match is an empty collection, not an error. Even a by-id lookup
-  returns a collection, so a should-be-impossible duplicate surfaces instead of
-  being masked by "take the first". Deletes are idempotent (deleting an absent row
-  is a no-op). Writers raise only for structural reasons — an optimistic-lock
-  conflict, or not-found when the caller named a specific row to change — as app
-  error codes ([§9](#9-errors-and-middleware)).
-- **Aggregate writes are transactional**, and on update **replace owned child
-  collections wholesale** (delete + re-insert with fresh ordinals) rather than
-  reconciling in place. Child rows have no identity worth preserving, and re-inserting
-  avoids reordering in place under the unique `position`.
+- **Make owner scope a required, closed value on `context`, so that a missing scope
+  fails closed.** This applies when rows belong to owners and a caller may see only its
+  own.
+  - Type the scope as a closed union with no unset state: `{ kind: 'owner'; ownerId } |
+    { kind: 'all' }`. The `all` case is only for a caller the service has cleared to
+    cross owners.
+  - Leaving out the scope fails the type check. The `WHERE` clause is exhaustive over
+    the union, so a value that defeats the types matches no rows.
+  - Every read and write that could cross owners applies the scope, finders included. A
+    new query then cannot leak across owners because someone forgot a filter.
+  - The service decides the scope from the caller's permission. The module applies the
+    clause and never sees a role.
+  - Create takes its owner from `context` the same way
+    ([§8](#8-domain--service-layer-and-validation)).
+- **Put no business rules here.** An invariant that cannot be a database constraint
+  belongs in the service layer ([§8](#8-domain--service-layer-and-validation)).
+- **A read never throws. Only a writer throws.**
+  - A finder returns a collection: no match is an empty collection, not an error.
+  - A lookup by id also returns a collection. A duplicate that should be impossible is
+    then visible, where "take the first" would hide it.
+  - Deletes are idempotent: deleting an absent row does nothing.
+  - A writer throws only for a structural reason, as an app error code
+    ([§9](#9-errors-and-middleware)). The reasons are an optimistic-lock conflict, or
+    not-found when the caller named a specific row to change.
+- **Write an aggregate in one transaction.** On update, **replace the child collections
+  it owns completely**: delete the rows and insert them again with new ordinals. Do not
+  reconcile them in place. Child rows have no identity worth keeping, and inserting them
+  again avoids reordering in place under the unique `position`.
 
 Resolve the connection through two shared helpers, `conn(context)` (returning
 `context?.tx ?? db`) for reads and single writes and `inTransaction(context, work)` for
@@ -688,11 +726,11 @@ export function insertOrder(opts: {
 
 ### 7.3 Optimistic locking
 
-Guard full-record updates with a compare-and-swap on a lock column: a non-null `integer`
-`version`, default `0`.
+Guard full-record updates with a compare-and-swap on a lock column. The column is a
+non-null `integer` named `version`, default `0`.
 
-- **The update is a compare-and-swap.** The caller passes the `version` it last
-  read; one statement checks it and bumps it:
+- **The update is a compare-and-swap.** The caller passes the `version` it last read.
+  One statement checks it and increments it:
 
   ```sql
   UPDATE "order"
@@ -701,14 +739,14 @@ Guard full-record updates with a compare-and-swap on a lock column: a non-null `
   RETURNING id
   ```
 
-  No row back means someone else won the race, or the row is gone: `CONFLICT` (409)
-  or `NOT_FOUND`.
+  If no row comes back, another writer changed the row first, or the row is gone. The
+  error is `CONFLICT` (409) or `NOT_FOUND`.
 
-- **Increment in SQL, never in app code.** A read-modify-write
-  (`version: justRead + 1`) reintroduces the race.
-- **Never use `updated_at` — or any timestamp — as the lock token.** Postgres stores
-  microseconds and a client date type may hold less (JavaScript's `Date` holds
-  milliseconds), so the comparison matches zero rows and every update conflicts.
+- **Increment in SQL, never in app code.** With a read-modify-write (`version: justRead +
+  1`), two writers can again overwrite each other.
+- **Never use `updated_at`, or any timestamp, as the lock token.** Postgres stores
+  microseconds, and a client date type may hold less (JavaScript's `Date` holds
+  milliseconds). The comparison then matches zero rows, and every update conflicts.
 
 In Drizzle, the lock column is `version: integer('version').default(0).notNull()`. The
 compare-and-swap is in [`CODING_STANDARDS.drizzle.md`](CODING_STANDARDS.drizzle.md) §3; no
@@ -716,24 +754,25 @@ row back is `CONFLICT` or `NOT_FOUND`.
 
 ### 7.4 Migrations
 
-**Migrations are generated from the schema, never hand-written.** Change the schema
-definition, then let the migration tool diff it and emit the SQL. Commit the
-generated migration and its metadata, but treat them as build output — do not
-hand-edit them. Editing the emitted SQL, or dropping in a loose migration file,
-desyncs the snapshot the tool diffs against, so the next generation produces a
-corrupt or duplicated diff.
+**Generate migrations from the schema. Never write them by hand.** Change the schema
+definition, then let the migration tool compare it and emit the SQL. Commit the
+generated migration and its metadata, but treat them as build output and do not edit
+them by hand. Why: the tool compares the schema with a snapshot. Editing the emitted
+SQL, or adding a loose migration file, puts that snapshot out of step, so the next
+generation produces a corrupt or duplicated diff.
 
-**Reach for hand-written SQL only when the schema DSL genuinely can't express the
-change** — a data backfill, an index built `CONCURRENTLY`, a constraint or trigger
-the schema DSL has no builder for. Even then, keep it inside the ledger: generate an
-empty, tracked migration with the tool and write the SQL into that file, so the
-journal stays ordered and the migration replays everywhere. A raw statement run
-straight against a database, outside a generated migration, is off the table — it
-leaves every other environment behind and can't be replayed.
+**Write SQL by hand only when the schema DSL cannot express the change.** Examples are a
+data backfill, an index built `CONCURRENTLY`, and a constraint or trigger the DSL has no
+builder for. Even then:
 
-**Run the migration tool only through a named script; never call it directly.** Every
-schema operation has one (`db:generate`, `db:migrate`, …). Why: flags, env loading, and
-ordering then change in one place for people, agents, and CI.
+- Generate an empty, tracked migration with the tool, and write the SQL into that file.
+  The tool's journal then stays in order, and the migration replays everywhere.
+- Never run a raw statement straight against a database, outside a generated migration.
+  It leaves every other environment behind and cannot be replayed.
+
+**Run the migration tool only through a named script. Never call it directly.** Every
+schema operation has a script (`db:generate`, `db:migrate`, …). Why: flags, env loading,
+and ordering then change in one place for people, agents, and CI.
 
 The schema lives in `src/db/`, and Drizzle Kit is the migration tool: `db:generate`
 writes the timestamped migration together with its snapshot and journal entry, and
@@ -745,102 +784,120 @@ with `pnpm db:generate --custom`. Go through the package scripts (`db:generate`,
 
 ### 7.5 Round trips and connections
 
-What a user waits for is mostly round trips made one after another, not server CPU.
-These rules keep a user action to few calls over warm connections. The mechanics are in
-the [reference files](#the-stack-these-standards-assume).
+A user waits mostly for round trips made one after another, not for server CPU. These
+rules keep a user action to few calls over connections that are already open. The
+details are in the [reference files](#the-stack-these-standards-assume).
 
-- **A user action makes one level of server calls, and tests hold the budget.** A
-  navigation or a press starts every server call it needs at once. A call that needs
-  another's output is merged with it into one server call, and a write returns what
-  the screen shows after it, so no re-read follows. On the server, the number of
-  statements a request issues is a constant that does not grow with the rows it
-  touches. Each repository names its representative requests (the main read and the
-  main write of each feature); an integration test asserts each one's statement
-  count, counted at the driver, and a browser scenario of the main journey asserts
-  the server calls each navigation makes. Why: a budget nobody measures is not kept,
-  and a count is deterministic where a timing is not ([§11](#11-testing)).
-- **Independent awaits start together.** Two calls where neither needs the other's
-  result are issued concurrently or merged, never awaited one after the other:
-  client-to-server calls, statements outside a transaction, and calls to other
-  services alike. Inside one transaction the statements share one connection and run
-  in turn, so there the fix is fewer statements. A layout or guard that several
-  facts gate (signed in, second factor, account active, terms accepted) gets them
-  from one call, and a check the server already enforces on every call is not
-  repeated by the client as a call of its own. Why: sequential independent calls cost
-  the sum of their latencies where concurrent ones cost the slowest.
-- **Nothing a screen shows on arrival is fetched after it renders.** The route's
-  loading step starts every read the first view needs, the session included, and the
-  server sends the results with the page, so no component fetches on mount what its
-  route could have loaded. The guard's answer is kept in the client's query cache for
-  a short window (a minute to a few), so a navigation inside the signed-in area
-  reuses it. Only an answer that admits the person is kept; a refusal, a sign-out,
-  or a change of the active tenant drops it, and every server call still checks the
-  session and the permission itself. Why: a read that starts after render waits for the page, its script, and
-  hydration before its own round trip begins.
-- **No query in a loop.** Related rows load in the same statement (a join, or the
-  data-access library's eager load that compiles to one), or in one batched query by
-  key (`WHERE id = ANY($1)`) mapped in memory. Many rows are written by one multi-row
-  statement or a set-based update, never one statement per row. Why: a statement per
-  row makes the request's cost grow with the data, the N+1 shape.
-- **The database filters, sorts, counts, and pages; the app reads only what it
-  shows.** A predicate, a sort, a count, or an existence check runs in SQL, never as a
-  fetch-all followed by filtering in app code, and a query selects the columns its
-  caller uses. Why: rows fetched and discarded cost transfer, memory, and time on both
-  ends.
-- **A list that grows with use is paged or capped.** A query over rows that users or
-  the system keep adding carries a limit, and a list a person pages through uses
-  keyset pagination on an indexed, unique ordering; an offset is fine only for a list
-  that stays short. A collection bounded by its parent (an order's lines) or by a key
-  set the caller already limited needs no limit of its own. Why: an unbounded query
-  is fast until the table grows, and the database still computes every row an offset
-  skips.
-- **Every predicate a frequent query filters, joins, or sorts on has an index,**
-  foreign-key columns included, and the plan is checked on realistic data before a
-  new query on a large or growing table merges. Why: a missing index is invisible on
-  a hundred rows and a sequential scan at a million.
-- **One transaction per unit of work, not per helper.** The checks a request runs
-  (the tenant gate, a rate-limit spend) and the work they guard share the request's
-  transaction when they must be consistent with it, through the enlist-or-open
-  `context.tx` of [§7.2](#72-data-access-modules-repositories); a helper never opens a
-  transaction of its own around one statement. A read that needs no consistency
-  across statements runs without an explicit transaction, unless a transaction-local
-  setting (a row-level-security tenant id) requires one. Why: each `BEGIN` and
-  `COMMIT` is a round trip, and a chain of short transactions loses the atomicity a
-  single one would give.
-- **No call to another system inside a database transaction.** Mail, HTTP calls,
-  rendering on another service (a PDF service), object storage, and queue publishes
-  run after the transaction commits, never between `BEGIN` and `COMMIT`. A side
-  effect that must happen exactly when the write commits is recorded as an outbox row
-  inside the transaction and sent from that row afterwards. Why: an open transaction
-  holds a pooled connection and its row locks for as long as the remote call takes,
-  and a rollback cannot unsend an email.
-- **Work the user does not wait on runs after the response.** An email, a webhook, a
-  best-effort audit row, or a cache warm-up runs after the request's own write
-  commits, never on the request path. Work that may be lost with the process goes to
-  the app's after-response register (the one a test drains, [§11](#11-testing)),
-  which takes a failure handler that records a status the user or an operator sees or
-  enqueues a retry, never only a log line. Work that must not be lost goes through an
-  outbox row or a job. Work whose failure must fail the action (a fail-closed audit
-  row, a payment capture) stays on the request path, and a comment says so. Why: the
-  user pays for every millisecond the request holds them, and most side effects need
-  not be part of it.
-- **Connections are pooled, budgeted, and kept warm.**
-  - **One pool per process per database role,** created once at module load and
-    shared, never a connection or a pool per request. A second pool exists only for a
-    separate role or budget (an audit writer).
-  - **The connection budget is written down.** The sum over every process that
-    connects (replicas, times pools, times each pool's maximum, plus migrations,
-    jobs, and admin sessions) stays below the server's connection limit net of its
-    reserved slots, and the arithmetic lives in the repository's operations notes.
-    Why: a scale-out that exceeds the limit fails new connections under load.
-  - **Idle connections outlive a person's think time, acquiring one has a deadline,
-    and no session state outlives a transaction when a pooler sits in between.** The
-    reference file for the database gives the settings. Why: a new connection costs a
-    handshake on the next press, and an exhausted pool should fail fast, not hang.
-- **Production records the shape of each request.** Each request logs its duration,
-  the server function or route it served, and the number of statements it issued,
-  and the database keeps a slow-statement log. Why: without per-request numbers a
-  slow app can only be diagnosed by rebuilding it locally.
+- **A user action makes one level of server calls, and tests enforce the budget.**
+  - A navigation or a press starts every server call it needs at once.
+  - If a call needs another's output, merge the two into one server call.
+  - A write returns what the screen shows after it, so no second read follows.
+  - On the server, the number of statements a request issues is a constant. It does not
+    grow with the rows the request touches.
+  - Each repository names its representative requests: the main read and the main write
+    of each feature. An integration test asserts the statement count of each one,
+    counted at the driver.
+  - A browser scenario of the main journey asserts the server calls each navigation
+    makes.
+
+  Why: a budget nobody measures is not kept. A count is the same on every run, and a
+  timing is not ([§11](#11-testing)).
+- **Start independent awaits together.** When neither of two calls needs the other's
+  result, issue them concurrently or merge them. Never await one after the other.
+  - This covers client-to-server calls, statements outside a transaction, and calls to
+    other services.
+  - Statements inside one transaction share one connection and run in turn, so there the
+    fix is fewer statements.
+  - A layout or guard that depends on several facts (signed in, second factor, account
+    active, terms accepted) gets them from one call.
+  - If the server already enforces a check on every call, the client does not repeat it
+    as a call of its own.
+
+  Why: independent calls made in sequence cost the sum of their latencies. Concurrent
+  ones cost only the slowest.
+- **Never fetch after render what a screen shows on arrival.**
+  - The route's loading step starts every read the first view needs, the session
+    included. The server sends the results with the page. No component fetches on mount
+    what its route could have loaded.
+  - Keep the guard's answer in the client's query cache for a short window (a minute to
+    a few), so a navigation inside the signed-in area reuses it.
+  - Keep only an answer that admits the person. A refusal, a sign-out, or a change of
+    the active tenant drops it.
+  - Every server call still checks the session and the permission itself.
+
+  Why: a read that starts after render first waits for the page, its script, and
+  hydration. Only then does its own round trip begin.
+- **Never run a query in a loop.** Load related rows in the same statement (a join, or
+  the data-access library's eager load that compiles to one). Or load them in one
+  batched query by key (`WHERE id = ANY($1)`) and map them in memory. Write many rows
+  with one multi-row statement or a set-based update, never one statement per row. Why:
+  with a statement per row, the request's cost grows with the data (N+1 queries).
+- **The database filters, sorts, counts, and pages. The app reads only what it shows.**
+  Run a predicate, a sort, a count, or an existence check in SQL. Never fetch all rows
+  and filter them in app code. A query selects the columns its caller uses. Why: rows
+  that are fetched and discarded cost transfer, memory, and time on both ends.
+- **Page or cap a list that grows with use.**
+  - A query over rows that users or the system keep adding carries a limit.
+  - A list a person pages through uses keyset pagination on an indexed, unique ordering.
+    Use an offset only for a list that stays short.
+  - A collection needs no limit of its own when its parent bounds it (an order's lines),
+    or when it is read by a key set the caller already limited.
+
+  Why: an unbounded query is fast until the table grows, and the database still computes
+  every row an offset skips.
+- **Index every predicate that a frequent query filters, joins, or sorts on,**
+  foreign-key columns included. Check the plan on realistic data before a new query on a
+  large or growing table merges. Why: a missing index does not show at a hundred rows,
+  and it is a sequential scan at a million.
+- **Use one transaction per unit of work, not one per helper.**
+  - The checks a request runs (the tenant check, spending from a rate limit) and the
+    work they guard share the request's transaction when they must be consistent with
+    it. They share it through the enlist-or-open `context.tx` of
+    [§7.2](#72-data-access-modules-repositories).
+  - A helper never opens a transaction of its own around one statement.
+  - A read that needs no consistency across statements runs without an explicit
+    transaction, unless a transaction-local setting (a row-level-security tenant id)
+    requires one.
+
+  Why: each `BEGIN` and `COMMIT` is a round trip, and a chain of short transactions is
+  not atomic where a single one would be.
+- **Never call another system inside a database transaction.** Mail, HTTP calls,
+  rendering on another service (a PDF service), object storage, and queue publishes run
+  after the transaction commits, never between `BEGIN` and `COMMIT`. When a side effect
+  must happen exactly when the write commits, record it as an outbox row inside the
+  transaction. Send it from that row afterwards. Why: an open transaction holds a pooled
+  connection and its row locks for as long as the remote call takes, and a rollback
+  cannot unsend an email.
+- **Run work the user does not wait on after the response.** An email, a webhook, a
+  best-effort audit row, or a cache warm-up runs after the request's own write commits,
+  never on the request path.
+
+  | If the work… | Then |
+  | --- | --- |
+  | may be lost with the process | Give it to the app's after-response register, the one a test drains ([§11](#11-testing)). The register takes a failure handler that records a status the user or an operator sees, or enqueues a retry. A log line alone is never enough. |
+  | must not be lost | Send it through an outbox row or a job. |
+  | must fail the action when it fails (a fail-closed audit row, a payment capture) | Keep it on the request path, and say so in a comment. |
+
+  Why: the user waits for every millisecond the request holds them, and most side
+  effects do not need to be part of it.
+- **Pool connections, budget them, and keep them open.**
+  - **Use one pool per process per database role,** created once at module load and
+    shared. Never open a connection or a pool per request. A second pool exists only for
+    a separate role or budget (an audit writer).
+  - **Write down the connection budget.** Add up every process that connects: replicas,
+    times pools, times each pool's maximum, plus migrations, jobs, and admin sessions.
+    The sum stays below the server's connection limit minus its reserved slots. Keep the
+    calculation in the repository's operations notes. Why: a scale-out that exceeds the
+    limit makes new connections fail under load.
+  - **Set the pool's limits.** An idle connection outlives the time a person spends
+    thinking between actions. Acquiring a connection has a deadline. No session state
+    outlives a transaction when a pooler sits in between. The reference file for the
+    database gives the settings. Why: a new connection costs a handshake on the next
+    press, and an exhausted pool should fail fast, not hang.
+- **Record the shape of each request in production.** Each request logs its duration,
+  the server function or route it served, and the number of statements it issued. The
+  database keeps a slow-statement log. Why: without numbers per request, the only way to
+  diagnose a slow app is to rebuild it locally.
 
 Mechanics: [`CODING_STANDARDS.drizzle.md`](CODING_STANDARDS.drizzle.md) for the pool
 module, queries, transactions, and the statement-counting test, and
@@ -878,83 +935,89 @@ budget and the pooler.
 
 ## 8. Domain / service layer and validation
 
-The service layer sits between the edge (server functions, handlers, forms) and the
-data-access layer, and owns the rules neither of them can.
+The service layer is between the transport edge (server functions, handlers, forms) and
+the data-access layer. It owns the rules that neither of them can.
 
-- **The service is a deep, self-sufficient module.** Callers go through the service
-  (`placeOrder`, `updateOrder`), never straight to a data-access function, so its
-  rules can't be bypassed. The service alone guarantees a cleaned, normalized,
-  rule-checked, owner-stamped result regardless of caller — which is why the
-  integration tests call the service, not the HTTP edge ([§11](#11-testing)).
-- **Validators are pure, lenient, and shared.** Write one validation schema that
-  does not transform its input, so its input and output types coincide and the
-  single schema serves both the transport edge's validator and the form. Validate
-  the **normalized** form so the schema accepts what a human types — judge the
-  trimmed, lowercased value, but return the raw string. A strict check on the raw value
-  (an email check on `" ada@x.com "`) rejects input the service's clean would accept.
-- **Cleaning and normalization live in the service, not the schema.** Trimming,
-  empty-to-null, case-folding, and any identity keys your unique indexes compare
-  stay in the service — its single home for folding. The schema's check repeats some of
-  this on purpose, which is safe **only because the operations are idempotent**: never
-  duplicate one that is not.
-- **Stamp the owner from context, never the payload.** The input type carries no
-  owner id; the service takes it from the session on `context`. A client can't
+- **Go through the service, never straight to a data-access function.** Callers use
+  `placeOrder` or `updateOrder`, so nothing bypasses the service's rules. The service
+  alone guarantees a cleaned, normalized, rule-checked, owner-stamped result, whoever
+  calls it. That is why the integration tests call the service, not the HTTP edge
+  ([§11](#11-testing)).
+- **Validators are pure, lenient, and shared.** Write one validation schema that does
+  not transform its input. Its input and output types are then the same, and one schema
+  serves both the transport edge's validator and the form. Validate the **normalized**
+  form, so the schema accepts what a person types: judge the trimmed, lowercased value,
+  but return the raw string. A strict check on the raw value (an email check on `"
+  ada@x.com "`) rejects input the service's cleaning would accept.
+- **Clean and normalize in the service, not in the schema.** Trimming, empty-to-null,
+  case-folding, and any identity keys your unique indexes compare stay in the service,
+  which is their one home. The schema's check repeats some of this on purpose. That is
+  safe **only because the operations are idempotent**, so never duplicate one that is
+  not.
+- **Take the owner from `context`, never from the payload.** The input type carries no
+  owner id. The service takes it from the session on `context`, so a client cannot
   assign ownership by editing its request.
-- **`input` is what the client sent; `context` is what the server supplies.** The
-  service validates `input` and never trusts it for identity or scope. Middleware at
-  the edge fills `context` with two kinds of thing: who is acting (the user, the
-  organization, the role), required and taken from the session; and what the service
-  may use where production and a test differ: the transaction, the clock, a random
-  source for tokens and codes a test must predict, and the outside transports (mail,
-  SMS, other services, third-party APIs). Each of the second kind is optional. One shared
-  module supplies the real clock, random source, and transports as defaults, so existing
-  call sites do not change.
-- **The production random source is cryptographic.** A token or a code (a sign-in
-  code, an invite token, a recovery code) is a security value, so the real source
-  draws from the platform's cryptographic generator (`crypto.getRandomValues`, or
-  `node:crypto`'s `randomBytes` and `randomInt`), never `Math.random()`. Its shape
-  fits those callers: random bytes and a bounded integer, not a float in `[0, 1)`.
-  Only a test swaps in a seeded source.
-- **A service takes those from `context`, falls back through that shared module, and
-  imports nothing else for them.** Lint enforces it with an import restriction on the
-  named transport modules and a ban on direct clock reads and `Math.random()` in service
-  code, exempting the shared module ([§11](#11-testing)). An id from
-  `crypto.randomUUID()` or the database's default needs no injection. Add an
-  injection point only where a production and a test implementation both exist: no
-  dependency-injection container, and no rewrite; a module moves when it is next
-  changed, or in a pull request of its own when it is causing failures.
-- **Where the framework owns the call, one module with a test swap.** An auth
-  library's hook, a route handler, or a middleware receives the framework's
-  arguments and cannot be handed a `context`. A dependency used there sits behind one
-  module a test can replace, and so does a single-instance queue or buffer every
-  request shares.
-- **A rule that is a computation is a pure function.** An expiry, a state
-  transition ([§8.2](#82-state-machines)), a limiter's arithmetic, a retention date:
-  each takes its values,
-  `now` included, returns its result, and has unit tests. This does not mean
-  extracting every decision; a function extracted only to be tested, whose bugs then
-  live in its caller, is the wrong split.
-- **Environment and configuration are read once, at startup,** into a typed value,
-  and reach other code through `context` or as an argument, never by a read inside a
+- **`input` is what the client sent. `context` is what the server supplies.** The
+  service validates `input` and never trusts it for identity or scope. Middleware at the
+  edge fills `context` with two kinds of thing:
+  - **Who is acting:** the user, the organization, the role. These are required and come
+    from the session.
+  - **What the service may use where production and a test differ:** the transaction,
+    the clock, a random source for tokens and codes a test must predict, and the outside
+    transports (mail, SMS, other services, third-party APIs). Each of these is optional.
+
+  One shared module supplies the real clock, random source, and transports as defaults,
+  so existing call sites do not change.
+- **The production random source is cryptographic.** A token or a code (a sign-in code,
+  an invite token, a recovery code) is a security value. The real source draws from the
+  platform's cryptographic generator (`crypto.getRandomValues`, or `node:crypto`'s
+  `randomBytes` and `randomInt`), never `Math.random()`. It returns what those callers
+  need: random bytes and a bounded integer, not a float in `[0, 1)`. Only a test swaps
+  in a seeded source.
+- **A service takes the clock, random source, and transports from `context`.** It falls
+  back to that shared module, and imports nothing else for them.
+  - Lint enforces this in service code, exempting the shared module
+    ([§11](#11-testing)): an import restriction on the named transport modules, and a
+    ban on direct clock reads and `Math.random()`.
+  - An id from `crypto.randomUUID()` or the database's default needs no injection.
+  - Add an injection point only where a production and a test implementation both exist.
+  - Use no dependency-injection container, and do not rewrite for this. Move a module
+    when it is next changed, or in a pull request of its own when it is causing
+    failures.
+- **Where the framework owns the call, put the dependency behind one module a test can
+  replace.** An auth library's hook, a route handler, or a middleware receives the
+  framework's arguments and cannot be handed a `context`. The same applies to a
+  single-instance queue or buffer that every request shares.
+- **A rule that is a computation is a pure function.** Examples are an expiry, a state
+  transition ([§8.2](#82-state-machines)), a limiter's arithmetic, and a retention date.
+  Each takes its values, `now` included, returns its result, and has unit tests. This
+  rule does not ask you to extract every decision. A function extracted only to be
+  tested, whose bugs are then in its caller, is the wrong split.
+- **Read environment and configuration once, at startup,** into a typed value. They
+  reach other code through `context` or as an argument, never by a read inside a
   function.
-- **Uniqueness is a service pre-check plus a database index, never an async schema
-  refine.** A check-then-insert probe is a time-of-check/time-of-use race; only the
-  unique index actually enforces dedup. The pre-check exists for a friendly error;
-  the index is the guarantee.
-- **Name a write-type for the boundary it serves.** The concept leads and a suffix says
-  where the type sits:
+- **Enforce uniqueness with a service pre-check plus a database index, never an async
+  schema refine.** Between a check and the insert that follows it, another request can
+  insert the same value. Only the unique index prevents duplicates. The pre-check exists
+  to give a friendly error.
+- **Name a write type for the boundary it serves.** The concept comes first, and a
+  suffix says where the type belongs:
 
   **`*Payload` → `*Draft` → `*Write` / `*Insert` → `*Aggregate`**
 
-  `*Payload` is untrusted wire input and carries no owner id or derived column, so a
-  leak into the wire shape is obvious on sight; `*Draft` is the service's
-  clean-and-fold seam; `*Insert` is one table's row and `*Write` is the whole
-  aggregate; `*Aggregate` is the fully loaded read model. Keep schema **values**
-  unsuffixed (`orderCreateSchema`); only the types carry the suffix. Form
-  (`*FormValues`) and helper types (a projection, the identity fold, query criteria)
-  keep their names.
+  | Suffix | What it is |
+  | --- | --- |
+  | `*Payload` | untrusted input received over the wire; it carries no owner id or derived column, so one that leaks into it is obvious on sight |
+  | `*Draft` | the cleaned and normalized value inside the service |
+  | `*Insert` | one table's row |
+  | `*Write` | the whole aggregate |
+  | `*Aggregate` | the fully loaded read model |
 
-A rule across fields ("an order needs at least one line item") lives in the service.
+  Only types carry the suffix. Keep schema **values** without one (`orderCreateSchema`).
+  Form types (`*FormValues`) and helper types (a projection, the normalized identity
+  keys, query criteria) keep their names.
+
+A rule across fields ("an order needs at least one line item") belongs in the service.
 
 The shared schema is Zod, with **no `.transform()`**, so the one schema drops into
 both the server-function validator and the form's `validators`:
@@ -971,28 +1034,32 @@ const email = z
 
 ### 8.1 Permissions and navigation
 
-**One permission matrix decides who may do what.** It is one module, free of secrets
-and safe on the client, that maps each stored role onto the resources and actions it
-may use, built with the auth library's access-control primitive where the library has
-one. The edge guard, a service's own role rules, the route guards, and the navigation
-all ask it; no other code compares a role's name. Roles stay where they are stored, and
-a role the matrix does not know grants nothing. Why: a grant changes in one place, one
-table test (every role against every action) shows the change, and the menu cannot
-offer what the server refuses.
+**One permission matrix decides who may do what.** It maps each stored role to the
+resources and actions that role may use.
+
+- The matrix is one module, free of secrets and safe on the client. Build it with the
+  auth library's access-control primitive where the library has one.
+- The edge guard, a service's own role rules, the route guards, and the navigation all
+  ask the matrix. No other code compares a role's name.
+- Roles stay where they are stored. A role the matrix does not know grants nothing.
+
+Why: a grant changes in one place, and one table test (every role against every action)
+shows the change. The menu cannot offer what the server refuses.
 
 - **Every transport edge names the permission it needs.** A server function, RPC, or
   handler that reads or changes protected data declares its permission in its
-  middleware, which refuses the call with `FORBIDDEN` before the handler runs. One test
-  enumerates every edge and fails one that declares no permission. An edge that only
-  needs a signed-in caller (the caller's own sign-in settings) or none (a public read)
-  is listed in that test by name, with the reason. Why: a new edge cannot ship guarded
-  by sign-in alone because someone forgot.
-- **One signed-in shell for every role.** Every signed-in page renders under one
-  layout route with one guard and one navigation, whatever the person's role; a role
-  sees more or fewer entries, never a different app with its own root. Each navigation
-  entry declares the permission its page needs, and the shell shows the entries the
-  matrix grants the viewer. A control inside a page asks the matrix the same way.
-  Hiding an entry protects nothing: the edge refuses the call whatever the menu shows.
+  middleware. The middleware refuses the call with `FORBIDDEN` before the handler runs.
+  One test enumerates every edge and fails one that declares no permission. That test
+  lists by name, with the reason, each edge that needs only a signed-in caller (the
+  caller's own sign-in settings) or not even that (a public read). Why: nobody can
+  forget the permission and ship a new edge guarded by sign-in alone.
+- **Use one signed-in shell for every role.** Every signed-in page renders under one
+  layout route with one guard and one navigation, whatever the person's role. A role
+  sees more or fewer entries, never a different app with its own root.
+  - Each navigation entry declares the permission its page needs. The shell shows the
+    entries the matrix grants the viewer.
+  - A control inside a page asks the matrix the same way.
+  - Hiding an entry protects nothing. The edge refuses the call whatever the menu shows.
 
 The matrix is `src/authorization/permissions.ts`, built with Better Auth's
 `createAccessControl` (`better-auth/plugins/access`), the code its `admin` and
@@ -1036,34 +1103,35 @@ export function roleAuthorizes(role: string | null, request: Permissions): boole
 
 ### 8.2 State machines
 
-**Replace an implicit state machine that allows an invalid state or an invalid move
-with an explicit one.** An implicit state machine is state kept in several fields that
-depend on each other (`isSending`, `error`, `result`), or a status that any code can set
-to any value. The rule covers state in a row, in memory, and in the UI. Why: each caller
-otherwise has to know which combinations and moves are legal, and one that gets it wrong
-fails no check.
+**Replace an implicit state machine that allows an invalid state or an invalid move with
+an explicit one.** An implicit state machine is state kept in several fields that depend
+on each other (`isSending`, `error`, `result`), or a status that any code can set to any
+value. The rule covers state in a row, in memory, and in the UI. Why: with an implicit
+one, each caller has to know which combinations and moves are legal, and a caller that
+gets it wrong fails no check.
 
-- **It applies when you can name the invalid state or move.** Name a combination or a
+- **Apply this when you can name the invalid state or move.** Name a combination or a
   move that the code allows and the domain forbids: "`isSending` with an `error`", "a
   refunded order goes back to draft". If you cannot name one, leave the code alone.
-  Flags that vary independently, and a predicate computed from other state
-  (`isOverdue(order)`), are not state machines.
-- **An invalid combination becomes one tagged union.** One field names the state, and
-  each state carries only the data that exists in it, so the invalid combination does
+  Flags that vary independently are not state machines. Neither is a predicate computed
+  from other state (`isOverdue(order)`).
+- **Replace an invalid combination with one tagged union.** One field names the state.
+  Each state carries only the data that exists in it, so the invalid combination does
   not type-check. Code that branches on the state is exhaustive, so a new state fails
   the type check wherever it is not handled.
-- **An invalid move gets one transition function as well.** It is pure: it takes the
-  current state and the event, and returns the next state or refuses the move. Every
-  change of state goes through it, and no other code assigns the state. An illegal move
-  is an expected failure, thrown as `CONFLICT` or returned as a `Result` by the rule in
-  [§5.2](#52-return-values). Unit tests cover every pair of state and event.
-- **A stored state is also guarded in the write.** The `UPDATE` matches the state the
-  move started from (`WHERE id = $1 AND status = $2`) or the `version` that was read
-  with it ([§7.3](#73-optimistic-locking)), and no row back is a `CONFLICT`, or
+- **For an invalid move, also write one transition function.** It is pure: it takes the
+  current state and the event, and returns the next state or refuses the move.
+  - Every change of state goes through it, and no other code assigns the state.
+  - An illegal move is an expected failure. Throw it as `CONFLICT` or return it as a
+    `Result`, by the rule in [§5.2](#52-return-values).
+  - Unit tests cover every pair of state and event.
+- **Also guard a stored state in the write.** The `UPDATE` matches the state the move
+  started from (`WHERE id = $1 AND status = $2`), or the `version` that was read with it
+  ([§7.3](#73-optimistic-locking)). If no row comes back, the error is `CONFLICT`, or
   `NOT_FOUND` when the row is gone. On a table with a `version`, the write increments it
   either way. Why: two requests can both read `placed` and both pass the transition
   function, and only the write can refuse the second.
-- **A general update never carries the state.** Its payload has no status field; each
+- **A general update never carries the state.** Its payload has no status field. Each
   move is a service call of its own (`refundOrder`). Why: a form that saves the whole
   record would otherwise set any status it was sent.
 - **Use the state a library already tracks.** A data-fetching, form, or routing library
@@ -1072,10 +1140,10 @@ fails no check.
 - **A union and a function are enough for most machines.** Propose a state-machine
   library when the states nest or run in parallel, or when delays and cancellation are
   part of the machine.
-- **Existing code changes when it is touched.** A change that adds or alters a state, a
+- **Existing code changes when it is edited.** A change that adds or alters a state, a
   flag, or a move of an implicit machine replaces the machine. A change elsewhere in the
-  same file leaves it alone, and no sweep goes looking for others. One that is causing
-  bugs gets a pull request of its own.
+  same file leaves it alone. Do not search the code for others to replace. One that is
+  causing bugs gets a pull request of its own.
 
 A stored status takes its type from the `pgEnum`, and its legal moves are one table that
 the transition function reads:
@@ -1126,11 +1194,11 @@ type Upload =
 
 ## 9. Errors and middleware
 
-- **Throw the app error with a code for every expected failure that ends the
-  request.** A failure the direct caller handles as an ordinary branch is returned
-  as a `Result` instead ([§5.2](#52-return-values)). The **code** is the contract —
-  the rest of the system branches on `code`; the message is for humans. Wrap an
-  underlying error as the app error's cause.
+- **Throw the app error with a code for every expected failure that ends the request.**
+  If the direct caller handles the failure as an ordinary branch, return a `Result`
+  instead ([§5.2](#52-return-values)). The rest of the system branches on the error's
+  **code**. The message is for people. Wrap an underlying error as the app error's
+  cause.
 
   | Code | Status | Meaning |
   | --- | --- | --- |
@@ -1141,19 +1209,18 @@ type Upload =
   | `VALIDATION` | 422 | well-formed input that breaks a domain rule |
   | `UNKNOWN` | 422 | no more specific reason |
 
-- **An app error is always 4xx.** It means the server worked and is telling the
-  caller what was wrong. A 5xx is reserved for any other throw (a real failure),
-  which the mapping leaves untouched.
-
   `CONFLICT` covers an optimistic-lock clash, a uniqueness violation, and an illegal
   state move ([§8.2](#82-state-machines)).
 
-- **Map codes to statuses in one place.** One global error handler at the edge turns
-  an app error into its status. Domain code never names an HTTP status, and no
-  handler maps errors by hand.
-- **Cross-cutting request concerns are global middleware**, registered once at the
-  app entry point, not repeated in each handler: CSRF, request logging, tracing,
-  error mapping.
+- **An app error is always 4xx.** It means the server worked and is telling the caller
+  what was wrong. A 5xx is only for any other throw (a real failure), which the mapping
+  leaves untouched.
+- **Map codes to statuses in one place.** One global error handler at the edge turns an
+  app error into its status. Domain code never names an HTTP status, and no handler maps
+  errors by hand.
+- **Cross-cutting request concerns are global middleware.** Register each one once, at
+  the app entry point, and do not repeat it in each handler. These concerns are CSRF,
+  request logging, tracing, and error mapping.
 
 The app error is `AppError`, in `src/error/app-error.ts`: a subclass of `Error` with a
 `readonly code: ErrorCode`, the union of the six codes above. Throw `new AppError(code,
@@ -1179,12 +1246,12 @@ message?, { cause })`; the message defaults to the code.
 
 ## 10. User experience and UI
 
-- **Let the domain and its users decide the experience.** No layout is mandated here:
-  whether a record opens in a sheet, a modal, a split view, or its own page is a product
-  decision, made against the domain and validated with its users.
-- **Prefer established, accessible patterns.** Reach first for the platform
-  conventions and the component-library primitives your users already understand,
-  and adopt a novel interaction only where it clearly serves them.
+- **Let the domain and its users decide the experience.** This standard sets no layout.
+  Whether a record opens in a sheet, a modal, a split view, or its own page is a product
+  decision. Make it against the domain and validate it with its users.
+- **Prefer established, accessible patterns.** First use the platform conventions and
+  the component-library primitives your users already understand. Adopt a novel
+  interaction only where it clearly serves them.
 
 ### List reordering
 
@@ -1202,57 +1269,73 @@ message?, { cause })`; the message defaults to the code.
 These rules bind every project that ships a user interface. A design skill or a designer
 sets the direction.
 
-- **Each app gets a direction of its own, taken from its domain and its users.**
-  Models converge on one look (warm paper, serif headings, a single accent), and a
-  design skill repeats its metaphor. A system that matches that default, or another
-  app's system, goes back for a new direction.
-- **The project owner judges the design.** The owner accepts or rejects a direction
-  and a finished design by looking at it in the running app. A model's score,
-  ranking, or review of a design may inform that decision. Why: a blind model jury once
-  scored joint first the design the owner judged worst.
-- **The design system is recorded in `DESIGN.md` at the repository root, in the
-  Google Stitch format** ([`google-labs-code/design.md`](https://github.com/google-labs-code/design.md)).
-  The YAML front matter holds the tokens (colors, typography, rounded, spacing,
-  components), and the Markdown body gives the reason for each choice and how the
-  dark theme differs. Every value in the file equals the value the code defines for
-  that token, so a token change edits the code and `DESIGN.md` in the same commit.
-  The file passes `@google/design.md lint`. Why: an agent or a designer reads one
-  file to learn the system before touching the UI, and a file that matches the code
-  can be trusted without opening the stylesheet.
-- **The app presents its system on a `/design-system` page.** The page shows every
-  token with its name and value (color, type scale, radius, spacing, shadow, motion)
-  and every component the app uses in each of its states (default, hover, focus,
-  disabled, invalid, loading), with the theme toggle. A change that adds a token or a
-  component adds it to the page. Why: one page shows whether the system holds
-  together in both themes, and the owner reviews a direction there.
-- **The `/design-system` page is non-production and proves it.** Every environment
+- **Give each app a direction of its own, taken from its domain and its users.** Models
+  converge on one look (warm paper, serif headings, a single accent), and a design skill
+  repeats its metaphor. If a system matches that default, or another app's system, send
+  it back for a new direction.
+- **The project owner judges the design.** The owner accepts or rejects a direction and
+  a finished design by looking at it in the running app. A model's score, ranking, or
+  review of a design may inform that decision. Why: a blind model jury once scored joint
+  first the design the owner judged worst.
+- **Record the design system in `DESIGN.md` at the repository root, in the Google Stitch
+  format**
+  ([`google-labs-code/design.md`](https://github.com/google-labs-code/design.md)).
+  - The YAML front matter holds the tokens (colors, typography, rounded, spacing,
+    components).
+  - The Markdown body gives the reason for each choice and how the dark theme differs.
+  - Every value in the file equals the value the code defines for that token. A token
+    change therefore edits the code and `DESIGN.md` in the same commit.
+  - The file passes `@google/design.md lint`.
+
+  Why: an agent or a designer reads one file to learn the system before changing the UI.
+  A file that matches the code can be trusted without opening the stylesheet.
+- **Show the design system on a `/design-system` page in the app.** The page has the
+  theme toggle and shows:
+  - every token with its name and value (color, type scale, radius, spacing, shadow,
+    motion)
+  - every component the app uses, in each of its states (default, hover, focus,
+    disabled, invalid, loading)
+
+  A change that adds a token or a component adds it to the page. Why: one page shows
+  whether the system is consistent in both themes, and the owner reviews a direction
+  there.
+- **Keep the `/design-system` page out of production, and prove it.** Every environment
   except production sets the flag that serves it. Without the flag the route answers
-  not-found, and an HTTP-level test shows it, as for a seeding endpoint
+  not-found. An HTTP-level test shows that, as for a seeding endpoint
   ([§11.1](#111-end-to-end-coverage)).
-- **Components read semantic tokens.** A color, radius, shadow, or font in a
-  component comes from a named semantic token (`background`, `primary`, `muted`,
-  `border`, `destructive`, and the like), never from a literal value or a raw palette
+- **Components read semantic tokens.** A color, radius, shadow, or font in a component
+  comes from a token named for its use (`background`, `primary`, `muted`, `border`,
+  `destructive`, and the like). It never comes from a literal value or a raw palette
   step. Brand colors enter the system as the values of semantic tokens. Why: a theme
   change or a redesign edits the token definitions and no component.
 - **The author checks the rendered change in four views before review**: 1440px and
-  390px wide, each in light and dark. At each one, no page scrolls sideways, no text
-  is clipped or overlapped, contrast meets WCAG AA, and the focus ring shows on
-  every control. The pull request states that the four were checked and names any
-  defect left for later.
-- **Motion honors `prefers-reduced-motion`.** Under `reduce`, nothing moves, scales,
-  or scrolls by itself; an opacity fade may remain. No content depends on an
-  animation finishing to become visible or usable
-  ([§11.1](#111-end-to-end-coverage) runs the browser suite this way).
-- **Propose directions before building a new visual system.** Before the first
-  visual system of an app, or a redesign of an existing one, the author proposes two
-  or three directions that differ in concept, typography, and color, each as a short
-  written concept, a token sketch, and one representative screen rendered at 1440px.
-  Each direction starts from a different entry of the visual directions menu
-  ([`CODING_STANDARDS.visual-directions.md`](CODING_STANDARDS.visual-directions.md))
-  and names it, and none is drawn from its "Do not propose" entry. The owner may ask
-  for a direction off the menu. Work waits for the owner's pick. Why: the owner gets a
-  real choice only when each direction starts from a different named style. A project whose
-  profiles do not vendor the menu names `visual-directions` in `.standards.json`.
+  390px wide, each in light and dark. In each view:
+  - no page scrolls sideways
+  - no text is clipped or overlapped
+  - contrast meets WCAG AA
+  - the focus ring shows on every control
+
+  The pull request states that the four were checked and names any defect left for
+  later.
+- **Motion honors `prefers-reduced-motion`.** Under `reduce`, nothing moves, scales, or
+  scrolls by itself. An opacity fade may remain. No content depends on an animation
+  finishing to become visible or usable ([§11.1](#111-end-to-end-coverage) runs the
+  browser suite this way).
+- **Propose directions before you build a new visual system.** This applies before an
+  app's first visual system and before a redesign of an existing one.
+  - The author proposes two or three directions that differ in concept, typography, and
+    color. Each is a short written concept, a token sketch, and one representative
+    screen rendered at 1440px.
+  - Each direction starts from a different entry of the visual directions menu
+    ([`CODING_STANDARDS.visual-directions.md`](CODING_STANDARDS.visual-directions.md))
+    and names it. None is drawn from the menu's "Do not propose" entry. The owner may
+    ask for a direction that is not on the menu.
+  - Work waits for the owner's pick.
+  - A project whose profiles do not vendor the menu names `visual-directions` in
+    `.standards.json`.
+
+  Why: the owner gets a real choice only when each direction starts from a different
+  named style.
 
 - **Tokens are shadcn's semantic variables.** The entry CSS defines each value once per
   theme, on `:root` and on `.dark`, in OKLCH, under shadcn's names. An `@theme inline`
@@ -1278,34 +1361,45 @@ sets the direction.
 ### 10.2 Accessibility
 
 **Every page meets WCAG 2.2 Level AA in each theme the app ships, and the test suites
-check it.** Every page means each state of each page a user can reach, at every width
+check it.** "Every page" means each state of each page a user can reach, at every width
 from 320px. Level AAA is not a target.
 
-- **Contrast is measured on the design tokens.** A unit test reads the stylesheet the
-  app ships and measures, in each theme, every token pair the app sets text or a
-  control on: 4.5:1 for text, 3:1 for a control's boundary and its focus indicator. A
-  translucent token is measured laid over the surface under it, as the browser paints
-  it. Each pair in the test names what uses it, and a new pairing of tokens adds a
-  line. Why: a token change that breaks contrast fails before any page opens, and the
-  browser check reports text over a translucent layer as undecided rather than failed.
-- **The browser suite checks every page it reaches.** After every outcome step (a
-  `Then`, or an `And` or `But` under it) and a scenario's last step, each open page is
-  checked against the WCAG 2.2 A and AA rules, in each theme, at its own width and, for
-  a desktop page, at 390px. A page state (route pattern, heading, open dialogs, menus,
-  and alerts) is checked once per test worker. A violation fails the step and names the
-  rule, the element, the route, the theme, the width, and the measured value. The check
-  runs inside the existing suite, and never straight after an action, so a `Then` that
-  must catch a passing state (an alert shown before a redirect) runs first. Why: the
-  scenarios decide what is checked, so a new page is checked by the scenario that
-  specifies it, and each state costs one check.
-- **Exemptions live in one file, each with its reason, and the file only shrinks.** It
-  lists failing token pairs by theme and pair, and page findings by rule, narrowed by
+- **Measure contrast on the design tokens.** A unit test reads the stylesheet the app
+  ships. In each theme, it measures every token pair the app sets text or a control on.
+  - Text needs 4.5:1. A control's boundary and its focus indicator need 3:1.
+  - Measure a translucent token laid over the surface under it, as the browser paints
+    it.
+  - Each pair in the test names what uses it. A new pairing of tokens adds a line.
+
+  Why: a token change that breaks contrast fails before any page opens. The browser
+  check reports text over a translucent layer as undecided, not as failed.
+- **The browser suite checks every page it reaches.**
+  - It checks after every outcome step (a `Then`, or an `And` or `But` under it) and
+    after a scenario's last step.
+  - It checks each open page against the WCAG 2.2 A and AA rules, in each theme, at the
+    page's own width and, for a desktop page, at 390px.
+  - It checks a page state once per test worker. A page state is the route pattern, the
+    heading, and the open dialogs, menus, and alerts.
+  - A violation fails the step. It names the rule, the element, the route, the theme,
+    the width, and the measured value.
+  - The check runs inside the existing suite, and never straight after an action. A
+    `Then` that must catch a passing state (an alert shown before a redirect) therefore
+    runs first.
+
+  Why: the scenarios decide what is checked, so the scenario that specifies a new page
+  also checks it, and each state costs one check.
+- **Keep exemptions in one file, each with its reason. The file only shrinks.** It lists
+  failing token pairs by theme and pair. It lists page findings by rule, narrowed by
   route, element, theme, or measured color. A listed token pair that passes fails the
-  token test, and the change that fixes a page finding deletes its entry.
-- **What a tool cannot check is checked by hand on each change to a page**: keyboard
-  operation and focus order, a visible focus indicator that nothing covers, names that
-  say what each control does, error messages that say how to fix the field, and reflow
-  at 320px. The pull request says the page was walked with the keyboard. Why: an
+  token test. The change that fixes a page finding deletes its entry.
+- **Check by hand what a tool cannot, on each change to a page:**
+  - keyboard operation and focus order
+  - a visible focus indicator that nothing covers
+  - names that say what each control does
+  - error messages that say how to fix the field
+  - reflow at 320px
+
+  The pull request says that someone went through the page with the keyboard. Why: an
   automated checker finds roughly half of the defects a person meets.
 
 | File                                | Holds                                                                     |
@@ -1322,106 +1416,106 @@ The mechanics of both checks are in
 
 ## 11. Testing
 
-- **Test against a disposable, isolated database — never the development
-  database.** Provision and migrate a throwaway database per test session (and per
-  test-runner worker) so suites run in parallel without colliding. Add a guard that
-  throws before any query if the resolved connection string points outside the
-  test-database family, so a run can never touch dev data.
+- **Test against a disposable, isolated database, never the development database.**
+  Provision and migrate a throwaway database per test session, and per test-runner
+  worker, so suites run in parallel without colliding. Add a guard that throws before
+  any query if the resolved connection string points outside the test-database family
+  (the databases your test naming scheme covers). A run can then never touch dev data.
 - **Never mock the database or substitute an in-memory shim** (such as PGLite or
-  SQLite). Run against the same engine you ship on (PostgreSQL), so tests exercise
-  real constraints, types, and transactions.
-- **A run that skips a test tier says so.** A tier that skips because its database or
-  service is not configured prints the tier and the missing setting in the run's
-  summary, so a green run with the database-backed tests skipped never reads as a
-  full pass. CI configures every tier its lane runs and never runs in that mode.
-- **Tests never send a message beyond the test run.** The test setup pins every outbound
-  transport (mail, text messages, webhooks) to its in-process capture or log driver
-  after it loads any environment file, so a file copied from a developer's checkout or a
-  deploy cannot route test mail through a relay. Tests read what was sent from the
-  capture. A browser suite that reads an outside mail catcher pins its host to the
-  loopback interface, whatever the environment files say. Why: test runs that inherited
-  a developer's environment sent hundreds of real messages.
-- **Assert external behavior through a module's exported API**, at the highest
-  existing seam — the service for an aggregate — never private internals or the
-  order of declarations inside a file. A refactor that preserves behavior must not
-  require a test change.
-- **A test must fail when the behavior it names breaks.** A test that would still
-  pass with the code under test deleted, or its result inverted, proves nothing and
+  SQLite). Run against the same engine you ship on (PostgreSQL), so tests exercise real
+  constraints, types, and transactions.
+- **A run that skips a test tier says so.** When a tier skips because its database or
+  service is not configured, the run's summary prints the tier and the missing setting.
+  A green run that skipped the database tests then never looks like a full pass. CI
+  configures every tier its lane runs and never runs in that mode.
+- **Tests never send a message beyond the test run.** The test setup sets every outbound
+  transport (mail, text messages, webhooks) to its in-process capture or log driver. It
+  does this after it loads any environment file, so a file copied from a developer's
+  checkout or a deploy cannot route test mail through a relay. Tests read what was sent
+  from the capture. A browser suite that reads an outside mail catcher sets its host to
+  the loopback interface, whatever the environment files say. Why: test runs that
+  inherited a developer's environment sent hundreds of real messages.
+- **Assert external behavior through a module's exported API**, at the highest level
+  that already has an exported API: for an aggregate, the service. Never assert private
+  internals or the order of declarations inside a file. A refactor that preserves
+  behavior must not require a test change.
+- **A test must fail when the behavior it names breaks.** Suppose you delete the code
+  under test, or invert its result. A test that still passes proves nothing, and it
   still bills a run on every push. Delete it or rewrite it:
-  - a test that asserts what its own mock, stub, or fixture returns;
-  - a test whose expected value is computed by the code under test;
-  - a test of a constant, a type, or a constraint the compiler or the database
-    already enforces;
-  - a test whose only check is that nothing threw, where throwing is not the
-    behavior;
-  - a snapshot that no reviewer reads.
+  - a test that asserts what its own mock, stub, or fixture returns
+  - a test whose expected value is computed by the code under test
+  - a test of a constant, a type, or a constraint the compiler or the database already
+    enforces
+  - a test whose only check is that nothing threw, where throwing is not the behavior
+  - a snapshot that no reviewer reads
 
-  Prove a new test by breaking the code it covers once and watching it fail. A test
-  that repeats another at the same or a faster tier is deleted too.
-- **Time is a parameter, and no test depends on how fast the machine is.** A
-  developer machine can be several times faster than a CI runner, so a test that
-  races the clock passes locally and fails, or flakes, in CI, and each failure bills
-  another run.
-  - Code that decides on time (a rate limiter, a window, a response floor, a deadline, a
-    token expiry, a retry backoff) takes `now`, and a timer where it waits, from its
-    caller's `context`, with the real clock as the default from the shared module of
-    [§8](#8-domain--service-layer-and-validation). Where the stack's linter can, lint
-    fails a direct read (`Date.now()`, an argument-less `new Date()`,
-    `performance.now()`) in service code, outside that module and the edge.
-  - A test never asserts that work took less than a fixed time, never sleeps to let
-    time pass, and never relies on a burst of requests being fast enough to beat a
-    refill or slow enough to span a window. It moves the clock, holds a queue, or
-    asserts order and counts. A unit test may use the test runner's fake timers; a
-    test that drives a built server moves the server's clock through a test-only
-    seam, built like a seeding endpoint ([§11.1](#111-end-to-end-coverage)), and
-    trips a limit by pre-spending it or advancing the clock, never by racing it.
-  - Randomness in a test is seeded, with the seed printed on failure, or drawn from
-    a range no other test uses.
-  - Where code waits (a response floor, a queue deadline, a retry backoff), the
-    repository's clock carries a timer as well as `now`: `{ now(), timer(ms, fn) }`,
-    returning a way to cancel it. The test clock's `advance(ms)` runs, in order, every
-    pending timer it passes. A repository whose code never waits keeps `now` alone.
-  - A service test builds its `context` with one shared helper,
-    `testContext(overrides?)` in the repository's test support folder. It returns a
-    complete `context` with a test clock (`{ now(), advance(ms) }`), a seeded random
-    source, and fake transports that capture what they were sent, on the real test
-    database, so a test names only what it varies
-    (`testContext({ clock: at('2026-01-01') })`).
-  - Work started and not awaited (a mail sent after the response, an audit write)
-    goes through one register a test can drain, so a check that nothing happened
-    waits for everything that could have.
-  - Code that queues or batches has a way to hold and release its work. A test of
-    ordering or of a bound holds the queue until every request is in it, never
-    relying on concurrent requests arriving together.
-  - Where the repository has a throttled test run, the author of a change to a test of a
-    limit, a timeout, a queue, or a clock runs it once before the first push, with as
-    many workers as CI. A gate over several changes does not repeat it.
-- **No test depends on the order tests run in.** Each test builds the state it
-  reads, or a `beforeEach` resets what tests change; a `beforeAll` holds only state
-  that no test changes. The unit and integration runner shuffles test order on every
-  run and prints the seed, so a failure replays with that seed (Vitest
-  `sequence.shuffle`, pytest-randomly, JUnit `MethodOrderer.Random`). A suite that
-  passes only in file order hides tests that read another test's writes.
+  Prove a new test by breaking the code it covers once and watching it fail. Also delete
+  a test that repeats another at the same or a faster tier.
+- **Time is a parameter, and no test depends on how fast the machine is.** A developer
+  machine can be several times faster than a CI runner. A test that races the clock
+  passes locally and fails, or flakes, in CI, and each failure bills another run.
+  - **Pass the time in.** Code that decides on time takes `now`, and a timer where it
+    waits, from its caller's `context`. The real clock is the default, from the shared
+    module of [§8](#8-domain--service-layer-and-validation). Such code includes a rate
+    limiter, a window, a response floor (a minimum response time), a deadline, a token
+    expiry, and a retry backoff. Where the stack's linter can, lint fails a direct read
+    (`Date.now()`, an argument-less `new Date()`, `performance.now()`) in service code,
+    outside that module and the edge.
+  - **Never race the clock.** A test never asserts that work took less than a fixed time
+    and never sleeps to let time pass. It never relies on a burst of requests being fast
+    enough to beat a refill or slow enough to span a window. It moves the clock, holds a
+    queue, or asserts order and counts.
+  - **Move the clock.** A unit test may use the test runner's fake timers. A test that
+    drives a built server moves the server's clock through a test-only entry point,
+    built like a seeding endpoint ([§11.1](#111-end-to-end-coverage)). It trips a limit
+    by spending it in advance or by advancing the clock, never by racing it.
+  - **Seed randomness.** Randomness in a test is seeded, with the seed printed on
+    failure, or drawn from a range no other test uses.
+  - **Add a timer where code waits** (a response floor, a queue deadline, a retry
+    backoff). The repository's clock then carries a timer as well as `now`: `{ now(),
+    timer(ms, fn) }`, returning a way to cancel it. The test clock's `advance(ms)` runs,
+    in order, every pending timer it passes. A repository whose code never waits keeps
+    `now` alone.
+  - **Build a service test's `context` with one shared helper**,
+    `testContext(overrides?)`, in the repository's test support folder. It returns a
+    complete `context`: a test clock (`{ now(), advance(ms) }`), a seeded random source,
+    and fake transports that capture what they were sent, on the real test database. A
+    test then names only what it varies (`testContext({ clock: at('2026-01-01') })`).
+  - **Register work that is started and not awaited** (a mail sent after the response,
+    an audit write). It goes through one register a test can drain, so a check that
+    nothing happened waits for everything that could have.
+  - **Let a test hold a queue.** Code that queues or batches has a way to hold and
+    release its work. A test of ordering or of a bound holds the queue until every
+    request is in it. It never relies on concurrent requests arriving together.
+  - **Run the throttled test run once,** where the repository has one. The author of a
+    change to a test of a limit, a timeout, a queue, or a clock runs it before the first
+    push, with as many workers as CI. A gate over several changes does not repeat it.
+- **No test depends on the order tests run in.** Each test builds the state it reads, or
+  a `beforeEach` resets what tests change. A `beforeAll` holds only state that no test
+  changes. The unit and integration runner shuffles test order on every run and prints
+  the seed, so a failure replays with that seed (Vitest `sequence.shuffle`,
+  pytest-randomly, JUnit `MethodOrderer.Random`). Why: a suite that passes only in file
+  order hides tests that read another test's writes.
 - **Isolate parallel work without hardcoding.** Derive the test-database name and the
   port of each app server, dev or test, deterministically from the worktree's identity
-  (for example, a hash of its path), so many worktrees or checkouts run at once. Never
-  hardcode a port or pass `--port`, and never point a test at the dev database. On a
-  Linux runner, keep every port a test binds below 32768, or reserve the band before
-  anything boots.
-  - A taken port, how a worktree records and keeps its port, and how the prune tells a
-    finished worktree from a live one: the [`test-harness`
-    reference](CODING_STANDARDS.test-harness.md).
-- **Test databases are reclaimable, and their number is bounded.** Every database a
-  worktree or a worker creates is named by one documented scheme that a script can
-  parse back to its owner, with the app prefix, the worktree's identity, and the
-  worker index in fixed positions (for example `<app>_test[_e2e]_<worktree>[_w<N>]`).
-  A one-off database for a gate or an investigation takes a name in the same scheme,
-  never a hand-made one.
-  - The test setup prunes every family whose worktree is gone, or is clean with its work
-    merged into the trunk. A database with live connections is never dropped.
+  (for example, a hash of its path). Many worktrees or checkouts can then run at once.
+  - Never hardcode a port or pass `--port`, and never point a test at the dev database.
+  - On a Linux runner, keep every port a test binds below 32768, or reserve the band
+    before anything boots.
+  - The [`test-harness` reference](CODING_STANDARDS.test-harness.md) covers a taken
+    port, how a worktree records and keeps its port, and how the prune tells a finished
+    worktree from a live one.
+- **Make test databases easy to delete, and limit their number.** One documented scheme
+  names every database a worktree or a worker creates, and a script can parse the name
+  back to its owner. The app prefix, the worktree's identity, and the worker index are
+  in fixed positions (for example `<app>_test[_e2e]_<worktree>[_w<N>]`). A one-off
+  database for a gate or an investigation takes a name in the same scheme, never a
+  hand-made one.
+  - The test setup prunes (deletes) every family whose worktree is gone, or is clean
+    with its work merged into the trunk. Never drop a database with live connections.
   - Cap the test runner's workers explicitly, at eight or fewer, never the runner's
-    CPU-based default. Each worker multiplies the databases a worktree leaves behind
-    and the connections the server holds, and the default on a many-core machine
+    CPU-based default. Why: the worker count multiplies the databases a worktree leaves
+    behind and the connections the server holds. On a many-core machine the default
     reaches dozens of both.
 
 - **Set the worker cap** as Vitest's `maxWorkers` and Playwright's `workers`. How the
@@ -1438,116 +1532,132 @@ The mechanics of both checks are in
 
 ### 11.1 End-to-end coverage
 
-**Every distinct behavior a user can observe is specified in a Gherkin `.feature` file
-and exercised end to end through the interface the user touches.** A behavior is
+**Specify every distinct behavior a user can observe in a Gherkin `.feature` file, and
+exercise it end to end through the interface the user touches.** A behavior is
 user-observable when a user can see it or cause it through the running app: a page or
 flow, a validation message, an error or empty state, a permission denial, a redirect, an
-email or file the app sends, a command's output and exit status. Which behaviors are
-distinct is the rule "One scenario per distinct thing a user sees" below.
+email or file the app sends, a command's output and exit status. The rule "One scenario
+per distinct thing a user sees" below says which behaviors are distinct.
 
-- **A web UI is exercised in a real browser through playwright-bdd.**
-- **A command-line tool is exercised by running its built binary**, with the runner
-  the stack rules name.
+- **Exercise a web UI in a real browser through playwright-bdd.**
+- **Exercise a command-line tool by running its built binary**, with the runner the
+  stack rules name.
 - **A component with no interface of its own** (an internal service, a worker, a
-  library) reaches users through an app, so that app's scenarios cover what users
-  can observe. The component's own tests follow its stack rules.
+  library) reaches users through an app. That app's scenarios cover what users can
+  observe. The component's own tests follow its stack rules.
 
 **A change is complete only when each distinct behavior it touches is in a feature file
-and the scenario passes.** Unit tests, integration tests, and a manual check do not meet
-this bar on their own. In the same change set, a new feature adds scenarios, a change
-edits them, a removal deletes them, and a fix for a bug a user can hit adds or corrects
-one that fails before the fix. A refactor leaves them as they are.
+and the scenario passes.** Unit tests, integration tests, and a manual check are not
+enough on their own. Update the scenarios in the same change set:
 
-**The full suite passes before a change merges**, because a change can break a scenario
-in another feature. [§12.1](#121-continuous-integration-and-deploys) says which run does
-it. While working, the author runs the scenarios the change touches.
+| The change | The scenarios |
+| --- | --- |
+| adds behavior | add them |
+| changes behavior | edit them |
+| removes behavior | delete them |
+| fixes a bug a user can hit | add or correct one that fails before the fix |
+| refactors | leave them as they are |
+
+**The full suite passes before a change merges**, or at promotion where
+[§12.1](#121-continuous-integration-and-deploys) allows it. Why: a change can break a
+scenario in another feature. §12.1 says which run does it. While working, the author
+runs the scenarios the change touches.
 
 **One scenario per distinct thing a user sees; variations go in a faster test.** A
-behavior earns its own scenario when it is a distinct screen or flow, a different
-sentence or state shown to the user, or something only the running interface can show (a
-leave-page prompt, drag and drop, a dialog, the layout at phone width, a route that
-bypasses the usual middleware). A role or an input that shows the same sentence does not
-earn one: a case that differs from an existing scenario only by input, role, cause, or
-boundary value is proven by a unit or integration test instead, and that test asserts
-the sentence or state the user would see, never only an error code. Ten refusals that
-end on one message need one scenario and ten faster tests.
+behavior needs its own scenario when it is one of these:
 
-- **A scenario that never opens the interface is in the wrong suite.** A check made
-  only by calling an endpoint belongs with the HTTP or integration tests.
-- **Before adding a scenario, look for the one it repeats.** Shared machinery (the
-  error page, the sign-in redirect, the session-expiry handler, a rate limit) is
-  specified once per distinct surface that shows it, however many features reach it.
-- **A `Then` step must fail when the feature is removed.** A step that asserts only
-  that something is absent first asserts that the right page is on screen, and a step
-  compares against the words as written, never against the constant the app renders.
+- a distinct screen or flow
+- a different sentence or state shown to the user
+- something only the running interface can show (a leave-page prompt, drag and drop, a
+  dialog, the layout at phone width, a route that bypasses the usual middleware)
+
+A role or an input that shows the same sentence does not need one. When a case differs
+from an existing scenario only by input, role, cause, or boundary value, prove it with a
+unit or integration test instead. That test asserts the sentence or state the user would
+see, never only an error code. For example, ten refusals that end on one message need
+one scenario and ten faster tests.
+
+- **A scenario that never opens the interface is in the wrong suite.** A check made only
+  by calling an endpoint belongs with the HTTP or integration tests.
+- **Before you add a scenario, look for the one it repeats.** Several features can share
+  one mechanism: the error page, the sign-in redirect, the session-expiry handler, a
+  rate limit. Specify it once per distinct surface that shows it, however many features
+  reach it.
+- **A `Then` step must fail when the feature is removed.** A step that asserts only that
+  something is absent first asserts that the right page is on screen. A step compares
+  against the words as written, never against the constant the app renders.
 - **A step waits for the response its action causes, never for the network to go
-  quiet.** A step that must wait on the server arms a wait for that response (by its
-  path and method) before the action that causes it, or waits for what the page shows
-  once the response has landed. Waiting for network quiet or for a fixed pause is
-  banned, and lint fails it in step code. Why: a long-lived request makes the step time
-  out, and a read that moves lets it pass on nothing.
+  quiet.** A step that must wait on the server does one of two things. It starts waiting
+  for that response (by its path and method) before the action that causes it, or it
+  waits for what the page shows once the response has landed. Never wait for network
+  quiet or for a fixed pause. Lint fails both in step code. Why: a long-lived request
+  makes the step time out, and a read that moves lets the step pass without testing
+  anything.
 
 **`@smoke` marks the scenarios that run on every push.** Tag the few scenarios that
-prove each main journey works from start to finish: one per journey, on its
-successful path. The tagged set finishes in two minutes on one runner.
+prove each main journey works from start to finish: one per journey, on its successful
+path. The tagged set finishes in two minutes on one runner.
 
 **A scenario spends its time on the behavior it names.**
 
-- **A `Given` step puts state in place through the app's own services**, called by a
-  step helper or a test-only endpoint, never by clicking through the interface. Signing
-  up, creating an account, or creating a record through the interface belongs in the
-  `When` steps of the one feature that specifies that flow.
-- **A scenario that starts signed in reuses a saved session** where the runner
-  supports one, and signs in through the interface only in the features that specify
-  signing in.
-- **A `Then` step still asserts through the interface.** Seeding changes how a
-  scenario reaches its starting state and nothing about what it must observe.
-- **A seeding endpoint is test-only and proves it.** Each one sits behind one shared
-  guard that requires both a flag no deployed environment sets and a database whose
-  name is in the test family, creates state by calling the app's own services so
-  audit records and tenant scoping hold, and has an HTTP-level test showing it answers
-  not-found without the flag. An endpoint that signs a user in still checks their
-  credentials.
-- **Scenarios run in parallel once the suite takes more than five minutes on one
-  worker.** Each worker gets its own throwaway database and its own app process, so
-  in-memory state (rate-limit counters, captured mail, a test clock) is isolated with
-  the data. A suite that shares one server and one database is serial by construction,
+- **A `Given` step puts state in place through the app's own services.** A step helper
+  or a test-only endpoint calls them. Never click through the interface to do it.
+  Signing up, creating an account, or creating a record through the interface belongs in
+  the `When` steps of the one feature that specifies that flow.
+- **A scenario that starts signed in reuses a saved session** where the runner supports
+  one. It signs in through the interface only in the features that specify signing in.
+- **A `Then` step still asserts through the interface.** Seeding changes how a scenario
+  reaches its starting state. It does not change what the scenario must observe.
+- **A seeding endpoint is test-only and proves it.**
+  - Each one is behind one shared guard. The guard requires both a flag that no deployed
+    environment sets and a database whose name is in the test family.
+  - It creates state by calling the app's own services, so audit records and tenant
+    scoping still apply.
+  - It has an HTTP-level test showing that it answers not-found without the flag.
+  - An endpoint that signs a user in still checks their credentials.
+- **Run scenarios in parallel once the suite takes more than five minutes on one
+  worker.** Each worker gets its own throwaway database and its own app process.
+  In-memory state (rate-limit counters, captured mail, a test clock) is then isolated
+  with the data. A suite that shares one server and one database can only run serially,
   and its cost grows with every scenario.
-- **A browser suite runs with reduced motion, and the app honors it.** A runner waits
-  for an element to stop moving before it acts, so an entrance animation is paid for on
-  every step. Content that is invisible until a script runs is a defect in its own
-  right: render it visible and animate with the stylesheet.
-- **Measure before optimizing.** Time one scenario's phases (waiting on the page,
-  setup, the steps themselves, reset) before changing the harness. The largest cost is
+- **Run a browser suite with reduced motion, and make the app honor it.** A runner waits
+  for an element to stop moving before it acts, so every step waits for an entrance
+  animation. Content that is invisible until a script runs is itself a defect: render it
+  visible and animate it with the stylesheet.
+- **Measure before you optimize.** Time one scenario's phases (waiting on the page,
+  setup, the steps themselves, reset) before you change the harness. The largest cost is
   rarely the suspected one.
 
 **A skipped scenario covers nothing.** A scenario tagged `@skip` or `@fixme`, or one
-with an undefined step, does not count as coverage. A change that skips a scenario
-to get the suite green is incomplete. Configure the runner so an undefined step fails
+with an undefined step, does not count as coverage. A change that skips a scenario to
+get the suite green is incomplete. Configure the runner so that an undefined step fails
 the run.
 
-**`@pending` marks a scenario written ahead of its code.** A scenario for behavior
-the app does not have yet may sit in a feature file tagged `@pending`. Exclude the
-tag where the runner selects scenarios, so its undefined steps do not fail the run.
-A `@pending` scenario is a specification and counts as coverage for nothing. The
-change that builds the behavior removes the tag, and that change is complete only
-when the scenario runs and passes. A scenario for behavior the app already ships
-never carries `@pending`, and no other tag may exclude a scenario from the full run.
+**`@pending` marks a scenario written ahead of its code.** A scenario for behavior the
+app does not have yet may be in a feature file, tagged `@pending`.
+
+- Exclude the tag where the runner selects scenarios, so its undefined steps do not fail
+  the run.
+- A `@pending` scenario is a specification and counts as coverage for nothing.
+- The change that builds the behavior removes the tag. That change is complete only when
+  the scenario runs and passes.
+- A scenario for behavior the app already ships never carries `@pending`.
+- No other tag may exclude a scenario from the full run.
 
 **Write steps in the domain's language, at the level of user intent.** A step states
-what the user does and sees in the glossary's vocabulary: `When the Operator places an
+what the user does and sees, in the glossary's vocabulary: `When the Operator places an
 order for 3 widgets`, never `When I click "#submit"`. Selectors, URLs, and waits belong
-in the step definitions, so a UI redesign changes the step definitions and leaves the
-feature file as written. Use a `Scenario Outline` when each variation shows the user a
-different sentence, such as a different message per role.
+in the step definitions, so a UI redesign changes those and leaves the feature file as
+written. Use a `Scenario Outline` when each variation shows the user a different
+sentence, such as a different message per role.
 
-**Run scenarios one at a time when they share global state**, such as one database, and
-mark every record a scenario creates so a teardown step can sweep it.
+**Run scenarios one at a time when they share global state**, such as one database. Mark
+every record a scenario creates, so a teardown step can find and delete it.
 
-Why: a feature file states what the app does in words a user and a reviewer can
-check, and a passing scenario shows the app doing it with every layer wired
-together. Making both part of done means the specification is updated in the same
-change as the code it describes.
+Why: a feature file states what the app does in words a user and a reviewer can check. A
+passing scenario shows the app doing it with every layer wired together. Making both
+part of done means the specification changes in the same change as the code it
+describes.
 
 playwright-bdd compiles the feature files into Playwright specs with `bddgen`.
 
@@ -1586,22 +1696,24 @@ playwright-bdd compiles the feature files into Playwright specs with `bddgen`.
 
 ## 12. Version control and workflow
 
-- **One package manager per language, used consistently.** The stack rules below
-  name it. Don't mix in another, whose lockfile and install behavior diverge.
-- **Work on a feature branch; only the production merge needs a human.** An
-  automated contributor may commit and push to its own feature branch without being
-  asked. Merging into the **production-aligned branch** of an externally deployed app
-  requires explicit human approval that names that branch. The production-aligned
-  branch is the one whose every push deploys production: `prod` where the app runs
-  `main` as its trunk and `prod` as its release branch, or the default branch itself
-  where that branch deploys production. Every other merge needs no approval: into a
-  branch that does not deploy production, in an app that runs only locally, or one
-  that stays in a local checkout. A request to merge that names no branch means a
-  non-production target. Never commit directly to the default branch or the
-  production-aligned branch.
-- **Never bypass hooks** (`--no-verify`), and never rewrite already-shared history:
-  no amend, rebase, or force-push on the default branch, the production-aligned
-  branch, or a branch someone else is building on.
+- **Use one package manager per language, everywhere.** The stack rules below name it.
+  Do not mix in another. Its lockfile and install behavior would differ.
+- **Work on a feature branch. Only the production merge needs a human.**
+  - An automated contributor may commit and push to its own feature branch without being
+    asked.
+  - Merging into the **production-aligned branch** of an externally deployed app
+    requires explicit human approval that names that branch. The production-aligned
+    branch is the one whose every push deploys production. It is `prod` where the app
+    runs `main` as its trunk and `prod` as its release branch. It is the default branch
+    where that branch itself deploys production.
+  - Every other merge needs no approval: into a branch that does not deploy production,
+    in an app that runs only locally, or one that stays in a local checkout.
+  - A request to merge that names no branch means a non-production target.
+  - Never commit directly to the default branch or the production-aligned branch.
+- **Never bypass hooks** (`--no-verify`).
+- **Never rewrite history that is already shared.** Do not amend, rebase, or force-push
+  on the default branch, the production-aligned branch, or a branch someone else is
+  building on.
 - **A kept deviation blocks the merge when compliant code exists**, unless the owner's
   recorded decision settles it ([§5.3](#53-comments)). Why: the compliant version costs
   least in the change that needs it.
@@ -1610,14 +1722,14 @@ playwright-bdd compiles the feature files into Playwright specs with `bddgen`.
 
 ### 12.1 Continuous integration and deploys
 
-CI checks a change before it merges; the deploy pipeline ships the branch that
-deploys. Keep the two apart: a pull-request check never deploys and never reads a
-secret, and a deploy runs only from the branch that deploys it.
+CI checks a change before it merges. The deploy pipeline ships the branch that deploys.
+Keep the two apart: a pull-request check never deploys and never reads a secret, and a
+deploy runs only from the branch that deploys it.
 
 Open the [`ci` reference](CODING_STANDARDS.ci.md) when a change adds, splits, names, or
 reorders a CI job, or touches a label, an area, a shard, or a cache.
 
-**Each trigger runs a fixed lane.**
+**Each trigger runs a fixed lane** (a fixed set of steps).
 
 | Trigger                                   | Runs                                                                                                                                                         | Wall time | A failure blocks            |
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------- | --------------------------- |
@@ -1628,140 +1740,157 @@ reorders a CI job, or touches a label, an area, a shard, or a cache.
 | a push to a deploying branch              | build, migrate, deploy, then a smoke check of the deployed app                                                                                               | 10 min    | the rest of that deploy     |
 | a schedule on the trunk, nightly by default² | the full `test:e2e`, report-only measurements such as coverage and slow suites, and a dry run of the deploy path that publishes nothing                                              | no limit  | the next release, while red |
 
-¹ An opt-in variant; see the rule below.
+¹ A variant a repository may choose; see the rule below.
 
 ² Weekly where the repository records why; see "Size the scheduled runs" below.
 
-- **One required check.** The pull-request workflow's required check comes from one
-  job that passes only when every check its run needed passed, and branch protection
-  requires that check alone. Adding, splitting, or sharding jobs then leaves the
-  protection rules as they are. The lanes below depend on that protection: without it
-  a pull request can merge on its push run alone, so the change that adopts the lanes
-  also turns it on.
-- **The push lane is one job by default.** Each job repeats its setup and, on GitHub, bills
-  a whole minute. Each check is a named step that an earlier failure does not stop.
-  - **A repository may give the browser step a job of its own** on pull requests into the
-    trunk, as a trial it records in its CI notes and measures before and after. It goes
-    back to one job if the split saves less than about two minutes on a usual pull
-    request.
-  - **Under the trial, a last job that always runs reports the required check.** It fails
-    when either job fails, is cancelled, or is skipped when the change needed it. A
-    skipped job never carries the required check's name, because GitHub counts a skipped
-    required job as passed. Where only the full run reports the required check (the
-    next rule), the last job of a push run reports the push run's own name.
+- **Require one check.** One job reports the pull-request workflow's required check. It
+  passes only when every check its run needed passed. Branch protection requires that
+  check alone. You can then add, split, or shard jobs and leave the protection rules as
+  they are. The lanes below depend on that protection, because without it a pull request
+  can merge on its push run alone. The change that adopts the lanes therefore also turns
+  the protection on.
+- **The push lane is one job by default.** Each job repeats its setup and, on GitHub,
+  bills a whole minute. Each check is a named step that an earlier failure does not
+  stop.
+  - **A repository may give the browser step a job of its own** on pull requests into
+    the trunk. This is a trial. Record it in the repository's CI notes, and measure
+    before and after. Go back to one job if the split saves less than about two minutes
+    on a usual pull request.
+  - **Under the trial, a last job that always runs reports the required check.** It
+    fails when either job fails, is cancelled, or is skipped when the change needed it.
+    A skipped job never carries the required check's name, because GitHub counts a
+    skipped required job as passed. Where only the full run reports the required check
+    (the next rule), the last job of a push run reports the push run's own name.
 - **The full suite runs once per merge**, except where the trunk deploys nothing to
-  users (the next rule). A pull request is marked ready to merge by entering the merge
-  queue where the CI service has one, and by a label or a manual trigger where it does
-  not. The mark starts the full `test:e2e` on the head commit. Only the full run, and a
-  change to documentation alone, reports the required check. A push run of a code change
-  reports another name (such as `push-ok`), so a red check always means something
-  failed. Where the lane is one job, name it by an expression rather than splitting it
-  in two: a required job that is skipped counts as passing. Mark a pull request when its
-  review is done, no further commit is planned, and the push run has passed on its head
-  commit, because a mark cancels a push run still in progress. An automated contributor
-  never marks its own pull request: whoever reviews it marks it. Where the full suite
-  runs faster on a developer machine than in CI, run it there before marking, so the CI
-  run confirms a result instead of finding a failure. While the mark is on, every push
-  runs the full suite, so remove the mark before pushing more. A pull request that
-  changes documentation alone needs no mark.
+  users (the next rule).
+  - **The mark.** A pull request is marked ready to merge by entering the merge queue,
+    where the CI service has one. Where it does not, a label or a manual trigger is the
+    mark. The mark starts the full `test:e2e` on the head commit.
+  - **The names.** Only the full run, and a change to documentation alone, reports the
+    required check. A push run of a code change reports another name (such as
+    `push-ok`), so a red check always means something failed. Where the lane is one job,
+    name it by an expression. Do not split it in two: a required job that is skipped
+    counts as passing.
+  - **When to mark.** Mark a pull request when its review is done, no further commit is
+    planned, and the push run has passed on its head commit. Why: a mark cancels a push
+    run still in progress.
+  - **Who marks.** An automated contributor never marks its own pull request. Whoever
+    reviews it marks it.
+  - **Before marking.** Where the full suite runs faster on a developer machine than in
+    CI, run it there before you mark. The CI run then confirms a result instead of
+    finding a failure.
+  - **While the mark is on.** Every push runs the full suite, so remove the mark before
+    you push more.
+  - A pull request that changes documentation alone needs no mark.
 - **Where the trunk deploys nothing to users, the full suite runs at promotion.** Such a
   repository may run the full `test:e2e` on the promotion pull request into a deploying
-  branch (`beta`, `prod`) instead of once per merge: a merge into the trunk breaks no
-  user, and the promotion run catches the break before it ships. Under this variant:
-  - **A pull request into the trunk needs no ready-to-merge mark.** Its push run
-    reports the required check.
-  - **The push run into the trunk tests what the change touches:** the unit and
-    integration tests related to the changed files, chosen by the test runner's own
-    related or changed mode through its import graph; the `@smoke` scenarios; and the
-    scenarios of the features the change touches, through a mapping the repository
-    keeps from source paths to feature files.
+  branch (`beta`, `prod`) instead of once per merge. Why: a merge into the trunk breaks
+  no user, and the promotion run catches the break before it ships. Under this variant:
+  - **A pull request into the trunk needs no ready-to-merge mark.** Its push run reports
+    the required check.
+  - **The push run into the trunk tests what the change touches:**
+    - the unit and integration tests related to the changed files, chosen by the test
+      runner's own related or changed mode through its import graph
+    - the `@smoke` scenarios
+    - the scenarios of the features the change touches, through a mapping the repository
+      keeps from source paths to feature files
   - **An end-to-end change the mapping cannot place runs the `@smoke` scenarios.** A
     shared module, a dependency file, the schema, or a migration names no feature, so
     the push run runs `@smoke` alone, never the full suite. The promotion and scheduled
     full runs catch what `@smoke` misses.
-  - **A change to shared UI also runs the layout checks.** A change to the app's shell,
-    the UI primitives, the global stylesheet and theme, or the root and layout routes
-    adds the suite's layout checks (phone width, each theme, the shell) to `@smoke`, and
-    the repository lists those paths beside its mapping. Why: every page renders through
-    them, and a shell change once broke the layout while every push stayed green.
-  - **The unit and integration tier falls back to the whole tier.** A changed file
-    the import graph cannot scope, such as a dependency file, the schema, a migration,
-    or a service the tests call, runs every test of that tier, which is cheap without
-    coverage. A change to the pull-request CI's own configuration runs every lane, so
-    it tests itself.
-  - **Gates that need the whole suite's output run on the promotion pull request and
-    the scheduled full run, never on the push run.**
-  - **Promote on a cadence, and run the scheduled full run whenever the trunk has new
-    commits.** A red promotion then points at the few merges since the last green
-    run. A self-hosted pool that bills no minutes removes the cost reason for a
+  - **A change to shared UI also runs the layout checks.** Shared UI is the app's shell,
+    the UI primitives, the global stylesheet and theme, and the root and layout routes.
+    A change to any of them adds the suite's layout checks (phone width, each theme, the
+    shell) to `@smoke`. The repository lists those paths beside its mapping. Why: every
+    page renders through them, and a shell change once broke the layout while every push
+    stayed green.
+  - **The unit and integration tier falls back to the whole tier.** A changed file the
+    import graph cannot scope, such as a dependency file, the schema, a migration, or a
+    service the tests call, runs every test of that tier. That is cheap without
+    coverage. A change to the pull-request CI's own configuration runs every lane, so it
+    tests itself.
+  - **Gates that need the whole suite's output run on the promotion pull request and the
+    scheduled full run, never on the push run.**
+  - **Promote at regular intervals, and run the scheduled full run whenever the trunk
+    has new commits.** A red promotion then points at the few merges since the last
+    green run. A self-hosted pool that bills no minutes removes the cost reason for a
     weekly run.
 - **A label other than the mark starts nothing and cancels nothing.** Its run skips
   every job and has a concurrency group of its own.
-- **Decide what runs inside the workflow, never with a trigger's path filter.** A
-  required check whose workflow a path filter never starts waits forever. A first job
-  compares the change with its base, and later jobs skip by condition, which counts as
-  passing. A change to documentation alone (Markdown files, the docs folder, and the
-  vendored standard's version stamp, so a standards sync takes this lane) skips the
-  `@smoke` scenarios and `test:e2e`; any other change runs them. Where the app serves
-  those files to its users, they are not documentation for this rule.
+- **Decide what runs inside the workflow, never with a trigger's path filter.** If a
+  path filter never starts the workflow of a required check, that check waits forever. A
+  first job compares the change with its base. Later jobs skip by condition, which
+  counts as passing.
+  - A change to documentation alone skips the `@smoke` scenarios and `test:e2e`. Any
+    other change runs them.
+  - Documentation is Markdown files, the docs folder, and the vendored standard's
+    version stamp, so a standards sync that changes text alone takes this lane. A sync
+    that changes the `standards/` folder or `scripts/standards-sync.mjs` is a code
+    change and runs the full gate. Files the app serves to its users are not
+    documentation for this rule.
 - **A change the app's suite cannot see skips it.** The first job outputs the areas the
-  change touches, and each later job runs when its area is touched. A repository may
-  list further areas in its CI notes, each with its paths and the reason the app suite
-  cannot see a change to them. The [`ci` reference](CODING_STANDARDS.ci.md) has the
-  table for infrastructure, CI configuration, a separate service, and tests alone.
-
-  A path no listed area claims is application code, and so is a dependency file (the
-  lockfile, the package manifest, a Dockerfile, a migration, an environment example).
-  A change spanning areas runs the union. A repository with no list keeps the two
-  classes above. The scheduled full run and the release pull request ignore areas
-  and run everything, so a wrong list shows within a week. A service change never
-  narrows to the scenarios thought to call it: that hand-kept map goes stale silently.
-- **A push that changes nothing the app ships does not deploy.** The deploy trigger on
-  a deploying branch excludes the same documentation files, plus the pull-request CI's
-  own configuration, so a documentation change or a standards sync builds and deploys
-  nothing. A path filter is right here, because no required check waits on a deploy
-  trigger. A release tag always deploys. A push that also changes shipped code deploys
-  as usual.
+  change touches, and each later job runs when its area is touched.
+  - A repository may list further areas in its CI notes, each with its paths and the
+    reason the app suite cannot see a change to them. The [`ci`
+    reference](CODING_STANDARDS.ci.md) has the table for infrastructure, CI
+    configuration, a separate service, and tests alone.
+  - A path no listed area claims is application code. So is a dependency file (the
+    lockfile, the package manifest, a Dockerfile, a migration, an environment example).
+  - A change that spans areas runs the checks of all of them.
+  - A repository with no list keeps the two classes above.
+  - The scheduled full run and the release pull request ignore areas and run everything,
+    so a wrong list shows within a day, or within a week on a weekly schedule.
+  - A service change never narrows to the scenarios thought to call it. That map is kept
+    by hand and goes out of date without warning.
+- **A push that changes nothing the app ships does not deploy.** The deploy trigger on a
+  deploying branch excludes the same documentation files, plus the pull-request CI's own
+  configuration. A documentation change or a text-only standards sync then builds and
+  deploys nothing. A path filter is right here, because no required check waits on a
+  deploy trigger. A release tag always deploys. A push that also changes shipped code
+  deploys as usual.
 - **Report-only work never runs on a pull request.** A coverage report, or any other
   measurement that cannot fail the check, runs on the schedule.
 - **Meet the time budget with parallel jobs, never by dropping a check.** Shard
-  `test:e2e` across runners when one runner overruns, and cancel a pull request's run
-  in progress when a new commit arrives.
+  `test:e2e` across runners when one runner overruns. Cancel a pull request's run in
+  progress when a new commit arrives.
 - **Fill the dependency caches from the trunk.** Where the CI service scopes caches by
   branch, as GitHub does, a cache saved by a pull-request run serves only that pull
-  request, so a trunk workflow fills the caches when what their keys hash changes.
+  request. A trunk workflow therefore fills the caches when what their keys hash
+  changes.
 - **Size the scheduled runs to their cost.** The full run and the deploy-path run are
-  nightly by default, and a scheduled run skips when the trunk has no new commit since the
-  last one. A repository may run them weekly if it records why in its CI notes, with the
-  figures when the reason is cost (a nightly full run that would rival the month's
+  nightly by default. A scheduled run skips when the trunk has no new commit since the
+  last one. A repository may run them weekly if it records why in its CI notes. When the
+  reason is cost, include the figures (a nightly full run that would rival the month's
   pull-request checks).
 - **Know what a run costs.** Shards shorten the wait and bill the same total, plus each
-  shard's own setup. Record the billed minutes of one push run and one full run in the
-  repository's CI notes, and measure again when the suite has grown by half. Push a
-  branch when its commits are ready to be checked, not after each commit: every push
-  bills a run, and a run the next push cancels still bills the minutes it used. Batch
-  related changes into one pull request, since every merge bills a push run and a full
-  run: a note about a change (a handoff, an ADR amendment, a roadmap line) goes in the
-  pull request it describes, never in a follow-up of its own.
-- **Test thoroughly before the push, and keep CI light and independent.** The local
-  gate is the thorough run, because a developer machine is usually faster and answers
-  sooner. CI proves the change on a clean machine that no contributor, human or agent,
-  can skip or vouch for, so a quick check that runs in both places is intended.
-  - Match the local gate to CI in what changes a result: the runtime version, where
-    the database runs, and which environment variables are set. When CI finds a fault
-    the local gate could not show, close that difference too.
+  shard's own setup.
+  - Record the billed minutes of one push run and one full run in the repository's CI
+    notes. Measure again when the suite has grown by half.
+  - Push a branch when its commits are ready to be checked, not after each commit. Every
+    push bills a run, and a run the next push cancels still bills the minutes it used.
+  - Batch related changes into one pull request, since every merge bills a push run and
+    a full run. A note about a change (a handoff, an ADR amendment, a roadmap line) goes
+    in the pull request it describes, never in a follow-up of its own.
+- **Test thoroughly before the push, and keep CI light and independent.** The local gate
+  is the thorough run, because a developer machine is usually faster and answers sooner.
+  CI proves the change on a clean machine that no contributor, human or agent, can skip
+  or vouch for. A quick check that runs in both places is therefore intended.
+  - Match the local gate to CI in what changes a result: the runtime version, where the
+    database runs, and which environment variables are set. When CI finds a fault the
+    local gate could not show, close that difference too.
   - Record how long each part of the local gate takes and what it finds. Drop a part
     only when it is slow and finds nothing.
-- **Pin what CI runs.** Pin a runner image to a version, and every action or task to
-  its full commit SHA, the CI service's own included. Read tool versions from files in
-  the repository (the package manager field, a version file) that CI and a developer
-  machine both use.
+- **Pin what CI runs.** Pin a runner image to a version. Pin every action or task to its
+  full commit SHA, the CI service's own included. Read tool versions from files in the
+  repository (the package manager field, a version file) that CI and a developer machine
+  both use.
 - **CI may retry a failed scenario once and report it as flaky.** A local run fails on
   the first failure, and a retry never skips a scenario
   ([§11.1](#111-end-to-end-coverage)).
 
 **CI holds no secrets.** A pull-request check runs the code of whatever branch opened
-it, so any secret that check can read is readable from every branch.
+it, so every branch can read any secret that check can read.
 
 - **Store no secret in the CI that runs pull-request checks, and pass it none.** Tests
   run on fake credentials written into the configuration and a throwaway database (a
@@ -1769,8 +1898,8 @@ it, so any secret that check can read is readable from every branch.
   pipeline.
 - **Give the CI token read access only.** A job that needs more asks for it in its own
   configuration.
-- **Scan every pull request's commits for secrets.** A finding fails the check, and a
-  known false positive goes in the scanner's ignore file with a comment saying why.
+- **Scan every pull request's commits for secrets.** A finding fails the check. A known
+  false positive goes in the scanner's ignore file with a comment saying why.
 
 **A deploy secret opens only for the branch that deploys.**
 
@@ -1778,12 +1907,12 @@ it, so any secret that check can read is readable from every branch.
   group, a secure file, a service connection, or an environment. A plain pipeline
   variable cannot carry one, so it never holds a secret.
 - **Give each store a branch check naming the one ref allowed to read it**, the
-  production-aligned branch for a production secret, and authorize the store for its
-  own pipeline only. The check lives on the store, so a branch that edits the pipeline
-  file still cannot read it.
-- **Add a step that reads a protected store only to runs of the allowed branch, when
-  the pipeline compiles.** A runtime condition leaves the reference in place, and the
-  check then fails every other run.
+  production-aligned branch for a production secret. Authorize the store for its own
+  pipeline only. The check is on the store, so a branch that edits the pipeline file
+  still cannot read it.
+- **Add a step that reads a protected store only to runs of the allowed branch, when the
+  pipeline compiles.** A runtime condition leaves the reference in place, and the check
+  then fails every other run.
 - **Prefer short-lived credentials:** workload identity federation for a cloud deploy
   and an app installation token for repository access. Neither CI nor the deploy
   pipeline holds a personal access token.
@@ -1793,11 +1922,11 @@ it, so any secret that check can read is readable from every branch.
 - **Rotate a secret that anything outside its boundary could have read,** even with no
   sign that it did.
 
-**Every deploy ends in a smoke check, and the deploy path runs on the schedule.** After the
-deploy, request the app and one endpoint that reaches its backend, allow for warm-up,
-and fail the run on anything but success. The scheduled run makes the same builds and
-packages a deploy makes and publishes nothing, so a broken deploy path shows within a day
-of the change that broke it, or within a week on a weekly schedule.
+**Every deploy ends in a smoke check, and the deploy path runs on the schedule.** After
+the deploy, request the app and one endpoint that reaches its backend, allow for
+warm-up, and fail the run on anything but success. The scheduled run makes the same
+builds and packages a deploy makes and publishes nothing. A broken deploy path then
+shows within a day of the change that broke it, or within a week on a weekly schedule.
 
 - **CI's database is a PostgreSQL service container** at production's major version,
   named inside the test-database family so the guard in [§11](#11-testing) accepts it.
@@ -1818,96 +1947,86 @@ of the change that broke it, or within a week on a weekly schedule.
 
 ## 13. Code-smell baseline
 
-Beyond the rules above, review carries this fixed set of code smells (Martin
-Fowler, _Refactoring_, ch. 3). It applies even to code that breaks no explicit
-rule in this document. Two rules bind it:
+As well as the rules above, review checks for this fixed set of code smells (Martin
+Fowler, _Refactoring_, ch. 3). It applies even to code that breaks no explicit rule in
+this document. Two rules govern it:
 
-- **A documented standard overrides.** Any rule in this file wins; where it
-  endorses something the baseline would flag, suppress the smell.
-- **Every smell is a judgement call** — a labelled heuristic ("possible Feature
-  Envy"), never a hard violation.
+- **A documented standard overrides.** Any rule in this file wins. Where it endorses
+  something the baseline would flag, suppress the smell.
+- **Every smell is a judgment call.** Label it as possible ("possible Feature Envy"),
+  never as a hard violation.
 
-Each reads _what it is_ → _how to fix_:
-
-- **Mysterious Name** — a function, variable, or type whose name doesn't reveal
-  what it does or holds. → rename it; if no honest name comes, the design's murky.
-- **Duplicated Code** — the same logic shape in more than one place. → extract the
-  shared shape, call it from both.
-- **Feature Envy** — a function that reaches into another object's data more than
-  its own. → move it onto the data it envies.
-- **Data Clumps** — the same few fields or params keep travelling together. →
-  bundle them into one type, pass that.
-- **Primitive Obsession** — a primitive or string standing in for a domain concept
-  that deserves its own type. → give the concept its own small type.
-- **Repeated Switches** — the same `switch`/`if`-cascade on the same type recurs. →
-  replace with polymorphism, or one map both sites share.
-- **Shotgun Surgery** — one logical change forces scattered edits across many
-  files. → gather what changes together into one module.
-- **Divergent Change** — one module is edited for several unrelated reasons. →
-  split so each module changes for one reason.
-- **Speculative Generality** — abstraction, parameters, or hooks added for needs
-  the spec doesn't have. → delete it; inline back until a real need shows.
-- **Message Chains** — long `a.b().c().d()` navigation the caller shouldn't depend
-  on. → hide the walk behind one method on the first object.
-- **Middle Man** — a class or function that mostly just delegates onward. → cut it,
-  call the real target directly.
-- **Refused Bequest** — a subclass or implementer that ignores most of what it
-  inherits. → drop the inheritance, use composition.
+| Smell | What it is | How to fix it |
+| --- | --- | --- |
+| **Mysterious Name** | a function, variable, or type whose name doesn't reveal what it does or holds | rename it; if no honest name comes, the design is unclear |
+| **Duplicated Code** | the same logic shape in more than one place | extract the shared shape and call it from both |
+| **Feature Envy** | a function that uses another object's data more than its own | move it onto the data it uses |
+| **Data Clumps** | the same few fields or params that keep appearing together | bundle them into one type and pass that |
+| **Primitive Obsession** | a primitive or string in place of a domain concept that deserves its own type | give the concept its own small type |
+| **Repeated Switches** | the same `switch`/`if`-cascade on the same type in several places | replace it with polymorphism, or one map both sites share |
+| **Shotgun Surgery** | one logical change that forces scattered edits across many files | gather what changes together into one module |
+| **Divergent Change** | one module that is edited for several unrelated reasons | split it so each module changes for one reason |
+| **Speculative Generality** | abstraction, parameters, or hooks added for needs the spec doesn't have | delete it, and inline it back until a real need shows |
+| **Message Chains** | long `a.b().c().d()` navigation the caller shouldn't depend on | hide the chain behind one method on the first object |
+| **Middle Man** | a class or function that mostly only delegates onward | cut it and call the real target directly |
+| **Refused Bequest** | a subclass or implementer that ignores most of what it inherits | drop the inheritance and use composition |
 
 ---
 
 ## 14. Review checklist
 
-Run the diff against these, in order. The first is automated; spend human and
-agent attention on the rest.
+Check the diff against these, in order. The first is automated. Spend human and agent
+attention on the rest.
 
 1. **Automated gate green?** Don't hand-review what it catches
    ([§2](#2-formatting-lint-and-types-automated)).
-2. **Stack-first?** No hand-rolled primitive, no formatting outside its wrapper, no
-   edited generated code ([§0](#0-first-principle-idiomatic-stack-first)).
-3. **Boundary intact?** No server-only code or secret reachable from a client
+2. **Stack-first?** No hand-written version of a framework primitive, no formatting
+   outside its wrapper, no edited generated code
+   ([§0](#0-first-principle-idiomatic-stack-first)).
+3. **Boundary intact?** No client can reach server-only code or a secret
    ([§6](#6-server--client-boundary)). Every new edge and navigation entry names its
    permission, and no code compares a role's name
    ([§8.1](#81-permissions-and-navigation)).
-4. **Data and state rules?** No boolean or timestamp-as-flag column
-   ([§7.1](#71-schema-and-data-modeling)). No invalid state or move you can name, and a
-   stored move is guarded in the write ([§8.2](#82-state-machines)).
-5. **Data-access shape?** Owner scope on every query that could cross owners, readers
+4. **Data and state rules?** No boolean column, and no timestamp used as a flag
+   ([§7.1](#71-schema-and-data-modeling)). No invalid state or move you can name, and
+   the write guards a stored move ([§8.2](#82-state-machines)).
+5. **Data-access shape?** Owner scope on every query that could cross owners, finders
    that never throw, transactional aggregate writes
    ([§7.2](#72-data-access-modules-repositories)).
 6. **Locking?** A `version` compare-and-swap in SQL ([§7.3](#73-optimistic-locking)).
-7. **Migrations generated?** Compiled through the named script and never hand-edited;
-   raw SQL only in a tracked custom migration ([§7.4](#74-migrations)).
+7. **Migrations generated?** Generated and run through the named scripts, and never
+   edited by hand. Raw SQL only in a tracked custom migration ([§7.4](#74-migrations)).
 8. **Round trips within budget?** One level of server calls, no query in a loop, a
    growing list capped, a new predicate indexed, no outside call inside a transaction,
    and statement counts tested ([§7.5](#75-round-trips-and-connections)).
 9. **Errors?** App error codes for a failure that ends the request
-   ([§9](#9-errors-and-middleware)); a `Result` only where the direct caller branches on
+   ([§9](#9-errors-and-middleware)). A `Result` only where the direct caller branches on
    it, never to abort a transaction ([§5.2](#52-return-values)).
-10. **Validation home?** One lenient shared schema; cleaning in the service; owner from
-    context ([§8](#8-domain--service-layer-and-validation)).
-11. **Module order, signatures, returns & comments?** As [§5](#5-module-organization)
+10. **Validation in the right place?** One lenient shared schema, cleaning in the
+    service, owner from context ([§8](#8-domain--service-layer-and-validation)).
+11. **Module order, signatures, returns, and comments?** As [§5](#5-module-organization)
     says. Every suppression, exemption entry, and kept deviation the change adds is
     shown to be unavoidable or links the owner's decision ([§5.3](#53-comments)). An
     instruction file the change edits restates nothing ([§5.4](#54-agent-instructions)).
-12. **Tests at the right seam?** Behavior through the exported API on an isolated
-    database. Every new test fails with its behavior broken, repeats no other, passes in
-    shuffled order, and gives the same result on a machine five times slower and run
-    thirty times ([§11](#11-testing)).
-13. **Behavior covered end to end?** Every distinct behavior a user sees that the diff
-    adds, changes, fixes, or removes is reflected in a `.feature` file, none skipped,
-    only unbuilt behavior tagged `@pending`, none repeating another or a faster test,
-    and every `Then` fails with the feature removed ([§11.1](#111-end-to-end-coverage)).
+12. **Tests at the right level?** They test behavior through the exported API on an
+    isolated database. Every new test fails with its behavior broken, repeats no other,
+    and passes in shuffled order. It gives the same result on a machine five times
+    slower and when run thirty times ([§11](#11-testing)).
+13. **Behavior covered end to end?** A `.feature` file reflects every distinct behavior
+    a user sees that the diff adds, changes, fixes, or removes
+    ([§11.1](#111-end-to-end-coverage)). No scenario is skipped, only unbuilt behavior
+    is tagged `@pending`, and none repeats another or a faster test. Every `Then` fails
+    with the feature removed.
 14. **Design system kept?** Semantic tokens only, `DESIGN.md` and `/design-system`
-    updated, four views checked, a new direction picked by the owner
-    ([§10.1](#101-visual-design)). Any new exemption has its reason, and the page was
-    walked with the keyboard ([§10.2](#102-accessibility)).
+    updated, four views checked, and a new direction picked by the owner
+    ([§10.1](#101-visual-design)). Any new exemption has its reason, and someone went
+    through the page with the keyboard ([§10.2](#102-accessibility)).
 15. **CI and secrets?** No secret reaches pull-request CI, a new deploy secret opens
     only for the branch that deploys, every action and image is pinned, and the lanes
-    keep to [§12.1](#121-continuous-integration-and-deploys). A push lane split in two is a
-    recorded trial, and its last job fails closed.
+    follow [§12.1](#121-continuous-integration-and-deploys). A push lane split in two is
+    a recorded trial, and its last job fails closed.
 16. **TanStack specifics?** The `server-only` marker ([§6](#6-server--client-boundary)), the
    error status ([§9](#9-errors-and-middleware)), and the `db:*` scripts
    ([§7.4](#74-migrations)).
-17. **Smell pass** — walk [§13](#13-code-smell-baseline) and flag findings as
-    judgement calls, not hard violations.
+17. **Code smells?** Go through [§13](#13-code-smell-baseline) and flag findings as
+    judgment calls, not hard violations.

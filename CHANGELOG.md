@@ -8,10 +8,33 @@ change, with the commit tagged `v<version>`. `MAJOR` = a rule changed or was rem
 in a way that could fail existing code review; `MINOR` = a rule added; `PATCH` =
 wording, examples, or typo fixes with no change in what passes.
 
-## 5.0.0 (unreleased)
+## 5.0.0 — 2026-12-25
 
-An audit of all 938 rules and text rows in the core, the profiles, and the references. This
-entry covers the cuts, the moves, the corrections, and three rulings by the project owner.
+The standard now ships automated checks as well as text, the text is shorter, and all of it is
+rewritten in plain language to ISO 24495-1:2023. An audit of all 938 rules and text rows came
+first. Two independent reviews then compared the rewrite with the text before it, rule by rule,
+and the rewrite is meant to change no rule. Every change of meaning is listed here.
+
+Before you take this version:
+
+- `standards:check` fails until the app wires in the checks and records a baseline. Do both in
+  the pull request that brings 5.0.0. `node scripts/standards-sync.mjs --init` prints the steps,
+  and `--baseline` records the violations the app already has.
+- Copy the 5.0.0 `scripts/standards-sync.mjs` first. An older runner syncs the text, ignores the
+  checks, and passes.
+- `standards:check` now reads the app's ESLint config, so CI runs it after the install step.
+
+Added:
+
+- `tanstack-lint`, for the `tanstack-start` profile: ESLint rules for forms, date and number
+  formatting, page waits, suppressions with no reason, `TODO` comments, exports and imports,
+  and the shape of a data-access module. It works on ESLint 9 and 10.
+- `postgres-schema`, for the `tanstack-start` profile: a test that reads the migrated database
+  and checks the schema rules of §7.1, §7.3, and §7.5.
+- The checks are vendored in `standards/`, and `standards:check` fails when a file there is
+  edited, a rule is turned off, or the schema test is skipped. `.standards.json` can switch a
+  check off with a reason. `standards-baseline.json` holds the existing violations and only
+  shrinks.
 
 Rules whose meaning changes:
 
@@ -28,17 +51,22 @@ Rules whose meaning changes:
 - Core §8, §11: one shared module supplies the real clock, random source, and transports as
   defaults. A service takes them from `context`, falls back through that module, and imports
   nothing else for them.
-- Core §5.4, formerly also §2: a checkable rule gets a check the first time. The §2 rule that
-  waited for review to find a defect twice is removed.
+- Core §2, §5.4: the rule that a defect review finds twice gets a check now has one home, §5.4.
+- Core §12.1: a standards sync that changes `standards/` or the runner is a code change and runs
+  the full gate. A sync of text alone stays in the documentation lane.
+- Core §2, §11.1: the full suite passes before a merge, or at promotion where §12.1 allows it.
 - Core §8.2: a guarded state write that returns no row is `CONFLICT`, or `NOT_FOUND` when the
   row is gone, as §7.3 already said.
 - Core §9: the 422 fallback for unmapped codes is removed. The code list is closed, so no code
   can be unmapped.
 - Core §2 and `tanstack-start` §2: import order is no longer described as checked by the gate.
 - Core §14: the data-access item asks for owner scope on every query.
-- Profile `tanstack-start` §2: each lint ban has a rule name of its own (`bans/form-submit`,
-  `bans/display-format`, `bans/date-import`, `bans/page-wait`). The earlier snippets all set
+- Profile `tanstack-start` §2: the shipped lint rules replace the hand-written ones, and each has
+  a name of its own (`standards/form-submit`). The earlier snippets all set
   `no-restricted-syntax`, and a later block replaced the options of an earlier one.
+- Reference `drizzle` §5: the page cursor carries its timestamp as text. The earlier example used
+  a JavaScript `Date`, which drops microseconds and skipped rows. An app that copied it has the
+  same defect.
 - Profile `tanstack-start` §5: a helper below its first caller is a `function` declaration. The
   earlier text said above.
 - Profile `tanstack-start` §7.5: loaders and guards call `queryClient.query`. `ensureQueryData`
@@ -80,7 +108,7 @@ Removed because another rule says the same thing:
 - Core §3, §5.1, §5.2, §7.2, §10, §10.2, §11.1, §12: revealing names (§13), named arguments in
   data access (§7.2), framework-owned return shapes (§5.1), the server-only data-access rule
   (§6), the general accessibility requirement (§10.2), seeding the exemption file (§5.3),
-  content hidden until a script runs (§10.1), one scenario per outcome (the "distinct thing"
+  one scenario per outcome (the "distinct thing"
   rule), the green-gate rule (§2, §12.1), and recording decisions as ADRs (the companion-docs
   rule).
 - Core §5.2: the paragraph on languages without exceptions (`rust-cli` §5.2 has it).

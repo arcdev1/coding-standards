@@ -1394,12 +1394,16 @@ run once per merge.
   Batch related changes into one pull request, since every merge bills a push run
   and a full run: a note about a change (a handoff, an ADR amendment, a roadmap line)
   goes in the pull request it describes, never in a follow-up of its own.
-- **Know what the local gate costs.** Where a gate runs on a developer machine before
-  a push or over a batch of changes, record how long each part takes and what it
-  found. A part that repeats what CI runs on the same commit stays only while it finds
-  faults CI would find later or not at all; otherwise it runs only for the changes
-  that need it. Keep the part CI leaves out, such as the scenarios of the features the
-  change touches when CI falls back to `@smoke`.
+- **Test thoroughly before the push, and keep CI light and independent.** The local
+  gate is the thorough run, because a developer machine is usually faster and answers
+  sooner. CI proves the change on a clean machine that no contributor, human or agent,
+  can skip or vouch for, so a quick check that runs in both places is intended. The
+  full suite runs in the lane this section gives it.
+  - Match the local gate to CI in what changes a result: the runtime version, where
+    the database runs, and which environment variables are set. When CI finds a fault
+    the local gate could not show, close that difference too.
+  - Record how long each part of the local gate takes and what it finds. Drop a part
+    only when it is slow and finds nothing.
 - **Pin what CI runs.** Pin a runner image to a version, and every action or task to
   its full commit SHA, the CI service's own included. Read tool versions from files in
   the repository (the package manager field, a version file) that CI and a developer

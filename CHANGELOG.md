@@ -15,8 +15,9 @@ From measuring a local gate over batches of changes. The throttled run took 60% 
 - Core §11: the author of a change to a test of a limit, a timeout, a queue or a clock
   runs the throttled run once, and a gate over several changes does not repeat it. It
   starts as many test workers as CI does.
-- Core §12.1: record how long each part of a local gate takes and what it found, drop
-  a repeat of CI that finds nothing, and keep the part CI leaves out.
+- Core §12.1: the local gate is the thorough run, and CI is the light, independent
+  proof. The local gate matches CI's runtime version, database location and environment
+  variables. A slow part of the local gate that finds nothing is dropped.
 
 ## 4.9.0 — 2026-12-23
 

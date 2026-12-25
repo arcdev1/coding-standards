@@ -2,6 +2,7 @@
 name: rust-cli
 title: Rust command-line tool
 summary: A Rust binary that people and agents run from a shell, on Cargo and std, with cargo-deny, rustfmt, clippy, cargo test and Gherkin features run against the built binary.
+references: ci, test-harness
 ---
 
 <!-- slot: stack -->
@@ -22,11 +23,9 @@ crates.io as the only source), resolves under cargo's 3-day cooldown
 (`[registry] global-min-publish-age = "3 days"`), has its source read before it is
 added, and lands in one commit with its allow-list entry and an ADR.
 
-Where std has no primitive, the core rule holds and the established crate is the
-primitive. The ADR is the core's proposal and its decision in one record, naming the
-concern, the crate, what it pulls in, and the std-only alternative. An ADR that chooses
-to hand-roll states why the crate does not fit (the `url` crate pulls in idna and the
-ICU4X Unicode crates for one path swap). Subprocesses run through `std::process::Command`
+Where std has no primitive, the established crate is the primitive. The ADR names the
+concern, the crate, what it pulls in, and the std-only alternative; an ADR that hand-rolls
+says why the crate does not fit. Subprocesses run through `std::process::Command`
 with each argument its own `arg`, file locks use `std::fs::File::lock` (Rust 1.89), and
 arguments go through one parser, chosen by ADR, that yields a typed request per command.
 <!-- /slot -->
@@ -45,8 +44,9 @@ arguments go through one parser, chosen by ADR, that yields a typed request per 
 <!-- /slot -->
 
 <!-- slot: 2 -->
-The repo carries no `rustfmt.toml` or `clippy.toml`, so the defaults are the house style.
-The five steps are cargo commands:
+The repo carries no `rustfmt.toml`, so its defaults are the house style. A `clippy.toml`
+holds only the limit of a lint that needs one (`too_many_arguments`,
+`fn_params_excessive_bools`). The five steps are cargo commands:
 
 | Step        | Runs                                                                          |
 | ----------- | ----------------------------------------------------------------------------- |
@@ -56,17 +56,14 @@ The five steps are cargo commands:
 | `test`      | `cargo test --locked`, the unit and integration suite                         |
 | `test:e2e`  | `cargo test --locked --test e2e`, the Gherkin suite                           |
 
-`cargo deny check` sits in `lint` because it lints the dependency graph and fails on a
-finding (an unlisted crate, a build script, a RustSec advisory); `check` stays the
-formatter alone and needs no network. `.githooks/pre-commit` runs `check`, `lint` and
-`test` in that order, and each clone enables it with `git config core.hooksPath .githooks`.
-With no CI, the hook is the gate and whoever merges runs `test:e2e` first.
+`.githooks/pre-commit` runs `check`, `lint` and `test` in that order, and each clone
+enables it with `git config core.hooksPath .githooks`. With no CI, the hook is the gate
+and whoever merges runs `test:e2e` first.
 <!-- /slot -->
 
 <!-- slot: 3 -->
-rustc's naming lints enforce Rust's conventions (`snake_case`, `UpperCamelCase` types,
-`SCREAMING_SNAKE_CASE` constants). A slice's entry point is the bare module
-(`src/preview.rs`); its layers are child modules named for the layer (`preview::db`).
+A slice's entry point is the bare module (`src/preview.rs`); its layers are child
+modules named for the layer (`preview::db`).
 <!-- /slot -->
 
 <!-- slot: 4 -->
@@ -87,12 +84,12 @@ rustc's naming lints enforce Rust's conventions (`snake_case`, `UpperCamelCase` 
 <!-- slot: 5 -->
 A module opens with its `use` lines, then the public types and functions highest level
 first, each `impl` beneath its type, each private helper beneath its first caller, and
-`mod tests` last. Rust resolves items in any order, so the order serves the reader alone.
-A `//!` or `///` comment is written only where [§5.3](#53-comments) calls for one.
+`mod tests` last.
 <!-- /slot -->
 
 <!-- slot: 5.1 -->
-Rust has no named arguments. **A function takes a params struct once it has more than
+Rust has no named arguments, so two parameters may stay positional here, where the core
+names the second. **A function takes a params struct once it has more than
 two parameters, and every `bool` parameter becomes an enum.** A struct literal names every
 field at the call site, and a variant says what `true` meant. `self` does not count.
 
@@ -102,9 +99,6 @@ pub fn kill(pids: &[Pid], force: bool)
 // ✓ kill(&pids, Signal::Kill), and past two: start_app(StartApp { run, port, log })
 pub fn kill(pids: &[Pid], signal: Signal)
 ```
-
-A trait method (`Display::fmt`, `Drop::drop`) and a closure handed to a std API keep the
-signature the trait or the API defines.
 <!-- /slot -->
 
 <!-- slot: 5.2 -->
@@ -239,9 +233,8 @@ test = false    # `cargo test` skips it; `cargo test --test e2e` runs it
 - **Each scenario gets a fresh cluster and stubs** ([§11](#11-testing)), which replaces
   the core's teardown sweep. Then-steps assert stdout, stderr, the exit status and the
   files the tool writes, with pids, ports and times normalized to placeholders.
-- **Name the action in domain words** (`When the operator removes preview "a00001"`),
-  with the argv in the step definition. Where the command line is the behavior under test
-  (help, aliases, flag errors), the step quotes it: `When the operator runs "preview help"`.
+- **Put the argv in the step definition.** Where the command line is the behavior under
+  test, the step quotes it: `When the operator runs "preview help"`.
 <!-- /slot -->
 
 <!-- slot: 12 -->
@@ -257,11 +250,8 @@ test = false    # `cargo test` skips it; `cargo test --test e2e` runs it
 <!-- /slot -->
 
 <!-- slot: 14 -->
-1. **Rust CLI specifics?** A new crate comes with its allow-list entry and an ADR
+1. **Rust CLI specifics?** An ADR for a new crate
    ([§0](#0-first-principle-idiomatic-stack-first)); no `bool` parameter, tuple return or
-   sentinel ([§5.1](#51-function-signatures), [§5.2](#52-return-values)); every
-   shell-out returns `Result` and passes values as arguments or psql variables
-   ([§7.2](#72-data-access-modules-repositories)); only `cli::run` picks an exit status
-   ([§9](#9-errors-and-middleware)); `--locked` on every build
-   ([§12](#12-version-control-and-workflow)).
+   sentinel ([§5.1](#51-function-signatures), [§5.2](#52-return-values)); no value spliced
+   into SQL ([§7.2](#72-data-access-modules-repositories)).
 <!-- /slot -->

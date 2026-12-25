@@ -6,13 +6,14 @@ summary: The pool module, eager loading and joins instead of N+1, batched reads 
 
 # Drizzle ORM on node-postgres
 
-The Drizzle and node-postgres (`pg`) mechanics behind the core's
-[§7.5 Round trips and connections](CODING_STANDARDS.md#75-round-trips-and-connections).
-The PostgreSQL facts the numbers rest on are in
+The Drizzle and node-postgres (`pg`) mechanics behind the core's [§7.5 Round trips and
+connections](CODING_STANDARDS.md#75-round-trips-and-connections). The PostgreSQL facts
+the numbers rest on are in
 [`CODING_STANDARDS.postgres.md`](CODING_STANDARDS.postgres.md). The examples target
 **drizzle-orm 0.45** (relational queries v1) on **pg 8**, the line every consumer runs;
-drizzle-orm 1.0 (release candidate) changes the relational query syntax, and §11
-notes what moves. Sources are listed at the end.
+drizzle-orm 1.0 (release candidate) changes the relational query syntax, and §11 notes
+what moves. A number in brackets is a source in
+[`docs/sources/drizzle.md`](https://github.com/arcdev1/coding-standards/blob/main/docs/sources/drizzle.md).
 
 ## 1. The database client: one pool, configured
 
@@ -48,15 +49,8 @@ pool.on('error', (err) => logger.error({ err }, 'idle pg client error'))
 export const db = drizzle({ client: pool, schema })
 ```
 
-| Option                      | `pg` default          | Set to                                   |
-| --------------------------- | --------------------- | ---------------------------------------- |
-| `max`                       | 10                    | the budget's per-process share           |
-| `idleTimeoutMillis`         | 10 000 (10 s)         | 5 to 10 minutes                          |
-| `min`                       | 0                     | 1 (keeps one warm connection)            |
-| `keepAlive`                 | off                   | `true`, with a delay under 4 minutes     |
-| `connectionTimeoutMillis`   | 0 (no timeout)        | a few seconds                            |
-| `maxLifetimeSeconds`        | 0 (off)               | off, unless credentials must be re-checked |
-| `allowExitOnIdle`           | off                   | scripts and tests only                   |
+Leave `maxLifetimeSeconds` off unless credentials must be re-checked, and set
+`allowExitOnIdle` only in scripts and tests.
 
 `min` keeps connections once opened; it does not open them at boot. Behind a pooler,
 the idle timeout stays under the pooler's `client_idle_timeout` when an operator sets
@@ -249,12 +243,9 @@ An index on a populated table is built `CONCURRENTLY` in a tracked custom migrat
 
 ## 7. Transactions
 
-- **One transaction per unit of work**, opened by the outermost caller that owns the
-  work and passed down as `context.tx`. Every data-access function resolves its
-  connection with `conn(context)` (`context?.tx ?? db`) and every writer with
-  `inTransaction(context, work)`, which enlists in `context.tx` or opens one
-  ([§7.2](CODING_STANDARDS.md#72-data-access-modules-repositories)). A gate check, a
-  rate-limit spend, and the write they guard then share one `BEGIN … COMMIT`:
+- **One transaction per unit of work**, opened by the outermost caller and passed down as
+  `context.tx`. A gate check, a rate-limit spend, and the write they guard share one
+  `BEGIN … COMMIT`:
 
   ```ts
   export async function placeOrder({ context, input }: PlaceOrderArgs) {
@@ -372,8 +363,6 @@ request's duration (core §7.5).
 
 ## 10. Gotchas
 
-- `findFirst` for a by-id read hides a duplicate; data-access reads use `findMany`
-  ([§7.2](CODING_STANDARDS.md#72-data-access-modules-repositories)).
 - `columns: { secret: false }` returns every other column, a growing set; name the
   columns a caller needs instead.
 - A relational query with `with` on a one-to-many relation and a `limit` limits the
@@ -385,36 +374,3 @@ The 1.0 release candidate replaces `relations()` with `defineRelations()`, takes
 object `where` filters in relational queries (`where: { id: 1 }`), and adds a
 `drizzle-orm/postgres` driver with pipelining and `db.batch()` [13]. The rules here
 hold; the syntax of §2 and §5 changes when a project moves.
-
-## Sources
-
-Primary: the Drizzle and node-postgres documentation, and the drizzle-orm source.
-
-1. Drizzle, Relational queries ("a single SQL statement is outputted by Drizzle") —
-   https://orm.drizzle.team/docs/rqb
-2. Drizzle, Joins — https://orm.drizzle.team/docs/joins
-3. Drizzle, Insert (multi-row values, `onConflictDoUpdate`) —
-   https://orm.drizzle.team/docs/insert
-4. Drizzle, Query utils (`$count`) — https://orm.drizzle.team/docs/query-utils
-5. Drizzle, Limit/offset pagination —
-   https://orm.drizzle.team/docs/guides/limit-offset-pagination
-6. Drizzle, Cursor-based pagination —
-   https://orm.drizzle.team/docs/guides/cursor-based-pagination
-7. Drizzle, Indexes and constraints —
-   https://orm.drizzle.team/docs/indexes-constraints
-8. Drizzle, Transactions — https://orm.drizzle.team/docs/transactions
-9. node-postgres, Pool API — https://node-postgres.com/apis/pool; Client API —
-   https://node-postgres.com/apis/client; Pooling —
-   https://node-postgres.com/features/pooling; Transactions —
-   https://node-postgres.com/features/transactions; Pipelining —
-   https://node-postgres.com/features/pipelining; Connecting (dynamic password) —
-   https://node-postgres.com/features/connecting
-10. Drizzle, Batch API — https://orm.drizzle.team/docs/batch-api
-11. Drizzle, Query performance (prepared statements) —
-    https://orm.drizzle.team/docs/perf-queries
-12. Drizzle, Logging — https://orm.drizzle.team/docs/goodies; drizzle-orm 0.45
-    `node-postgres/session.js`, whose transaction sends `begin`, `commit`, and
-    `rollback` through `execute`, and so through the logger.
-13. Drizzle, Relations v1 to v2 — https://orm.drizzle.team/docs/relations-v1-v2;
-    v1.0.0-rc.6 release notes —
-    https://orm.drizzle.team/docs/latest-releases/drizzle-orm-v1rc6

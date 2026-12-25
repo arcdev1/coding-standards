@@ -2,7 +2,7 @@
 name: python-fastapi
 title: Python on FastAPI
 summary: A Python HTTP backend on FastAPI and PostgreSQL (psycopg 3), with pydantic, a Drizzle-owned schema, pytest, ruff, pyright and uv. Usually the server half of an app whose UI is a separate frontend.
-references: postgres
+references: postgres, ci, test-harness
 ---
 
 <!-- slot: stack -->
@@ -25,16 +25,11 @@ The blessed primitive for each concern on this stack:
 | DB access                   | psycopg 3 through the shared `psycopg_pool.ConnectionPool`        | a connection per call; a second driver or an ORM        |
 | Schema and migrations       | the Drizzle package in `db/` ([§7.4](#74-migrations))             | DDL issued from Python; Alembic beside Drizzle          |
 | Outbound HTTP               | httpx2, the httpx successor Starlette's `TestClient` runs on      | `urllib.request`; the deprecated `httpx`                |
-| Failures that end a request | `AppError` and one exception handler ([§9](#9-errors-and-middleware)) | `HTTPException` raised in each router               |
 <!-- /slot -->
 
 <!-- slot: 1 -->
-- **Type hints on every signature.** Annotate every parameter and every return, `-> None`
-  included. Each module opens with `from __future__ import annotations`, so a signature can
+- **Each module opens with `from __future__ import annotations`,** so a signature can
   name a type defined further down ([§5](#5-module-organization)).
-- **Absolute imports from the package root.** Write `from app.core.db import connection`. A
-  relative import may reach a sibling in the same package (`from .base import JobResult`)
-  and never a parent.
 - **`__all__` is the public API.** A module lists what others may import in `__all__` and
   prefixes every other name it defines with `_`, which pyright strict bars other modules
   from importing. A package whose internals churn exposes a seam module, `api.py`, whose
@@ -46,10 +41,9 @@ The blessed primitive for each concern on this stack:
 selects `ANN` for missing annotations (ignored under `tests/`), `TID252` with
 `ban-relative-imports = "parents"`, and `S608` for SQL built from strings.
 
-**pyright** type-checks in strict mode, because it reads pydantic and dataclasses through
-`dataclass_transform` with no plugin, and its `reportUnknown*` checks catch `Any` leaking in
-from untyped code. `tests/` checks in standard mode, since pytest injects fixtures by name.
-Install it with `uv add --dev "pyright[nodejs]"`, which locks its Node runtime as a wheel.
+**pyright** checks in strict mode, and `tests/` in standard mode, since pytest injects
+fixtures by name. Install it with `uv add --dev "pyright[nodejs]"`, which locks its Node
+runtime as a wheel.
 
 **import-linter** checks the slice rule ([§4](#4-project-structure)) with an `independence`
 contract over the slices and a `forbidden` contract from `app.core` to each slice.
@@ -103,9 +97,8 @@ The named-argument form is **keyword-only parameters after a bare `*`**:
 `reconcile(order=order, dry_run=True)`. A single obvious argument may stay positional ahead
 of the `*`: `run_worker(argv, *, cwd=None, env=None)`.
 
-FastAPI owns route handlers, exception handlers, middleware and `lifespan`, and pytest owns
-tests and fixtures. A handler takes its parameters as FastAPI documents them, then calls the
-service with keywords.
+FastAPI owns route handlers, exception handlers, middleware and `lifespan`; pytest owns
+tests and fixtures.
 <!-- /slot -->
 
 <!-- slot: 5.2 -->
@@ -125,10 +118,9 @@ match match_order(context=context, reference=row.reference):  # Result[Order, No
         rejected.append(Rejection(row=row, reason=failure.code))
 ```
 
-Add no Result library (`returns`, `result`), whose chaining API reads unlike the rest of a
-FastAPI codebase. A router never returns an `Err`, which FastAPI would send as a 200. A
-`with conn.transaction()` block rolls back only on an exception, so returning an `Err` from
-inside one commits what it wrote.
+Add no Result library (`returns`, `result`). A router never returns an `Err`, which
+FastAPI would send as a 200. A `with conn.transaction()` block rolls back only on an
+exception, so returning an `Err` from inside one commits what it wrote.
 <!-- /slot -->
 
 <!-- slot: 6 -->
@@ -187,11 +179,9 @@ PostgreSQL mechanics: [`CODING_STANDARDS.postgres.md`](CODING_STANDARDS.postgres
 - **Independent statements in one transaction can share a round trip** with
   `with conn.pipeline():` (psycopg 3.1+, libpq 14+); merging them into one statement
   comes first.
-- **After-response work** that may be lost with the process (a notification email) is a
-  `BackgroundTasks` task, which FastAPI runs after sending the response. FastAPI only
-  logs a task's exception, so the task wraps its work and records a failure (a status
-  row someone sees, or a retry enqueued), never only a log line. Work that must
-  not be lost goes through an outbox row written in the request's transaction.
+- **After-response work** that may be lost with the process is a `BackgroundTasks` task.
+  FastAPI only logs a task's exception, so the task records its own failure (a status row or
+  a retry).
 - **The statement-count test** sets a counting `Cursor` subclass as the test pool's
   connections' `cursor_factory` (psycopg has no built-in counter), and asserts the count
   of each representative request.
@@ -276,10 +266,7 @@ Production never imports `e2e/`.
 <!-- /slot -->
 
 <!-- slot: 14 -->
-1. **FastAPI specifics?** Signatures typed, public names in `__all__`
-    ([§1](#1-language-and-imports)); no tuple return or positional row read
-    ([§5.2](#52-return-values)); multi-statement writes inside `conn.transaction()`
-    ([§7.2](#72-data-access-modules-repositories)); `AppError` with no `HTTPException`
-    for domain failures ([§9](#9-errors-and-middleware)); no `skipif` on a DB test and no
-    faked pool ([§11](#11-testing)).
+1. **FastAPI specifics?** Multi-statement writes inside `conn.transaction()`
+    ([§7.2](#72-data-access-modules-repositories)), no `HTTPException` for domain failures
+    ([§9](#9-errors-and-middleware)), and no `skipif` on a DB test ([§11](#11-testing)).
 <!-- /slot -->

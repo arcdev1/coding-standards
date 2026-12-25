@@ -2,7 +2,7 @@
 name: capacitor-pwa
 title: Offline-first PWA with Capacitor
 summary: The client of an offline-first app: a Vite React SPA on TanStack Router, installable as a PWA, wrapped by Capacitor, with domain data on the device in Dexie and an optional small server API.
-references: visual-directions
+references: ci, test-harness, visual-directions
 ---
 
 <!-- slot: stack -->
@@ -226,7 +226,6 @@ Dexie runs it on open.
 <!-- /slot -->
 
 <!-- slot: 8 -->
-- **Rules, cleaning, and schemas are pure, in `src/domain/`.**
 - **App actions are repository functions.** An action re-runs the schema the form ran,
   cleans the input, applies the rule, and writes. It is the only place a rule meets Dexie.
 - **A UI flow with phases is a `-controller` factory in `src/lib/`.** Its dependencies are
@@ -260,6 +259,12 @@ The client has no HTTP edge, so a thrown error ends at the user, through one sur
 - **Android's hardware back walks the router history.** At the first entry it exits the app.
 <!-- /slot -->
 
+<!-- slot: 10.2 -->
+- **A page whose browser context has scripts turned off is skipped**, and the test
+  records the skip. The checker runs inside the page; the same page is checked with
+  scripts on in another scenario.
+<!-- /slot -->
+
 <!-- slot: 11 -->
 - **The shipping engine on the device is IndexedDB, so device modules run on
   `fake-indexeddb`.** It implements the IndexedDB spec under Node, and Dexie runs its real
@@ -272,11 +277,8 @@ The client has no HTTP edge, so a thrown error ends at the user, through one sur
   and deep-equals, and a fixture file from each shipped backup version still imports.
 - **Fake only the true boundary.** A sync factory gets a fake `fetch` and reads the real
   Dexie; `vi.mock` is reserved for the analytics seam.
-- **Vite and Playwright read one recorded port.** One module hashes the worktree's name into
-  the app's port range, claims the next free port when that one is taken, and records the
-  choice ([§11](#11-testing)). `vite.config.ts` takes `server.port` and `preview.port` from
-  it, with `strictPort: true` so a held port fails the start, and `playwright.config.ts`
-  imports the same module.
+- **Vite and Playwright import one port module** ([§11](#11-testing)). `vite.config.ts`
+  takes `server.port` and `preview.port` from it, with `strictPort: true`.
 <!-- /slot -->
 
 <!-- slot: 11.1 -->
@@ -327,10 +329,8 @@ Paths: `e2e/features/<capability>.feature`, `e2e/steps/` (with the `/api` guard)
 <!-- /slot -->
 
 <!-- slot: 14 -->
-1. **Offline-first specifics?** The client works offline with no account; `src/domain/`
-   imports nothing outside itself; no network module sits below `lib` or on the core path;
-   native-only code loads under `__CAPACITOR__`; no `VITE_*` secret
-   ([§6](#6-server--client-boundary)). Writes go through the repository in a `rw`
-   transaction, new fields are optional, an index change appends a `db.version`, and every
-   older backup imports ([§7.1](#71-schema-and-data-modeling), [§7.4](#74-migrations)).
+1. **Offline-first specifics?** The four rings and `__CAPACITOR__`
+   ([§6](#6-server--client-boundary)), repository writes
+   ([§7.2](#72-data-access-modules-repositories)), and a new `db.version` with every older
+   backup still importing ([§7.4](#74-migrations)).
 <!-- /slot -->

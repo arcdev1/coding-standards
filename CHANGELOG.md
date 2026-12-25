@@ -1,11 +1,106 @@
 # Changelog
 
-All notable changes to the Arcnovus TanStack Start coding standard.
+All notable changes to the Arcnovus coding standard: the core, the five stack profiles, and
+the reference files.
 
 Versioning: `MAJOR.MINOR.PATCH` in [`VERSION`](VERSION), bumped on every content
 change, with the commit tagged `v<version>`. `MAJOR` = a rule changed or was removed
 in a way that could fail existing code review; `MINOR` = a rule added; `PATCH` =
 wording, examples, or typo fixes with no change in what passes.
+
+## 5.0.0 (unreleased)
+
+An audit of all 938 rules and text rows in the core, the profiles, and the references. This
+entry covers the cuts, the moves, the corrections, and three rulings by the project owner.
+
+Rules whose meaning changes:
+
+- Core §12.1: the scheduled full run and the deploy-path run are nightly by default. A
+  repository may run them weekly if it records why.
+- Core §12.1, §14: the push lane is one job by default. A repository may give the browser step
+  a job of its own on pull requests into the trunk, as a recorded trial measured before and
+  after. A last job that always runs then reports the required check and fails when either job
+  fails, is cancelled, or is skipped when the change needed it. The repository goes back to one
+  job if the split saves less than about two minutes on a usual pull request.
+- Core §11.1, §14: a scenario is required for each distinct behavior a user can observe. A
+  different sentence shown to the user earns a scenario. A role or an input that shows the
+  same sentence does not.
+- Core §8, §11: one shared module supplies the real clock, random source, and transports as
+  defaults. A service takes them from `context`, falls back through that module, and imports
+  nothing else for them.
+- Core §5.4, formerly also §2: a checkable rule gets a check the first time. The §2 rule that
+  waited for review to find a defect twice is removed.
+- Core §8.2: a guarded state write that returns no row is `CONFLICT`, or `NOT_FOUND` when the
+  row is gone, as §7.3 already said.
+- Core §9: the 422 fallback for unmapped codes is removed. The code list is closed, so no code
+  can be unmapped.
+- Core §2 and `tanstack-start` §2: import order is no longer described as checked by the gate.
+- Core §14: the data-access item asks for owner scope on every query.
+- Profile `tanstack-start` §2: each lint ban has a rule name of its own (`bans/form-submit`,
+  `bans/display-format`, `bans/date-import`, `bans/page-wait`). The earlier snippets all set
+  `no-restricted-syntax`, and a later block replaced the options of an earlier one.
+- Profile `tanstack-start` §5: a helper below its first caller is a `function` declaration. The
+  earlier text said above.
+- Profile `tanstack-start` §7.5: loaders and guards call `queryClient.query`. `ensureQueryData`
+  is deprecated.
+- Profile `tanstack-start` §9: an app's own `src/start.ts` turns off the framework's CSRF
+  protection, so the app adds it back. The earlier text said "may".
+- Profile `tanstack-start` §11.1: the reduced-motion setting is
+  `contextOptions.reducedMotion`.
+- Profile `tanstack-start` §0: the Base UI package is `@base-ui/react`.
+- Profile `tanstack-start` §12.1: shards no longer always share one build. They share it when
+  the build costs more than a job's setup and the artifact transfer (the `ci` reference).
+- Profile `rust-cli` §2, §5.1: a `clippy.toml` may hold the limit of a lint that needs one. The
+  text now says that two positional parameters are an exception to the core.
+- Profile `kotlin-spring` §2: the text says that Gradle's `check` task differs from the
+  standard's `check` step. The commands are the same.
+
+Moved to references:
+
+- `ci` (new, all profiles): the reasons and layout of the one-job push lane, the names of the
+  checks, unrelated labels, the table of areas a change can skip, shared shard builds, and
+  dependency caches. The rules for secrets, deploys, and merges stay in core §12.1.
+- `test-harness` (new, all profiles): claiming and recording a test port, the Linux port range,
+  how the prune tells a finished worktree from a live one, and the host-level reaper. The rule
+  against dropping a database with live connections stays in core §11.
+- `tanstack-testing` (new, `tanstack-start`): the contrast test, the axe check, migrating the
+  Vitest worker databases, and one database and server per Playwright worker.
+- `postgres`: the `NULLS NOT DISTINCT` example from core §7.1.
+- Core §10.2, skipping a page with scripts off: now in `tanstack-testing` and in a new §10.2
+  block of `capacitor-pwa`.
+- `docs/sources/` (not vendored): the source lists of `postgres`, `drizzle`, and
+  `visual-directions`, and the project evidence behind `postgres`.
+- Core "How to use this document": the table names the change that calls for each new reference,
+  and now lists §5.3, §5.4, and §8.2.
+
+Removed because another rule says the same thing:
+
+- Core, front matter: "never edit the generated copy" (`standards:check` fails it) and "skip
+  what tooling enforces" (§2).
+- Core §3, §5.1, §5.2, §7.2, §10, §10.2, §11.1, §12: revealing names (§13), named arguments in
+  data access (§7.2), framework-owned return shapes (§5.1), the server-only data-access rule
+  (§6), the general accessibility requirement (§10.2), seeding the exemption file (§5.3),
+  content hidden until a script runs (§10.1), one scenario per outcome (the "distinct thing"
+  rule), the green-gate rule (§2, §12.1), and recording decisions as ADRs (the companion-docs
+  rule).
+- Core §5.2: the paragraph on languages without exceptions (`rust-cli` §5.2 has it).
+- Core §8: the table of where each concern lives. Its one unique row is now a sentence.
+- Core §12.1: the `@smoke` push run for a service where the trunk deploys nothing, and the
+  scheduled run under promotion (both said elsewhere in the section).
+- Profile `tanstack-start` §0, §2, §3, §4, §5.1, §5.2, §6, §7.2, §8: the styling note, import
+  ordering, the service file name, the `order/` example, framework callbacks, named returns,
+  the marker example, the files that take no marker, the repo file name, and the write-type
+  example.
+- Profile `tanstack-start` §1: `import type` (`verbatimModuleSyntax` fails it).
+- Profile `kotlin-spring` §0, §1, §5.1: the `Clock` row (§11), `@Suppress` on a compiler warning
+  (core §5.3), and Spring-owned signatures.
+- Profile `python-fastapi` §0, §1: the `AppError` row (§9), type hints and absolute imports
+  (ruff fails both).
+- Profile `rust-cli` §2, §3, §5.1: the reason for `cargo deny` in `lint`, Rust naming (rustc
+  warns), and trait-method signatures (the compiler fails them).
+- Profile `capacitor-pwa` §8: rules, cleaning, and schemas in `src/domain/` (§4).
+- Other rules in every file are shortened with the same meaning, and the §14 checklists no
+  longer repeat what the gate checks.
 
 ## 4.12.0 — 2026-12-24
 

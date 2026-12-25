@@ -24,6 +24,12 @@ standard itself:
 | `postgres`          | PostgreSQL, poolers, Azure Flexible Server | `tanstack-start`, `python-fastapi` |
 | `drizzle`           | Drizzle ORM on node-postgres               | `tanstack-start`                   |
 | `visual-directions` | A menu of visual directions (§10.1)        | `tanstack-start`, `capacitor-pwa`  |
+| `ci`                | CI jobs, check names, areas, caches (§12.1) | every profile                     |
+| `test-harness`      | Test ports and test databases (§11)        | every profile                      |
+| `tanstack-testing`  | Contrast, axe, and worker setup (§10.2, §11) | `tanstack-start`                 |
+
+The source lists behind the references are in [`docs/sources/`](docs/sources), which the sync
+does not vendor.
 
 A profile names the references it uses in its front matter (`references: a, b`). Each
 one is vendored beside the standard as `CODING_STANDARDS.<name>.md`, and the standard
@@ -147,6 +153,7 @@ whose profiles or config name it.
 standard/core.md           the rules every stack follows
 standard/profiles/*.md     one file per stack, filling the core's slots
 standard/references/*.md   one file per shared technology, vendored beside the standard
+docs/sources/*.md          the sources behind the references, not vendored
 CODING_STANDARDS.md        build output: core + tanstack-start
 CODING_STANDARDS.*.md      build output: the references tanstack-start names
 VERSION                    semver, bumped on every content change

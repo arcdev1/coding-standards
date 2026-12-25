@@ -161,6 +161,10 @@ package script, a Gradle task, a cargo or uv command. A step the toolchain folds
 another (a compiler that type-checks as it builds) keeps its name and runs the
 folded command.
 
+**A rule a tool can check belongs in the gate.** When review finds the same mechanical
+defect twice, add a type, a lint rule, or a test that catches it
+([§5.4](#54-agent-instructions)).
+
 <!-- profile: 2 -->
 
 ---
@@ -358,6 +362,30 @@ the types do not show. Comments are current-state
   restructure would make it clear. Why: a module that needs a paragraph to explain it
   is often misnamed or does two things ([§13](#13-code-smell-baseline), Mysterious
   Name, Divergent Change), and a rename clears up every call site as well.
+
+### 5.4 Agent instructions
+
+**An instruction file carries what the code, the types, and the gate cannot say.** This
+covers `AGENTS.md`, `CLAUDE.md`, editor rules, and skills kept in the repo. Why: an agent
+reads the root file on every task, and a sentence that repeats the code goes stale when
+the code changes.
+
+- **Delete a line that restates code.** A file list, a type's fields, or a script's flags
+  are read from the source. Name the file to open when it is hard to find.
+- **Turn a checkable rule into a check.** Use the first that fits: a type that makes the
+  mistake impossible, a lint rule, then a test. Show that the check fails on a violation,
+  then delete the prose in the same pull request. Keep the reason in the check's failure
+  message.
+- **Keep a judgment call, and say it briefly.** Include the reason, so a reader can apply
+  it to a case it does not name.
+- **State each rule in one place.** An instruction file links to this standard, a
+  convention, or an ADR, and never copies from it.
+- **The root file holds what every task needs.** Anything else goes in a file the root
+  names, with the kind of change that calls for it.
+- **A repeated mistake gets a check first.** Add prose only when no type, lint rule, or
+  test can catch it.
+- **Existing files change when they are touched.** A change that edits an instruction
+  applies these rules to that instruction.
 
 ---
 
@@ -1599,7 +1627,9 @@ agent attention on the rest.
     return, never a tuple; no comment the code already says, and no comment excusing
     code the change could fix; no `TODO` or `FIXME`; every suppression, exemption entry,
     and kept deviation the change adds is shown to be unavoidable or links the owner's
-    decision ([§5](#5-module-organization), [§5.3](#53-comments)).
+    decision ([§5](#5-module-organization), [§5.3](#53-comments)). An instruction file
+    the change edits restates no code and no rule kept elsewhere, and holds no rule a
+    check could enforce ([§5.4](#54-agent-instructions)).
 12. **Tests at the right seam?** Behavior through the exported API against an
     isolated test database, not internals, and every new test fails with the
     behavior it names broken: none asserts its own mock, computes its expectation

@@ -8,7 +8,11 @@ deploys](CODING_STANDARDS.md#121-continuous-integration-and-deploys). The core s
 the lanes, the merge rules, and the rules for secrets and deploys; this file states how
 the workflow is built.
 
-## 1. The push lane is one job
+## 1. The push lane is one job by default
+
+This section describes the one-job lane. The trial that gives the browser step a job of its
+own, and the last job that reports the required check for it, are in
+[§12.1](CODING_STANDARDS.md#121-continuous-integration-and-deploys).
 
 GitHub bills each job rounded up to a whole minute, and every job repeats the runner
 start, checkout, and install: split push lanes billed 7 to 8 minutes for 2 to 3 minutes
@@ -27,7 +31,7 @@ as a shard of the full suite.
 A push run of a code change reports the same last job under another name (such as
 `push-ok`), green when the push jobs passed, so the pull request waits for the required
 check without a failure on every push, and a red check always means something failed.
-Name the one job by an expression rather than splitting it in two: a required job that
+Where the lane is one job, name it by an expression rather than splitting it in two: a required job that
 is skipped counts as passing. GitHub shows a skipped job under its raw `name:`
 expression, which is not the required check's name; this is undocumented, so check a
 push run's check names again after changing them.

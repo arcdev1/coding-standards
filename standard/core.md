@@ -1142,23 +1142,32 @@ reorders a CI job, or touches a label, an area, a shard, or a cache.
   protection rules as they are. The lanes below depend on that protection: without it
   a pull request can merge on its push run alone, so the change that adopts the lanes
   also turns it on.
-- **The push lane is one job.** Each job repeats its setup and, on GitHub, bills a whole
-  minute. Each check is a named step that an earlier failure does not stop.
+- **The push lane is one job by default.** Each job repeats its setup and, on GitHub, bills
+  a whole minute. Each check is a named step that an earlier failure does not stop.
+  - **A repository may give the browser step a job of its own** on pull requests into the
+    trunk, as a trial it records in its CI notes and measures before and after. It goes
+    back to one job if the split saves less than about two minutes on a usual pull
+    request.
+  - **Under the trial, a last job that always runs reports the required check.** It fails
+    when either job fails, is cancelled, or is skipped when the change needed it. A
+    skipped job never carries the required check's name, because GitHub counts a skipped
+    required job as passed. Where only the full run reports the required check (the
+    next rule), the last job of a push run reports the push run's own name.
 - **The full suite runs once per merge**, except where the trunk deploys nothing to
   users (the next rule). A pull request is marked ready to merge by entering the merge
   queue where the CI service has one, and by a label or a manual trigger where it does
   not. The mark starts the full `test:e2e` on the head commit. Only the full run, and a
   change to documentation alone, reports the required check. A push run of a code change
   reports another name (such as `push-ok`), so a red check always means something
-  failed. Name the one job by an expression rather than splitting it in two: a required
-  job that is skipped counts as passing. Mark a pull request when its review is done, no
-  further commit is planned, and the push run has passed on its head commit, because a
-  mark cancels a push run still in progress. An automated contributor never marks its
-  own pull request: whoever reviews it marks it. Where the full suite runs faster on a
-  developer machine than in CI, run it there before marking, so the CI run confirms a
-  result instead of finding a failure. While the mark is on, every push runs the full
-  suite, so remove the mark before pushing more. A pull request that changes
-  documentation alone needs no mark.
+  failed. Where the lane is one job, name it by an expression rather than splitting it
+  in two: a required job that is skipped counts as passing. Mark a pull request when its
+  review is done, no further commit is planned, and the push run has passed on its head
+  commit, because a mark cancels a push run still in progress. An automated contributor
+  never marks its own pull request: whoever reviews it marks it. Where the full suite
+  runs faster on a developer machine than in CI, run it there before marking, so the CI
+  run confirms a result instead of finding a failure. While the mark is on, every push
+  runs the full suite, so remove the mark before pushing more. A pull request that
+  changes documentation alone needs no mark.
 - **Where the trunk deploys nothing to users, the full suite runs at promotion.** Such a
   repository may run the full `test:e2e` on the promotion pull request into a deploying
   branch (`beta`, `prod`) instead of once per merge: a merge into the trunk breaks no
@@ -1384,7 +1393,8 @@ agent attention on the rest.
     walked with the keyboard ([§10.2](#102-accessibility)).
 15. **CI and secrets?** No secret reaches pull-request CI, a new deploy secret opens
     only for the branch that deploys, every action and image is pinned, and the lanes
-    keep to [§12.1](#121-continuous-integration-and-deploys).
+    keep to [§12.1](#121-continuous-integration-and-deploys). A push lane split in two is a
+    recorded trial, and its last job fails closed.
 <!-- profile: 14 -->
 16. **Smell pass** — walk [§13](#13-code-smell-baseline) and flag findings as
     judgement calls, not hard violations.

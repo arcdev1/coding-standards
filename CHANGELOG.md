@@ -17,6 +17,11 @@ Rules whose meaning changes:
 
 - Core §12.1: the scheduled full run and the deploy-path run are nightly by default. A
   repository may run them weekly if it records why.
+- Core §12.1, §14: the push lane is one job by default. A repository may give the browser step
+  a job of its own on pull requests into the trunk, as a recorded trial measured before and
+  after. A last job that always runs then reports the required check and fails when either job
+  fails, is cancelled, or is skipped when the change needed it. The repository goes back to one
+  job if the split saves less than about two minutes on a usual pull request.
 - Core §11.1, §14: a scenario is required for each distinct behavior a user can observe. A
   different sentence shown to the user earns a scenario. A role or an input that shows the
   same sentence does not.

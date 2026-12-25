@@ -431,10 +431,11 @@ database credentials, auth secrets — ships to the browser.
 <!-- slot: 7.1 -->
 In Drizzle: a status is a `pgEnum`; the ordinal is
 `position: smallint('position').notNull()` plus `unique(parentId, position)`; and a
-nullable unique constraint is
+nullable unique constraint, and the check that ties a timestamp to its status, are
 
 ```ts
 unique('order_line_uq').on(t.orderId, t.sku, t.variant).nullsNotDistinct()
+check('order_refunded_at_ck', sql`${t.refundedAt} IS NULL OR ${t.status} = 'refunded'`)
 ```
 <!-- /slot -->
 
@@ -599,6 +600,54 @@ export function roleAuthorizes(role: string | null, request: Permissions): boole
   `roleAuthorizes` grants. The signed-in layout's guard returns the viewer's role in
   route context ([§7.5](#75-round-trips-and-connections)), and the layout renders
   `navFor(role)`. A unit test shows a role with no grant sees no entry.
+<!-- /slot -->
+
+<!-- slot: 8.2 -->
+A stored status takes its type from the `pgEnum`, and its legal moves are one table that
+the transition function reads:
+
+```ts
+type OrderStatus = (typeof orderStatus.enumValues)[number] // draft | placed | shipped | refunded
+type OrderEvent = 'place' | 'ship' | 'refund'
+
+const moves: Record<OrderStatus, Partial<Record<OrderEvent, OrderStatus>>> = {
+  draft: { place: 'placed' },
+  placed: { ship: 'shipped', refund: 'refunded' },
+  shipped: { refund: 'refunded' },
+  refunded: {},
+}
+
+export function nextStatus(opts: { from: OrderStatus; event: OrderEvent }): OrderStatus {
+  const to = moves[opts.from][opts.event]
+  if (!to) throw new AppError('CONFLICT', `Cannot ${opts.event} a ${opts.from} order`)
+  return to
+}
+```
+
+The service reads the order, calls `nextStatus`, and passes both `from` and `to` to the
+repo's writer, which matches `from` in its `WHERE`.
+
+State in a component is a discriminated union, held in `useReducer` when its moves need
+guarding:
+
+```ts
+// ✗ allows isSending with an error, and a url with no finished upload
+type Upload = { isSending: boolean; error?: string; url?: string }
+
+// ✓ each state carries only its own data
+type Upload =
+  | { status: 'idle' }
+  | { status: 'sending'; file: File }
+  | { status: 'failed'; file: File; message: string }
+  | { status: 'done'; url: string }
+```
+
+- **A `switch` on `status` ends in a `never` check**, or lint runs
+  `@typescript-eslint/switch-exhaustiveness-check`, so an unhandled state fails the gate.
+- **Most screens need no union of their own.** TanStack Query's `status`, the form's
+  `state`, and the router's pending and error components already hold loading, failure,
+  and submission. Copying `isPending` into `useState` creates the implicit machine.
+- **The library to propose is XState**, for the cases core names.
 <!-- /slot -->
 
 <!-- slot: 9 -->

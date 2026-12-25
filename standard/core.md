@@ -997,7 +997,9 @@ from 320px. Level AAA is not a target.
     relying on concurrent requests arriving together.
   - Where the repository defines a throttled test run (a slow-machine profile), run
     it before the first push of a change to a test of a limit, a timeout, a queue,
-    or a clock.
+    or a clock. The author of that change runs it once. A gate over several merged
+    changes does not repeat it, because the CI runner is already the slow machine.
+    The run starts as many test workers as CI does.
 - **No test depends on the order tests run in.** Each test builds the state it
   reads, or a `beforeEach` resets what tests change; a `beforeAll` holds only state
   that no test changes. The unit and integration runner shuffles test order on every
@@ -1392,6 +1394,12 @@ run once per merge.
   Batch related changes into one pull request, since every merge bills a push run
   and a full run: a note about a change (a handoff, an ADR amendment, a roadmap line)
   goes in the pull request it describes, never in a follow-up of its own.
+- **Know what the local gate costs.** Where a gate runs on a developer machine before
+  a push or over a batch of changes, record how long each part takes and what it
+  found. A part that repeats what CI runs on the same commit stays only while it finds
+  faults CI would find later or not at all; otherwise it runs only for the changes
+  that need it. Keep the part CI leaves out, such as the scenarios of the features the
+  change touches when CI falls back to `@smoke`.
 - **Pin what CI runs.** Pin a runner image to a version, and every action or task to
   its full commit SHA, the CI service's own included. Read tool versions from files in
   the repository (the package manager field, a version file) that CI and a developer

@@ -66,26 +66,11 @@ export function commitAll(dir) {
   ])
 }
 
-// tanstack-start does not name the checks yet, so the copy does.
-function nameChecks(dir) {
-  const file = join(dir, 'standard/profiles/tanstack-start.md')
-  const text = readFileSync(file, 'utf8')
-  if (!/^checks:/m.test(text))
-    writeFileSync(
-      file,
-      text.replace(
-        /^references:.*$/m,
-        '$&\nchecks: tanstack-lint, postgres-schema',
-      ),
-    )
-}
-
 /** A copy of this repo's published files, as a git checkout `--source` can read. */
 export function makeSource() {
   const dir = tempDir('source')
   for (const path of ['standard', 'checks', 'scripts', 'VERSION'])
     cpSync(join(ROOT, path), join(dir, path), { recursive: true })
-  nameChecks(dir)
   git(dir, ['init', '-q'])
   commitAll(dir)
   return dir

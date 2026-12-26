@@ -72,6 +72,12 @@ export const db = { $client: new pg.Pool(${JSON.stringify({ host, port, user, da
     assert.match(seeded.out, /schema-boolean: adopted with 1/)
     assert.deepEqual(readJson(app, 'standards-baseline.json').seeded, {
       'standards/schema-boolean': { 'public.a.paid': 1 },
+      // They belong to the database, so each entry is the setting's own name.
+      'standards/schema-timeouts': {
+        idle_in_transaction_session_timeout: 1,
+        lock_timeout: 1,
+        statement_timeout: 1,
+      },
     })
     const adopted = run()
     assert.equal(adopted.code, 0, adopted.out)

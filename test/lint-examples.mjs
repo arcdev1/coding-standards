@@ -347,6 +347,10 @@ export const examples = {
   'query-outside-repo': {
     pass: [
       [
+        'src/query/o.ts',
+        "export const f = () => pool.query('select 1')\nexport const g = (c) => c.query(options)\n",
+      ],
+      [
         'src/query/a-repo.ts',
         'export const f = ({ context }) => conn(context).select().from(t)\n',
       ],
@@ -362,6 +366,14 @@ export const examples = {
       ['src/query/e.ts', 'export const f = () => db.execute(sql`select 1`)\n'],
     ],
     fail: [
+      [
+        'src/query/n.ts',
+        "export const f = (o) => o.pool.query('select * from t')\n",
+      ],
+      [
+        'src/query/m.ts',
+        "export const f = () => pool.query('select * from t')\n",
+      ],
       ['src/query/f.ts', 'export const f = () => db.select().from(t)\n'],
       [
         'src/query/g.ts',
@@ -449,6 +461,10 @@ export const examples = {
   'error-message-branch': {
     pass: [
       [
+        'src/fault/s.ts',
+        "switch (error.code) {\n  case 'CONFLICT':\n    f()\n}\n",
+      ],
+      [
         'src/fault/a.ts',
         "export const f = (error) => error.code === 'CONFLICT'\n",
       ],
@@ -465,6 +481,10 @@ export const examples = {
       ],
     ],
     fail: [
+      [
+        'src/fault/r.ts',
+        "switch (error.message) {\n  case 'Taken':\n    f()\n    break\n  case 'Gone':\n    g()\n}\n",
+      ],
       [
         'src/fault/f.ts',
         "export const f = (err) => err.message === 'Not found'\n",
@@ -485,6 +505,14 @@ export const examples = {
   },
   'error-cause': {
     pass: [
+      [
+        'src/fault/w.ts',
+        "try { f() } catch (cause) { throw new AppError('CONFLICT', 'Taken', { cause }) }\n",
+      ],
+      [
+        'src/fault/v.ts',
+        "try { f() } catch (error) { throw new AppError('CONFLICT', 'Taken', { ...options, status: 4 }) }\n",
+      ],
       [
         'src/fault/j.ts',
         "try { f() } catch (error) { throw new AppError('CONFLICT', 'Taken', { cause: error }) }\n",
@@ -512,6 +540,14 @@ export const examples = {
     ],
     fail: [
       [
+        'src/fault/u.ts',
+        "try { f() } catch (error) { throw new AppError('CONFLICT', { status: 4 }) }\n",
+      ],
+      [
+        'src/fault/t.ts',
+        "try { f() } catch (error) { throw new AppError('CONFLICT', 'Taken', { status: 4 }) }\n",
+      ],
+      [
         'src/fault/p.ts',
         "try { f() } catch (error) { throw new AppError('CONFLICT', 'Taken') }\n",
       ],
@@ -523,6 +559,7 @@ export const examples = {
   },
   'env-in-function': {
     pass: [
+      ['src/env/h.ts', 'export const { APP_URL } = process.env\n'],
       ['src/env/a.ts', 'export const url = process.env.APP_URL\n'],
       ['src/config/a.ts', 'export const f = () => process.env.APP_URL\n'],
       // Named in the configModules setting.
@@ -532,6 +569,10 @@ export const examples = {
       ['src/env/d.ts', "export const f = () => { process.env.TZ = 'UTC' }\n"],
     ],
     fail: [
+      [
+        'src/env/g.ts',
+        'export const f = () => {\n  const { APP_URL } = process.env\n  return APP_URL\n}\n',
+      ],
       ['src/env/e.ts', 'export const f = () => process.env.APP_URL\n'],
       ['src/env/f.ts', "export const f = () => process.env['APP_URL']\n"],
       [
@@ -542,6 +583,10 @@ export const examples = {
   },
   'db-mock': {
     pass: [
+      [
+        'src/mock/n.test.ts',
+        "vi.mock('#/db/auth-schema')\nvi.mock('#/db/schema/order')\n",
+      ],
       ['src/mock/a.test.ts', "vi.mock('#/mail/mailer')\n"],
       ['src/mock/b.test.ts', "vi.mock('#/order/order-db-names')\n"],
       [
@@ -555,6 +600,8 @@ export const examples = {
       ],
     ],
     fail: [
+      ['src/db/m.test.ts', "vi.mock('./client')\n"],
+      ['src/mock/l.test.ts', "vi.mock('#/db/client')\n"],
       ['src/mock/e.test.ts', "vi.mock('#/db', () => ({ db: {} }))\n"],
       ['src/mock/f.test.ts', "vi.doMock('../db/index.ts')\n"],
       ['src/mock/g.test.ts', "vi.mock(import('@/db'))\n"],
@@ -695,6 +742,14 @@ export const examples = {
   'server-only-marker': {
     pass: [
       [
+        'src/marker/k.ts',
+        "import { neon } from './colors'\nexport const pink = neon('pink')\n",
+      ],
+      [
+        'src/marker/j.ts',
+        "import { neon } from '@neondatabase/serverless'\nexport const open = (url) => neon(url)\n",
+      ],
+      [
         'src/marker/a.ts',
         "// The client.\nimport '@tanstack/react-start/server-only'\nimport { Pool } from 'pg'\nexport const pool = new Pool({ max: 5 })\n",
       ],
@@ -713,6 +768,10 @@ export const examples = {
     ],
     fail: [
       [
+        'src/marker/i.ts',
+        "import { neon } from '@neondatabase/serverless'\nexport const sql = neon(url)\n",
+      ],
+      [
         'src/marker/e.ts',
         "import { Pool } from 'pg'\nexport const pool = new Pool({ max: 5 })\n",
       ],
@@ -729,6 +788,7 @@ export const examples = {
   },
   'slice-barrel': {
     pass: [
+      ['src/barrel/h/index.tsx', 'export const A = () => <p />\n'],
       ['src/barrel/a/index.ts', 'export const a = 1\n'],
       ['src/barrel/b/index.ts', "export type { A } from './a'\n"],
       ['src/barrel/c.ts', "export * from './a'\n"],
@@ -736,6 +796,7 @@ export const examples = {
       ['src/routes/api/barrel/index.ts', "export { a } from './-a'\n"],
     ],
     fail: [
+      ['src/barrel/g/index.tsx', "export { A } from './a'\n"],
       ['src/barrel/d/index.ts', "export * from './a'\nexport * from './b'\n"],
       ['src/barrel/e/index.ts', "export { a } from './a'\n"],
       ['src/barrel/f/index.ts', "import { a } from './a'\nexport { a }\n"],

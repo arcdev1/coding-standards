@@ -207,11 +207,15 @@ function isDatabase(expression) {
   )
 }
 
-/** True for a query on the database, from Drizzle's builder or `db.query`. */
+/** True for a query, from Drizzle's builder, `db.query` or the driver's `pool`. */
 function isQuery(node) {
   const callee = bare(node.callee)
   if (callee.type !== 'MemberExpression') return false
   const method = callee.property.name
+  if (method === 'query') {
+    const pool = bare(callee.object)
+    return (pool.property?.name ?? pool.name) === 'pool'
+  }
   if (/^(findMany|findFirst)$/.test(method)) {
     const table = bare(callee.object)
     return (
@@ -226,13 +230,11 @@ function isQuery(node) {
   )
 }
 
-/** True for `execute(sql\`select 1\`)`, a health check that reads no table. */
+/** True for `execute(sql`select 1`)` and `query('select 1')`, a health check that reads no table. */
 function isPing(node) {
   const [statement] = node.arguments
-  return (
-    statement?.type === 'TaggedTemplateExpression' &&
-    /^\s*select\s+1\s*;?\s*$/i.test(textOf(statement.quasi) ?? '')
-  )
+  const text = textOf(statement?.quasi ?? statement) ?? ''
+  return /^\s*select\s+1\s*;?\s*$/i.test(text)
 }
 
 /**
@@ -305,6 +307,14 @@ function catchAround(node) {
     if (parent.type === 'CatchClause') return parent
   return undefined
 }
+
+/** False only for an object written out with no `cause` in it. */
+const mayHoldCause = (options) =>
+  options.type !== 'ObjectExpression' ||
+  options.properties.some(
+    (p) =>
+      p.type === 'SpreadElement' || (p.key.name ?? p.key.value) === 'cause',
+  )
 
 /** True for `process.env.SEED ?? …` and `process.env.SEED ? … : …`. */
 function hasSeedFromEnvironment(node, context) {
@@ -602,6 +612,13 @@ const rules = {
           if (isErrorMessage(node.callee.object) && hasText(node.arguments[0]))
             report(node)
         },
+        SwitchStatement({ discriminant, cases }) {
+          if (
+            isErrorMessage(discriminant) &&
+            cases.some((branch) => hasText(branch.test))
+          )
+            report(discriminant)
+        },
       }
     },
   ),
@@ -609,24 +626,39 @@ const rules = {
     "ThrowStatement > NewExpression[callee.name='AppError']",
     'Keep the caught error as the cause: `new AppError(code, message, { cause: error })` (§9).',
     (node) => {
-      const [, second, options] = node.arguments
+      const [, second, third] = node.arguments
+      const options =
+        third ?? (second?.type === 'ObjectExpression' ? second : undefined)
       return (
         catchAround(node)?.param?.type !== 'Identifier' ||
-        options !== undefined ||
-        second?.type === 'ObjectExpression' ||
         /^(options|opts)$/.test(second?.name ?? '') ||
-        node.arguments.some((argument) => argument.type === 'SpreadElement')
+        node.arguments.some((argument) => argument.type === 'SpreadElement') ||
+        (options !== undefined && mayHoldCause(options))
       )
     },
   ),
   'env-in-function': refuse(
-    "MemberExpression[object.object.name='process'][object.property.name='env']",
+    [
+      "MemberExpression[object.object.name='process'][object.property.name='env']",
+      // const { KEY } = process.env
+      "VariableDeclarator[init.object.name='process'][init.property.name='env'] > ObjectPattern > *",
+    ].join(', '),
     'Read the environment once, at startup, in `src/config/`, and take the value from `context` or as an argument. Name a config module that is elsewhere in the `configModules` setting (§8).',
     (node) => !runsOnCall(node) || isAssigned(node),
   ),
   'db-mock': rule(
     'Run the test on the throwaway PostgreSQL database, with no mock and no in-memory database (§11).',
     ({ context, report }) => {
+      // A module of a `db` folder, but not the schema, which holds no connection.
+      const isDatabaseModule = (from) => {
+        const path = from.startsWith('.')
+          ? appPath(resolve(dirname(context.filename), from))
+          : from.replace(/^[#@~]\//, 'src/')
+        return (
+          /^src\/(.*\/)?db(\/|\.ts$|$)/.test(path) &&
+          !/(^|[/-])schema(\/|\.ts$|$)/.test(path)
+        )
+      }
       const visit = (node) => {
         const from = node.source?.value ?? ''
         if (
@@ -649,10 +681,7 @@ const rules = {
           if (wrapsOriginal(factory, context)) return
           // vi.mock('#/db') and vi.mock(import('#/db'))
           const from = textOf(target) ?? textOf(target?.source) ?? ''
-          if (
-            /^(pg|drizzle-orm)(\/|$)/.test(from) ||
-            /^(#|@|~|\.{1,2})\/(.*\/)?db(\/index)?(\.ts)?$/.test(from)
-          )
+          if (/^(pg|drizzle-orm)(\/|$)/.test(from) || isDatabaseModule(from))
             report(node)
         },
       }
@@ -713,6 +742,7 @@ const rules = {
       const built = []
       let firstImport
       let isOtherPool = false
+      let neon
       return {
         ImportDeclaration(node) {
           firstImport ??= node.source.value
@@ -721,11 +751,18 @@ const rules = {
             node.specifiers.some((s) => s.local.name === 'Pool')
           )
             isOtherPool = true
+          if (node.source.value === '@neondatabase/serverless')
+            neon = node.specifiers.find((s) => s.imported?.name === 'neon')
+              ?.local.name
         },
         "NewExpression:matches([callee.name='Pool'], [callee.property.name='Pool']), CallExpression[callee.name=/^(drizzle|betterAuth)$/]"(
           node,
         ) {
           if (!runsOnCall(node)) built.push(node)
+        },
+        CallExpression(node) {
+          if (neon && node.callee.name === neon && !runsOnCall(node))
+            built.push(node)
         },
         IfStatement({ test, consequent }) {
           const first =
@@ -1003,7 +1040,7 @@ export default [
     names: ['test-support-import'],
   }),
   block({
-    files: ['src/**/index.ts'],
+    files: ['src/**/index.{ts,tsx}'],
     ignores: ['src/routes/**', 'src/db/**', ...TEST_CODE],
     names: ['slice-barrel'],
   }),

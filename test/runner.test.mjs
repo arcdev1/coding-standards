@@ -151,7 +151,39 @@ for (const eslint of ESLINTS) {
       arrange(app)
       assert.equal(lint(app)['standards/no-todo'], undefined)
       assertCheck(app, /standards\/no-todo: src\/(old\/)?a\.ts:[12]\b/)
+      assertCheck(
+        app,
+        /hides from the app's own lint: standards\/no-todo at src\/(old\/)?a\.ts:[12]\. /,
+      )
     })
+
+  test(`${eslint}: --check speaks of a hidden violation only where one is hidden`, () => {
+    const app = adopted({ eslint })
+    const hides = "hides from the app's own lint"
+    const TODO = '// TODO: one\n'
+    const allow = '// eslint-disable-next-line'
+    for (const text of [
+      `${TODO}export const a = 1\n`,
+      // A comment for another rule, on another line, or in a string.
+      `${allow} no-console -- the entry prints\n${TODO}export const a = 1\n`,
+      `${TODO}${allow} standards/no-todo -- x\nexport const a = 1\n`,
+      `${TODO}export const a = '/* eslint-disable */'\n`,
+    ]) {
+      write(app, { 'src/a.ts': text })
+      const { code, out } = runner(app, ['--check'])
+      assert.equal(code, 1, out)
+      assert.match(out, /standards\/no-todo: src\/a\.ts:/)
+      assert.ok(!out.includes(hides), out)
+    }
+    // Of three, only the hidden one is named.
+    write(app, {
+      'src/a.ts': `${TODO}${allow} standards/no-todo -- x\n${TODO}export const a = 1\n`,
+      'src/b.ts': `${TODO}export const b = 1\n`,
+    })
+    const { out } = runner(app, ['--check'])
+    assert.match(out, /own lint: standards\/no-todo at src\/a\.ts:3\. /)
+    assert.equal(out.split(hides).length, 2, out)
+  })
 }
 
 test('an exempt entry covers a violation in --check, and a comment is not needed', () => {

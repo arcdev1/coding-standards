@@ -5,27 +5,54 @@ the reference files.
 
 Versioning: `MAJOR.MINOR.PATCH` in [`VERSION`](VERSION), bumped on every content
 change, with the commit tagged `v<version>`. `MAJOR` = a rule changed or was removed
-in a way that could fail existing code review; `MINOR` = a rule added; `PATCH` =
+in a way that could fail existing code review; `MINOR` = a rule or a check added; `PATCH` =
 wording, examples, or typo fixes with no change in what passes.
 
-## Unreleased
+A new check that ships with a baseline is `MINOR`, also when it makes an existing rule stricter. The
+app records what it already has with `--baseline`, so none of its existing code fails, and only new
+code is held to the check. `standards:check` still fails between the sync and that first
+`--baseline`, so both go in one pull request.
 
-Before you take this version:
+## 5.1.0 — 2026-12-26
 
-- Run `pnpm add -D dependency-cruiser@18.9.1`, sync, then run
-  `node scripts/standards-sync.mjs --baseline` once, in the same pull request. `standards:check`
-  fails until you do.
-- Leave `'import/no-cycle': 'off'` in the app's ESLint config. The new check covers what that rule
+`standards:check` now enforces more of the standard. Five new checks read an app's imports, CI
+workflows, migrations, server edges, and configuration.
+
+Before you take this version, do these steps in one pull request. `standards:check` fails until they
+are done. The README has the details under "Take 5.1 in an app that has 5.0".
+
+- Copy the 5.1.0 `scripts/standards-sync.mjs` first, then sync. The 5.0 runner cannot run the new
+  checks, and fails with a message that says so.
+- Run `pnpm add -D dependency-cruiser@18.9.1 yaml@2.9.1`.
+- Write the settings in `.standards.json` before the first `--baseline`, because that run fixes each
+  rule's total. `permission-census` needs the names of your guards.
+- Set `fetch-depth: 0` on the checkout of the CI job that runs `standards:check`. `migrations` reads
+  the git history.
+- Run `node scripts/standards-sync.mjs --baseline`, with the test database running.
+- Leave `'import/no-cycle': 'off'` in the app's ESLint config. `import-loops` covers what that rule
   does, and also the type-only imports that it skips.
 
 Added:
 
-- `import-loops`, for the `tanstack-start` and `capacitor-pwa` profiles: it reads every import and
-  refuses a loop between files. It fails when it cannot follow the app's imports. The failure lists
-  the loop file by file and names the import that is cheapest to cut. The baseline records each
-  import inside an old loop, so a new one fails. In a workspace, `packages` in `.standards.json`
-  lists the folders to read.
-- `standards:check` can run a check itself, so the app wires in nothing.
+- `import-loops`, for `tanstack-start` and `capacitor-pwa`: it reads every import and refuses a loop
+  between files. The failure lists the loop file by file and names the import that is cheapest to
+  cut. The baseline records each import inside an old loop, so a new one fails. In a workspace,
+  `packages` in `.standards.json` lists the folders to read. No app can switch this check off.
+- `ci-workflows`, for `tanstack-start`, `capacitor-pwa` and `python-fastapi`: it reads the GitHub and
+  Gitea workflow files and checks action pins, runner and tool versions, the token, secrets, path
+  filters, and concurrency (§12.1). An app whose CI runs on another service switches it off with that
+  reason.
+- `migrations`, for `tanstack-start` and `capacitor-pwa`: it compares the Drizzle migrations with
+  their journal, their snapshots, the schema, and the base branch (§7.4). An app with no Drizzle
+  migrations switches it off with that reason.
+- `permission-census`, for `tanstack-start`: every server function and route handler names its guard
+  in middleware (§8.1). An app with no sign-in switches it off with that reason.
+- `app-config`, for `tanstack-start`: gate scripts, TypeScript, Prettier, Vitest and Playwright
+  settings, file names, `components.json`, the root route's boundaries, CSRF, `DESIGN.md`, superseded
+  ADRs, skipped scenarios, and the package manager. An app can turn off one of its rules with a
+  reason.
+- The runner has a `run` kind of check, which `standards:check` runs itself, so the app wires in
+  nothing. A check can also be `required`: the runner then refuses to switch it off.
 
 Rules whose meaning changes:
 
@@ -34,6 +61,20 @@ Rules whose meaning changes:
 - Core §2: `standards:check` passes on every commit, on a developer's machine and in CI.
   Before, only the README named it, and only for CI.
 - Profiles `tanstack-start` and `capacitor-pwa` §4: the rule covers files as well as slices.
+- Profile `tanstack-start` §7.4: a migration that has reached the trunk is never edited or removed.
+  Before, the text said only that nobody edits a generated migration by hand.
+- Profile `tanstack-start` §8.1: the census covers route handlers as well as server functions, and
+  replaces the Vitest test each app wrote. The list of edges that need no permission moves from that
+  test to `exempt` in `standards-baseline.json`.
+- Profile `tanstack-start` §11.1: `reducedMotion` may be set directly in `use`, in a Playwright
+  version that has the option.
+- This changelog: a new check that ships with a baseline is a `MINOR` change.
+
+Shortened, because a check now holds the detail and its message says what to correct:
+
+- Profile `tanstack-start` §0 (`components.json`), §2 (the scripts), §3 (the dot suffixes), §4 (how
+  to fix a loop), §8.1 (how to write the census), and §11.1 (`@pending`). Each rule is still stated,
+  because an app that turns a check off still follows it.
 
 ## 5.0.0 — 2026-12-25
 

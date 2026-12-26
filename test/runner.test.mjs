@@ -458,6 +458,7 @@ for (const [profile, names] of Object.entries({
     'ci-workflows',
     'migrations',
     'permission-census',
+    'app-config',
   ],
   'capacitor-pwa': ['import-loops', 'ci-workflows', 'migrations'],
   'python-fastapi': ['ci-workflows'],

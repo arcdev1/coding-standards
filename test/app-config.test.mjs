@@ -1,21 +1,13 @@
 // app-config: what each rule accepts and what it refuses, on small apps.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import {
-  chmodSync,
-  cpSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-} from 'node:fs'
+import { chmodSync, cpSync, mkdirSync, rmSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { run } from '../checks/app-config/index.mjs'
 import {
   ROOT,
-  commitAll,
   makeApp,
   makeSource,
   only,
@@ -753,7 +745,6 @@ test('each message names the file, the fix and the section', async () => {
 
 test('standards:check runs it from where the sync puts it', () => {
   const source = makeSource()
-  commitProfile(source)
   const { 'DESIGN.md': missing, ...rest } = CONFORMING
   assert.ok(missing)
   const app = makeApp({
@@ -781,12 +772,3 @@ test('standards:check runs it from where the sync puts it', () => {
   assert.equal(code, 1)
   assert.match(out, /standards\/tool-versions: \.nvmrc is missing or empty/)
 })
-
-/** Names the check in the profile of a source, as the release does. */
-function commitProfile(source) {
-  const file = 'standard/profiles/tanstack-start.md'
-  const text = readFileSync(join(source, file), 'utf8')
-  if (/^checks:.*\bapp-config\b/m.test(text)) return
-  write(source, { [file]: text.replace(/^checks: /m, 'checks: app-config, ') })
-  commitAll(source)
-}

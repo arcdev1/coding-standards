@@ -93,7 +93,8 @@ Node-side configs, and any server package. Every `tsconfig` declares `strict`,
 `node scripts/standards-sync.mjs --init` prints what is still to do.
 
 - **`import-loops`** reads every import and refuses a loop between files
-  ([§4](#4-project-structure)). A workspace lists its package folders in `.standards.json`.
+  ([§4](#4-project-structure)). A workspace lists its package folders in `.standards.json`. Every app
+  runs this check. An app records its old loops in the baseline and never switches the check off.
 - **`ci-workflows`** reads the GitHub and Gitea workflow files
   ([§12.1](#121-continuous-integration-and-deploys)).
 - **`migrations`** compares the server's Drizzle migrations with their journal, their snapshots, the

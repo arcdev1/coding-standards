@@ -3,7 +3,7 @@ name: tanstack-start
 title: TanStack Start
 summary: Full-stack React on TanStack Start, with Drizzle over PostgreSQL, Better Auth, shadcn/ui, Vitest and playwright-bdd.
 references: postgres, drizzle, ci, test-harness, tanstack-testing, visual-directions
-checks: tanstack-lint, postgres-schema, import-loops, ci-workflows, migrations, permission-census
+checks: tanstack-lint, postgres-schema, import-loops, ci-workflows, migrations, permission-census, app-config
 ---
 
 <!-- slot: stack -->
@@ -50,12 +50,11 @@ Use this framework primitive for each concern:
   nothing else. Put a component the app writes (a theme toggle) elsewhere in `components/`.
 - **Change a primitive in one of three ways:** wrap it, use its variants and `className`, or
   change the tokens in the entry CSS.
-- **Commit `components.json`.** The generator requires it. Set:
-  - `style: "new-york"`, `tsx: true`, `rsc: false`, `iconLibrary: "lucide"`
-  - `tailwind.cssVariables: true`, and `tailwind.config: ""` (Tailwind v4 has no JS config)
-  - `tailwind.baseColor`: the base that matches the app's token hue (`neutral` for achromatic),
-    even for a hand-tuned palette
-  - aliases on the repo's `#/` path: `components`, `ui`, `utils: "#/lib/utils"`, `lib`, `hooks`
+- **Commit `components.json`.** The generator requires it. It sets the `new-york` style, TSX without
+  RSC, `lucide` icons, CSS variables, an empty `tailwind.config` (Tailwind v4 has no JS config), and
+  every alias on the `#/` path, with `utils` as `#/lib/utils`. `standards/components-json` prints the
+  key to correct. In review, check that `tailwind.baseColor` is the base that matches the app's token
+  hue (`neutral` for achromatic), even for a hand-tuned palette.
 - **Never run a fresh `shadcn init` on an app that already has `components/ui/`.** `init`
   regenerates the base primitives and rewrites the Tailwind entry CSS, which destroys hand-tuned
   tokens and any brand layer. Write `components.json` by hand instead, then use `add` only.
@@ -104,7 +103,11 @@ The sync copies these checks into `standards/`, beside this file:
 - **`permission-census`** finds every server function and route handler, and the guard each one names
   ([§8.1](#81-permissions-and-navigation)).
 
-You wire in the first two. `standards:check` runs the others itself.
+- **`app-config`** reads the configuration files, the package scripts, and the file names. It never runs
+  a config. A value that only a run could tell is stated in `.standards.json` with its reason.
+
+You wire in the first two. `standards:check` runs the others itself. Every app runs `import-loops`.
+An app records its old loops in the baseline and never switches the check off.
 
 Spread the lint rules last in the config, after the app's own blocks:
 
@@ -132,15 +135,9 @@ export default [
 - **In review, check that no field value is in `useState`.** `standards/form-submit` checks only the
   submit path. A server error (a taken email) may be there until the field is next edited.
 
-The five steps are package scripts:
-
-| Script      | Runs                                              |
-| ----------- | ------------------------------------------------- |
-| `check`     | `prettier --check .`                              |
-| `lint`      | `eslint`                                          |
-| `typecheck` | `tsc --noEmit`                                    |
-| `test`      | `vitest`, the unit/integration suite              |
-| `test:e2e`  | `bddgen && playwright test`, the end-to-end suite |
+The five steps are package scripts: `check` runs `prettier --check .`, `lint` runs `eslint`,
+`typecheck` runs `tsc --noEmit`, `test` runs `vitest`, and `test:e2e` runs
+`bddgen && playwright test`.
 <!-- /slot -->
 
 <!-- slot: 3 -->
@@ -148,13 +145,11 @@ The five steps are package scripts:
 
 - **A dash (kebab-case) names a module.** The whole name is one concept: `app-error.ts`,
   `auth-client.ts`, `order-repo.ts`.
-- **A dot marks a delimiter a tool or the framework acts on:**
-  - file-based route segments (`posts.$postId.tsx` → `/posts/$postId`)
-  - generated files (`*.gen.ts`)
-  - ecosystem suffixes tools glob (`.test`, `.config`, `.d`)
+- **A dot marks a delimiter a tool or the framework acts on:** a route segment
+  (`posts.$postId.tsx` → `/posts/$postId`), a generated file (`*.gen.ts`), or a suffix a tool globs
+  (`.test`, `.config`, `.d`).
 - **Never mark a layer with a dot** (`*.service.ts`, `*.middleware.ts`). No tool globs those
   suffixes, and inside a file-based routes folder a dot already means a route segment.
-- **To choose:** if a tool globs the suffix, use a dot. Otherwise use a dash.
 <!-- /slot -->
 
 <!-- slot: 4 -->
@@ -567,14 +562,14 @@ The mechanics of both checks are in
 <!-- slot: 11.1 -->
 playwright-bdd compiles the feature files into Playwright specs with `bddgen`.
 
-- **Exclude `@pending` at generation**: `defineBddConfig({ tags: 'not @pending', … })`. Keep the
-  default `missingSteps`.
+- **Exclude `@pending` at generation** (`tags: 'not @pending'`), and keep the default `missingSteps`.
 - **Give each Playwright worker its own database and app server.** One shared server with
   `workers: 1` is acceptable only while the full suite takes under five minutes. The mechanics are
   in [`CODING_STANDARDS.tanstack-testing.md`](CODING_STANDARDS.tanstack-testing.md).
 - **Run against a build, never the dev server.** `vite dev` compiles each page on first request,
   which slows the suite on every page.
-- **Set `contextOptions: { reducedMotion: 'reduce' }`** in the Playwright `use` block.
+- **Set `reducedMotion: 'reduce'` in the Playwright `use` block**, under `contextOptions`, or directly
+  in a Playwright version that has the option.
 - **Create a seeded session with the auth library's own sign-in.** Call it from a test-only route
   under `/api/test/`, which returns the cookies the pages would set.
 - **Start waiting for the response before the action:**

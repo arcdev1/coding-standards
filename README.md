@@ -168,6 +168,10 @@ No check reads what a test run or a build leaves outside `src/` in `playwright-r
 also skips every folder named `dist`, `build` or `coverage`, and the web bundle that `cap copy` puts
 under `ios/` or `android/`.
 
+`import-loops` also leaves out a file that git ignores, such as a bundle a build writes beside its
+source, unless a file of the app imports it. A generated file that the source imports, such as a route
+tree, is read like any other. With no git repository, it reads every file outside those folders.
+
 **Adopt the checks in one pull request** that holds the sync, the wiring and the
 baseline. `standards:check` fails until all three are in place, so a pull request with
 the sync alone is red.

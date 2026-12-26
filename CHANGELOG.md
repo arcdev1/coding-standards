@@ -13,6 +13,15 @@ app records what it already has with `--baseline`, so none of its existing code 
 code is held to the check. `standards:check` still fails between the sync and that first
 `--baseline`, so both go in one pull request.
 
+## 5.1.1 — 2026-12-26
+
+- `import-loops` no longer reads a build that git ignores. A bundle written beside its source, in a
+  folder with any name, made `standards:check` fail with "imports lead to no file", or was reported
+  as a loop. The check now asks git which files it ignores. An ignored file that the app's own source
+  imports is still read, so a loop through a generated file is still found, and a tracked file is read
+  whatever `.gitignore` says. An app only syncs, unless its baseline records a loop inside an ignored
+  build: then run `node scripts/standards-sync.mjs --baseline` once, and those entries go.
+
 ## 5.1.0 — 2026-12-26
 
 `standards:check` now enforces more of the standard. Five new checks read an app's imports, CI

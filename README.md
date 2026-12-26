@@ -274,7 +274,7 @@ that takes settings:
     "text-entries": {
       "texts": ["src/**/*-copy.ts"],
       "legal": ["src/terms/terms-copy.ts", "src/order/order-copy.ts#REFUND.terms"],
-      "legalMark": "legalGroup",
+      "legalMark": "legalKind",
       "notLegal": [{ "text": "src/help/help-copy.ts", "reason": "quotes the label of a button" }]
     },
     "statement-counts": {

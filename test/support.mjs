@@ -203,3 +203,19 @@ export function lint(dir) {
 export function readJson(dir, file) {
   return JSON.parse(readFileSync(join(dir, file), 'utf8'))
 }
+
+/** `files` in each folder that a test run or a build leaves behind. */
+export const leftovers = (files) =>
+  Object.fromEntries(
+    [
+      'playwright-report/trace/assets',
+      'test-results/order',
+      'blob-report',
+      'storybook-static/assets',
+      'dist-ssr/assets',
+      'coverage-e2e',
+      'e2e/playwright-report/trace',
+    ].flatMap((folder) =>
+      Object.entries(files).map(([file, text]) => [`${folder}/${file}`, text]),
+    ),
+  )

@@ -158,10 +158,15 @@ A check reaches your app in one of three ways, named by `wiring.kind` in its `ch
 
 - `eslint`: you spread its rules in your ESLint config.
 - `test`: a test of yours calls it.
-- `run`: `standards:check` runs it. There is nothing to wire in, so nothing can unwire it.
+- `run`: `standards:check` runs it. There is nothing to wire in.
 
 Each rule has an ID, such as `standards/form-submit`, listed with its section of the
 standard in the check's `check.json`. The files make no network call and read no secret.
+
+No check reads what a test run or a build leaves outside `src/` in `playwright-report`,
+`test-results`, `blob-report`, `storybook-static`, `dist`, `dist-*` or `coverage-*`, and `import-loops`
+also skips every folder named `dist`, `build` or `coverage`, and the web bundle that `cap copy` puts
+under `ios/` or `android/`.
 
 **Adopt the checks in one pull request** that holds the sync, the wiring and the
 baseline. `standards:check` fails until all three are in place, so a pull request with

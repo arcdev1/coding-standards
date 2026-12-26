@@ -7,6 +7,7 @@ import { test } from 'node:test'
 
 import { run } from '../checks/ci-workflows/index.mjs'
 import {
+  leftovers,
   makeApp,
   makeSource,
   only,
@@ -415,6 +416,17 @@ accepts('a pull request whose old run is cancelled', [
 ])
 
 // ---- where it looks, and when it refuses to judge ----
+
+test('what a test run or a build leaves behind is not read', () => {
+  const bad = 'on: push\njobs: {}\n'
+  assert.deepEqual(
+    found({
+      [CI]: workflow(),
+      ...leftovers({ 'a.yml': bad, '.github/workflows/a.yml': bad }),
+    }),
+    [],
+  )
+})
 
 test('both folders are read, from an app in a subfolder', () => {
   const root = repo({

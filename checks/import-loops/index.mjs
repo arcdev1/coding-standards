@@ -18,8 +18,18 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const RULE = 'standards/import-loop'
 const SCRIPT = /\.[cm]?[jt]sx?$/
 const GENERATED = /\.gen\.[cm]?[jt]sx?$/
-const NOT_SOURCE =
-  /(^|\/)(\.[^./][^/]*|node_modules|dist|build|coverage)(\/|$)|^standards\//
+const NOT_SOURCE = new RegExp(
+  [
+    /(^|\/)(\.[^./][^/]*|node_modules|dist|build|coverage)(\/|$)/,
+    /^standards\//,
+    // What a test run or a build leaves behind. Under src/ such a name is the app's own.
+    /^(?!src\/|.*\/src\/)(.*\/|)(playwright-report|test-results|blob-report|storybook-static|(dist|coverage)-[^/]*)\//,
+    // The web bundle that `cap copy` puts in the native projects.
+    /(^|\/)(ios|android)\/(.*\/|)public\//,
+  ]
+    .map(({ source }) => source)
+    .join('|'),
+)
 
 /**
  * The files of `app` that `wanted` accepts, as paths relative to it with forward

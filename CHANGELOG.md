@@ -34,8 +34,8 @@ are done. The README has the details under "Take 5.1 in an app that has 5.0".
 - Run `node scripts/standards-sync.mjs --baseline`, with the test database running. Read the findings
   in `standards-baseline.json`. Fix them or write `exempt` entries, and move the list in your own
   permission test to `exempt`. Then run `--baseline` again to lower the counts.
-- Leave `'import/no-cycle': 'off'` in the app's ESLint config. `import-loops` covers what that rule
-  does, and also the type-only imports that it skips.
+- Delete an `'import/no-cycle'` line from the app's ESLint config. `import-loops` covers that rule, and
+  also reads type-only imports.
 
 Added:
 

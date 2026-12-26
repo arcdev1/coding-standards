@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import {
+  leftovers,
   makeApp,
   makeSource,
   only,
@@ -437,6 +438,43 @@ test('no setting takes the root package out of the check', () => {
   const bare = appWith(WORKSPACE, { settings: others })
   rmSync(join(bare, 'package.json'))
   assertFails(bare, 'does not name the root package')
+})
+
+const LOOP = {
+  'a.js': `import './b.js'\n`,
+  'b.js': `import './a.js'\n`,
+}
+
+test('what a test run or a build leaves behind is not read', () => {
+  assertPasses(
+    appWith({
+      ...CLEAN,
+      ...leftovers(LOOP),
+      'ios/App/App/public/assets/a.js': LOOP['a.js'],
+      'ios/App/App/public/assets/b.js': LOOP['b.js'],
+      'android/app/src/main/assets/public/a.js': LOOP['a.js'],
+      'android/app/src/main/assets/public/b.js': LOOP['b.js'],
+    }),
+  )
+
+  // The app's own code is, also under such a name.
+  for (const folder of ['src/test-results', 'src/coverage-rules', 'reports'])
+    assertFails(
+      appWith({
+        [`${folder}/a.ts`]: `import './b'\n`,
+        [`${folder}/b.ts`]: `import './a'\n`,
+      }),
+      `${folder}/a.ts:1 imports ${folder}/b.ts`,
+    )
+})
+
+test('a report in a workspace is no source of its root', () => {
+  const app = appWith(
+    { ...WORKSPACE, ...leftovers({ ...LOOP, 'package.json': {} }) },
+    { settings: { packages: ['apps/web', 'apps/api'] } },
+  )
+  rmSync(join(app, 'src'), { recursive: true })
+  assertPasses(app)
 })
 
 test('a workspace whose root holds no source does not name the root', () => {

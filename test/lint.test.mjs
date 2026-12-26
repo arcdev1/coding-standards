@@ -5,6 +5,7 @@ import { test } from 'node:test'
 import { examples } from './lint-examples.mjs'
 import {
   ESLINTS,
+  leftovers,
   lint,
   makeApp,
   makeSource,
@@ -69,6 +70,27 @@ for (const eslint of ESLINTS) {
       )
       assert.equal(hits.length, count, `${name} on ${file}:\n${code}`)
     }
+  })
+
+  test(`${eslint}: what a test run or a build leaves behind is not read`, () => {
+    const code = '// TODO later\n/* eslint-disable */\n'
+    const app = synced({
+      eslint,
+      files: {
+        ...leftovers({ 'bundle.js': code }),
+        'dist/bundle.js': code,
+        '.output/server/bundle.mjs': code,
+        'src/test-results/a.ts': code,
+      },
+    })
+    const files = Object.entries(lint(app)).flatMap(([rule, at]) =>
+      rule.startsWith('standards/') ? at : [],
+    )
+    assert.ok(files.length > 0)
+    assert.deepEqual(
+      files.filter((at) => !at.startsWith('src/test-results/a.ts:')),
+      [],
+    )
   })
 
   test(`${eslint}: a baseline entry allows its count, and no more or fewer`, () => {

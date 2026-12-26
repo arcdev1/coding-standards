@@ -8,6 +8,7 @@ import { test } from 'node:test'
 import { run } from '../checks/app-config/index.mjs'
 import {
   ROOT,
+  leftovers,
   makeApp,
   makeSource,
   only,
@@ -436,6 +437,22 @@ test('file-name and file-suffix', async () => {
   await throws(story, /needs a "suffix" and a "reason"/, {
     suffixes: [{ suffix: 'stories' }],
   })
+})
+
+test('what a test run or a build leaves behind is not read', async () => {
+  const files = leftovers({
+    'TraceView.server.js': '',
+    'order.feature': '@skip\nFeature: Order\n  Scenario: Pay\n',
+  })
+  await accepts(files)
+  // Nor in a repository that does not ignore it.
+  const app = appWith(files)
+  execFileSync('git', ['init', '-q', app])
+  assert.deepEqual((await run({ app })).findings, [])
+  await refuses(
+    { 'src/test-results/OrderForm.tsx': '' },
+    'file-name src/test-results/OrderForm.tsx',
+  )
 })
 
 test('csrf', async () => {

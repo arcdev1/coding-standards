@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { run } from '../checks/permission-census/index.mjs'
-import { ROOT, tempDir, write } from './support.mjs'
+import { ROOT, leftovers, tempDir, write } from './support.mjs'
 
 const settings = {
   guards: ['requirePermission'],
@@ -377,6 +377,19 @@ test('test files, type files and other folders are not read', () => {
     listed(judge(files, { ...settings, dirs: ['src', 'scripts'] })),
     [[OPEN, 'scripts/a.ts#saveFn']],
   )
+})
+
+test('what a test run or a build leaves behind is not read', () => {
+  const files = {
+    'src/a.ts': IMPORTS + fn('.middleware([requirePermission(request)])'),
+    ...leftovers({ 'bundle.js': IMPORTS + fn('') }),
+  }
+  const all = { ...settings, dirs: ['.'] }
+  assert.deepEqual(listed(judge(files, all)), [])
+  // The app's own code is, also under such a name.
+  files['src/test-results/a.ts'] = IMPORTS + fn('')
+  assert.equal(listed(judge(files, all)).length, 1)
+  assert.equal(listed(judge(files)).length, 1)
 })
 
 test('an exempt entry needs a real reason', () => {

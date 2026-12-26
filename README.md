@@ -149,15 +149,16 @@ to `standards/<name>/`. You import it, and never edit it.
 | `bdd-coverage`      | Refuses a page that no scenario that runs, and no step, names                                | `typescript`                                            |
 | `host-rules`        | Asks GitHub or Gitea, on a schedule, whether the branch rules still hold                     | none                                                    |
 | `client-canary`     | Looks for server values in the client build, in CI                                           | `yaml`                                                  |
+| `loosening`         | Lists what a change loosens in the guards of the standard, for the owner's approval         | `yaml`                                                  |
 
 Which checks an app gets depends on its profile:
 
 | Profile                      | Checks                                       |
 | ---------------------------- | -------------------------------------------- |
 | `tanstack-start`             | all of them                                  |
-| `capacitor-pwa`              | `import-loops`, `ci-workflows`, `migrations` |
-| `python-fastapi`             | `ci-workflows`                               |
-| `kotlin-spring`, `rust-cli`  | none                                         |
+| `capacitor-pwa`              | `import-loops`, `ci-workflows`, `migrations`, `loosening` |
+| `python-fastapi`             | `ci-workflows`, `loosening`                  |
+| `kotlin-spring`, `rust-cli`  | `loosening`                                  |
 
 A check reaches your app in one of three ways, named by `wiring.kind` in its `check.json`:
 
@@ -389,32 +390,38 @@ until a later version reads its pipeline without a GitHub or Gitea workflow.
 For example: `"postgres-schema": { "off": "DynamoDB, no PostgreSQL" }`.
 
 **`import-loops` is on in every app whose profile names it.** An app may record its old loops in the
-baseline. It may never switch the check off, and the sync refuses an `off` for it.
+baseline. It may never switch the check off, and the sync refuses an `off` for it. The same is true of
+`loosening`, which every profile names.
 
 ### The approval job
 
-Only the owner approves a loosened guard (core §12). The job `standards-approval` lists each loosening
-of a pull request, and fails until the owner has approved that list. A pull request that loosens
-nothing passes.
+Only the owner approves a loosened guard (core §12). The check `loosening` lists what a change loosens:
+a higher count, a new exemption, a changed setting, a gate command that is gone or narrower, a vendored
+file that differs from its release, or a test setting that allows more. `standards:check` prints the
+list and fails nothing for it. The job `standards-approval` fails until the owner has approved each line.
 
 **Turn it on in this order:**
 
-1. Merge the pull request that adds `.github/workflows/standards-approval.yml`, a copy of
-   `standards/loosening/standards-approval.yml`. The job runs from the default branch, so on GitHub this
-   pull request has no run of it.
-2. Require the check in the rule of the default branch. Its name is `standards-approval` on GitHub, and
-   `standards-approval / standards-approval (pull_request_target)` on Gitea.
-3. Turn off "Dismiss stale approvals" in the branch rule. An approval then stands after a new commit
-   that adds no loosening.
+1. Write `"owner"` at the top of `.standards.json`: the number of the owner's account on that host.
+2. Copy `standards/loosening/standards-approval.yml`, unchanged, to `.github/workflows/` or
+   `.gitea/workflows/`. If your runner has another label, set the variable `CI_RUNNER`.
+3. Merge that pull request. On GitHub it gets no run of the job, because the job runs from the default
+   branch. The owner reads its list from `standards:check`.
+4. Then require the check in the rule of the default branch. Its name is `standards-approval` on GitHub,
+   and `standards-approval / standards-approval (pull_request_target)` on Gitea. Require it on a release
+   branch after the first promotion that carries the file.
+5. Keep "Dismiss stale approvals" off in the rule. An approval then stands after a new commit that adds
+   no loosening.
 
 **How the owner approves:**
 
 - **The author has another account, such as the project's GitHub App.** The owner approves the pull
-  request with a review. It counts for the exact list the owner saw. The next label starts the job
-  again, for example the one that marks the pull request ready. A label alone approves nothing.
-- **The author uses the owner's account.** A line in the description carries the approval, the label
-  `loosening-approved` starts the job again, and the approval rests on trust. The job's output gives the line. On a host where agents have no account of
-  their own, every approval rests on trust.
+  request with a review. It covers the list of the commit it was given on. A review starts nothing: set
+  `ready-to-merge` after it, and take that label off first if it is on. The label alone approves nothing.
+- **The author uses the owner's account.** The approval is the line
+  `Loosening approved YYYY-MM-DD [codes]: "the owner's words"` in the description, and then the label
+  `loosening-approved`. It rests on trust. On a host where agents have no account of their own, every
+  approval does.
 
 **What it does not stop.** The job stops accidents and shortcuts:
 
@@ -443,8 +450,8 @@ Do this in one pull request. An app that still has 5.0 does the steps of the 5.1
    `db:push` script. Put the wrapper of `client-canary` in front of the build command in CI. Delete the copied script behind `bdd:check`, its test and its config, the `bdd:check`
    scripts, and their CI step: `bdd-coverage` replaces them. Set `tagged`, if every page has its tag.
    Then run `--baseline` again, and commit the file.
-7. Copy `standards/loosening/standards-approval.yml` to `.github/workflows/`. Require its check only after
-   this pull request is merged ([The approval job](#the-approval-job)).
+7. Copy the workflow of [the approval job](#the-approval-job). Require its check only after this pull
+   request is merged.
 
 To try these steps in a copy of the app first, give the copy its own `node_modules` and set a test
 database of its own by hand. `--baseline` starts the app's Vitest, which writes to that database.

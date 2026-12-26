@@ -20,7 +20,8 @@ Every old rule keeps its ID and finds what it found. What a check finds beyond t
 baseline shows the new findings apart.
 
 Before you take this version, follow "Take 5.2 in an app that has 5.1" in the README, in one pull
-request. `standards:check` fails until it is done. No new package is needed.
+request. `standards:check` fails until it is done. An app on
+`kotlin-spring` or `rust-cli` needs the package `yaml`, and the others need no new one.
 
 Still to do after the adoption. The baseline holds these, so `standards:check` is green without them:
 
@@ -41,6 +42,9 @@ Added:
 - `standards:check` fails when a check of the app's profiles is missing. `--init` runs the checks, and
   finds a package in a workspace package.
 - `.standards.json` takes `"owner"`, the number of the owner's account on the git host.
+- `loosening`, for every profile: `standards:check` prints what a change loosens in the standard's guards.
+  The job `standards-approval` fails until the owner has approved each line with a review. No app may
+  switch the check off. It needs the package `yaml`.
 - `text-entries`, for `tanstack-start`: legal text is quoted in the step, no text of the app is empty,
   and every legal text is listed in `.standards.json`. Its rules are `legal-text-quoted`,
   `text-entry-empty`, `text-entry-unnamed` and `legal-text-unlisted`.

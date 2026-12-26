@@ -288,6 +288,8 @@ The sync copies these checks into `standards/`, beside this file:
   is gone ([§12.1](#121-continuous-integration-and-deploys)).
 - **`client-canary`** builds the app in CI with a marker in each server variable, and looks for the
   markers in the client files ([§6](#6-server--client-boundary)).
+- **`loosening`** lists what a change loosens in these guards, for the owner's approval
+  ([§12](#12-version-control-and-workflow)).
 
 You wire in the first two. `standards:check` runs the others itself. Every app runs `import-loops`.
 An app records its old loops in the baseline and never switches the check off.

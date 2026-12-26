@@ -873,6 +873,11 @@ export const examples = {
   },
   'floating-promise': {
     pass: [
+      // A folder beside src/ can be a project of its own, with other types.
+      [
+        'plugin/promise.ts',
+        'export const f = (work: () => Promise<void>) => {\n  work()\n}\n',
+      ],
       [
         'src/promise/a.ts',
         "import { save } from './save'\nexport async function f() {\n  await save()\n}\n",

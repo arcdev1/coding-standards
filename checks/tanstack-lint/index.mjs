@@ -1427,7 +1427,10 @@ export default [
     names: ['foundation-import'],
   }),
   block({
-    files: ['**/*.{ts,tsx}'],
+    // Named, because another folder can be a project with its own types, which the app's
+    // ESLint has not.
+    files: ['{src,server,scripts,features,playwright,e2e,test*}/**/*.{ts,tsx}'],
+    ignores: ['**/*.d.ts'],
     generatedUi: true,
     names: ['floating-promise', 'misused-promise'],
   }),

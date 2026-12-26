@@ -264,7 +264,7 @@
     {
       "id": "standards/source-file",
       "section": "2",
-      "probe": "src/order/order.mjs"
+      "probe": "src/order/order.js"
     },
     {
       "id": "standards/ui-app-code",

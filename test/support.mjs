@@ -123,7 +123,10 @@ export function makeApp({ eslint = 'eslint10', files = {} } = {}) {
       'utf8',
     ),
     'eslint.config.js': ESLINT_CONFIG,
-    'src/db/schema-standard.test.ts': WIRED_TEST,
+    // An app without the schema check has no test that imports it.
+    ...(files['.standards.json']?.checks?.['postgres-schema']?.off
+      ? {}
+      : { 'src/db/schema-standard.test.ts': WIRED_TEST }),
     ...files,
   })
   return dir

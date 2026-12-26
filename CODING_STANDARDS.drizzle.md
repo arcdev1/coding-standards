@@ -353,6 +353,7 @@ it('loads an order page in four statements whatever its line count', async () =>
 })
 ```
 
+- **Call it with `await` in the test itself.** A call in a helper, a `try` or an `if` does not count.
 - **Seed more than one child row**, so N+1 queries show as a count that grows.
 - **A lower count fails too.** Lower the number in the test, so the gain is kept.
 

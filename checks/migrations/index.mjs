@@ -26,6 +26,8 @@ import { dirname, join, posix, relative, sep } from 'node:path'
 
 import ts from 'typescript'
 
+import { gitEnv } from './git-ignored.mjs'
+
 const FROM_CONFIG = ['out', 'schema', 'dialect', 'casing']
 const SETTINGS = ['base', 'config', ...FROM_CONFIG]
 const MIGRATION = /^\d+_.*\.sql$/
@@ -614,12 +616,8 @@ function contains(git, commit) {
 }
 
 function gitIn(cwd) {
-  // A git hook sets variables that name another folder or index.
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')),
-  )
-  // A partial clone would otherwise download what it lacks.
-  Object.assign(env, { GIT_NO_LAZY_FETCH: '1', GIT_OPTIONAL_LOCKS: '0' })
+  // Without the first, a partial clone downloads what it lacks.
+  const env = { ...gitEnv(), GIT_NO_LAZY_FETCH: '1', GIT_OPTIONAL_LOCKS: '0' }
   return (...args) => {
     try {
       return execFileSync(

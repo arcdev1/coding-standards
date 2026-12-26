@@ -1331,4 +1331,106 @@ export const examples = {
       ['src/components/ui/d.tsx', "import { a } from '../../order/order'\n"],
     ],
   },
+  'step-database-import': {
+    pass: [
+      [
+        'features/steps/db-a.ts',
+        "import type { Order } from '../../src/db/schema'\n",
+      ],
+      [
+        'features/steps/db-b.ts',
+        "import { seedOrder } from './support/seed-order'\n",
+      ],
+      ['playwright/db-c.ts', "import { Pool } from 'pg'\n"],
+      [
+        'features/steps/db-c2.ts',
+        "import { orderCopy } from '#/order/order-copy'\n",
+      ],
+    ],
+    fail: [
+      ['features/steps/db-d.ts', "import { eq } from 'drizzle-orm'\n"],
+      [
+        'features/steps/db-e.ts',
+        "import { order } from '../../src/db/schema'\n",
+      ],
+      ['features/steps/db-f.ts', "import { db } from '#/db'\n"],
+      ['features/support/db-g.ts', "import { Pool } from 'pg'\n"],
+      [
+        'features/steps/db-h.ts',
+        "import { findOrder } from '#/order/order-repo'\n",
+      ],
+      [
+        'features/steps/db-i.ts',
+        "export const f = async () => (await import('#/db')).db\n",
+      ],
+    ],
+  },
+  'test-sleep': {
+    pass: [
+      ['src/sleep/a.test.ts', 'await new Promise((r) => setTimeout(r, 0))\n'],
+      ['src/sleep/b.test.ts', 'await sleep(300, { clock })\n'],
+      ['src/sleep/c.test.ts', 'await vi.waitFor(() => expect(sent).toBe(1))\n'],
+      [
+        'src/sleep/d.test.ts',
+        "await Promise.race([work, new Promise((r) => setTimeout(() => r('still running'), 500))])\n",
+      ],
+      [
+        'src/sleep/e.ts',
+        'export const f = () => new Promise((r) => setTimeout(r, 50))\n',
+      ],
+      [
+        'features/steps/no-sleep.ts',
+        'await page.evaluate(() => new Promise((resolve) => setTimeout(resolve)))\n',
+      ],
+      // The code under test is given a slow transport.
+      [
+        'src/sleep/f.test.ts',
+        'const send = () => new Promise((r) => setTimeout(() => { sent = true; r() }, 5))\n',
+      ],
+    ],
+    fail: [
+      ['src/sleep/g.test.ts', 'await new Promise((r) => setTimeout(r, 50))\n'],
+      [
+        'src/sleep/h.test.tsx',
+        'await new Promise<void>((resolve) => { setTimeout(() => resolve(), WAIT + 100) })\n',
+      ],
+      [
+        'src/sleep/i.test.ts',
+        "import { delay } from './delay'\nawait delay(40)\n",
+      ],
+      [
+        'src/sleep/__tests__/j.ts',
+        "import { setTimeout } from 'node:timers/promises'\nawait setTimeout(40)\n",
+      ],
+      ['src/sleep/k.test.ts', 'await scheduler.wait(40)\n'],
+      [
+        'features/steps/sleep.ts',
+        'await new Promise((r) => setTimeout(r, 250))\n',
+      ],
+    ],
+  },
+  'test-elapsed-time': {
+    pass: [
+      [
+        'src/elapsed/a.test.ts',
+        'expect(row.at).toBeGreaterThan(Date.now() - 1000)\n',
+      ],
+      ['src/elapsed/b.test.ts', 'expect(Date.now() - DAY).toBe(at)\n'],
+      ['src/elapsed/c.test.ts', 'expect(end - start).toBe(2)\n'],
+    ],
+    fail: [
+      [
+        'src/elapsed/d.test.ts',
+        'expect(Date.now() - started).toBeLessThan(1000)\n',
+      ],
+      [
+        'src/elapsed/e.test.ts',
+        'const took = performance.now() - started\nexpect(took).toBeLessThan(1000)\n',
+      ],
+      [
+        'src/elapsed/f.test.ts',
+        'expect(Math.round((Date.now() - started) / 1000)).toBe(2)\n',
+      ],
+    ],
+  },
 }

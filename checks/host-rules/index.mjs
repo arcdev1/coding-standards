@@ -1,16 +1,12 @@
 // The half of the host-rules check that needs no network: the app names its production
 // branches, and a scheduled workflow runs host.mjs, which asks the Git host for the
 // rules of each branch. That half needs a token, so `standards:check` never runs it.
-import {
-  GITEA,
-  GITHUB,
-  gitRoot,
-  readWorkflows,
-  runsOnSchedule,
-} from './workflows.mjs'
+import { relative } from 'node:path'
+
+import { COMMAND, scheduledStep } from './schedule.mjs'
+import { GITEA, GITHUB, gitRoot, readWorkflows } from './workflows.mjs'
 
 const RULE = 'standards/host-rules-run'
-const SCRIPT = 'standards/host-rules/host.mjs'
 
 const isText = (value) => typeof value === 'string' && value.trim() !== ''
 
@@ -64,12 +60,21 @@ export function run({ app, settings = {} }) {
       message:
         'the app does not name the branches that deploy production, so nothing checks that they are reserved for the owner. Add "host-rules": { "production": ["prod"] }, or { "production": { "none": "why" } }.',
     })
-  if (!runsOnSchedule({ app, workflows, script: SCRIPT }))
+  const wrong = scheduledStep({
+    workflows,
+    appFolder: relative(root, app) || '.',
+  })
+  if (wrong) {
+    const { file, id, faults } = wrong
+    const what = file
+      ? `the step in job ${id} of ${file} may not ask the host for its branch rules: ${faults.join('; ')}.`
+      : 'no scheduled workflow asks the host for its branch rules, so a rule that is switched off there goes unseen.'
     findings.push({
       rule: RULE,
       at: `${workflows[0].file.split('/')[0]}#scheduled step`,
-      message: `no scheduled workflow asks the host for its branch rules, so a rule that is switched off there goes unseen. After the package install of a scheduled run, add a step that runs \`node ${SCRIPT}\` with env GITHUB_TOKEN: \${{ github.token }}. It needs no secret and no further permission.`,
+      message: `${what} Give it a workflow of its own: a cron that runs at least weekly, and one job with no if that checks out, installs the packages and runs exactly \`${COMMAND}\` with env GITHUB_TOKEN: \${{ github.token }}. It needs no secret and no further permission.`,
     })
+  }
   return {
     findings,
     explain: (fresh) =>

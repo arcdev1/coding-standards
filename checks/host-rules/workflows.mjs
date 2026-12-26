@@ -1,5 +1,4 @@
-// Reads the workflow files for the two halves of this check: which steps run on a
-// schedule, and which checks a pull request into a branch can report.
+// Reads the workflow files, and tells which checks a pull request into a branch can report.
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
@@ -10,8 +9,8 @@ export const GITEA = '.gitea/workflows'
 
 const isMap = (value) =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
-const asMap = (value) => (isMap(value) ? value : {})
-const asList = (value) =>
+export const asMap = (value) => (isMap(value) ? value : {})
+export const asList = (value) =>
   value === undefined || value === null ? [] : [value].flat()
 
 export function gitRoot(app) {
@@ -51,43 +50,6 @@ export function readWorkflows({ root, folder }) {
         content,
       }
     })
-}
-
-// ---- the scheduled step ----
-
-const isOff = (value) => /^(\$\{\{\s*)?false\b/.test(String(value))
-
-/** The script's path, and each package script that runs it. */
-function waysToRun({ app, script }) {
-  const file = join(app, 'package.json')
-  const { scripts = {} } = existsSync(file)
-    ? JSON.parse(readFileSync(file, 'utf8'))
-    : {}
-  const names = Object.keys(scripts).filter((n) => scripts[n].includes(script))
-  return (run) =>
-    run.includes(script) || run.split(/[\s;&|]+/).some((w) => names.includes(w))
-}
-
-/** Whether a scheduled workflow has a step that runs `script` and can fail the run. */
-export function runsOnSchedule({ app, workflows, script }) {
-  const runs = waysToRun({ app, script })
-  return workflows.some(
-    ({ events, jobs }) =>
-      'schedule' in events &&
-      jobs.some(
-        ({ job }) =>
-          !isOff(job.if) &&
-          asList(job.steps).some(
-            (step) =>
-              runs(String(step?.run ?? '')) &&
-              !/\|\|/.test(step.run) &&
-              !isOff(step.if) &&
-              [step, job].every((part) =>
-                [undefined, null, false].includes(part['continue-on-error']),
-              ),
-          ),
-      ),
-  )
 }
 
 // ---- which checks a pull request into a branch reports ----

@@ -804,7 +804,13 @@ test('gate-arguments', async () => {
     ['typecheck', 'node node_modules/ts7/bin/tsc -b tsconfig.app.json'],
     ['test', 'CI=1 vitest run --coverage --reporter=dot'],
     ['test', 'vitest'],
+    ['test', 'vitest run --sequence.shuffle --sequence.seed 7 --maxWorkers=4'],
+    ['test', 'vitest --expect.requireAssertions=true --max-workers 50%'],
+    ['typecheck', 'tsc -NoEmit --STRICT --extendedDiagnostics'],
+    ['lint', 'NODE_OPTIONS=--max-old-space-size=3584 eslint --color'],
+    ['check', 'prettier -c . --cache --cache-location .cache/prettier'],
     ['test:e2e', 'bddgen && playwright test --reporter list -x'],
+    ['test:e2e', 'bddgen test --verbose && playwright test --retries 0 -j 2'],
     // gate-script reports this one.
     ['test:e2e', 'bddgen && playwright test --grep @smoke'],
   ])
@@ -833,6 +839,27 @@ test('gate-arguments', async () => {
     ['test:e2e', 'bddgen && playwright test --list'],
     ['test:e2e', 'bddgen && playwright test features/order'],
     ['test:e2e', 'bddgen && E2E_SERVER=dev playwright test'],
+    // Each undoes on the command line what a config file sets.
+    ['typecheck', 'tsc --noEmit --strict false'],
+    ['typecheck', 'tsc --noEmit --skipLibCheck --noImplicitAny false'],
+    ['typecheck', 'tsc --noEmit --exactOptionalPropertyTypes false'],
+    ['typecheck', 'tsc -noEmit -strict false'],
+    ['typecheck', 'tsc --build --dry'],
+    ['typecheck', 'tsc --build --clean'],
+    ['test', 'vitest --typecheck.only'],
+    ['test', 'vitest --expect.requireAssertions=false'],
+    ['test', 'vitest --expect.requireAssertions false'],
+    ['test', 'vitest --sequence.shuffle=false'],
+    ['test', 'vitest --no-sequence.shuffle'],
+    ['test', 'vitest --mode skip'],
+    ['test', 'vitest --retry 5'],
+    ['lint', 'eslint --inspect-config'],
+    ['test:e2e', 'bddgen --tags @none && playwright test'],
+    ['test:e2e', 'bddgen && bddgen --tags @none && playwright test'],
+    ['test:e2e', 'bddgen && playwright test --retries 20'],
+    ['test:e2e', 'bddgen && playwright test --repeat-each=0'],
+    // A flag that nobody has heard of yet.
+    ['lint', 'eslint --some-new-flag'],
   ])
     await refuses(scripts({ [step]: script, rules: 'eslint' }), at(step), off)
   // An app can say why its command still covers everything.
@@ -849,6 +876,16 @@ test('gate-arguments', async () => {
   })
   const folders = scripts({ lint: 'eslint src features' })
   await accepts(folders, stated('eslint src features'))
+  const [finding] = (
+    await run({
+      app: appWith(scripts({ lint: 'eslint --inspect-config' })),
+      settings: off,
+    })
+  ).findings
+  assert.match(
+    finding.message,
+    /not on this check's list.*Remove `--inspect-config`.*"values": \{"at":"package\.json#scripts\.lint","expression":"eslint --inspect-config","value":"eslint","reason":"\?"\}/,
+  )
   await throws(folders, /does not hold that expression/, stated('eslint src'))
 })
 

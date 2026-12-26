@@ -366,6 +366,71 @@ function isConstantText(expression, context) {
   )
 }
 
+const isZero = (node) => node === undefined || node.value === 0
+
+/** True for `new Promise((resolve) => setTimeout(resolve, 50))`, which only waits. */
+function isSleepPromise(node) {
+  const executor = node.arguments[0]
+  if (!executor || !isFunction(executor)) return false
+  const body = executor.body.body ?? [executor.body]
+  const call = bare(body[0]?.expression ?? body[0])
+  if (body.length !== 1 || call?.type !== 'CallExpression') return false
+  const [wake, delay] = call.arguments
+  // setTimeout(resolve, 50) and setTimeout(() => resolve(), 50). One that resolves with
+  // a value is the limit of a wait for something else.
+  const wakes = isFunction(wake ?? {})
+    ? bare(wake.body).type === 'CallExpression' &&
+      bare(wake.body).arguments.length === 0 &&
+      bare(wake.body).callee
+    : wake
+  return (
+    (call.callee.property?.name ?? call.callee.name) === 'setTimeout' &&
+    wakes?.name !== undefined &&
+    wakes.name === executor.params[0]?.name &&
+    !isZero(delay)
+  )
+}
+
+/** True for `await sleep(50)`, but not for one that a test clock moves. */
+function isSleepCall(node, context) {
+  const { name, object, property } = node.callee
+  return (
+    node.parent.type === 'AwaitExpression' &&
+    (/^(sleep|delay|pause|wait|setTimeout)$/.test(name) ||
+      (object?.name === 'scheduler' && property.name === 'wait')) &&
+    !isZero(node.arguments[0]) &&
+    !node.arguments.some((a) => /clock/i.test(context.sourceCode.getText(a)))
+  )
+}
+
+/** True for `Date.now() - started`, also through a `const` and inside `Math.round(…)`. */
+function isElapsedTime(expression, context) {
+  const node = bare(expression)
+  if (node?.type === 'CallExpression')
+    return (
+      node.callee.object?.name === 'Math' &&
+      node.arguments.some((a) => isElapsedTime(a, context))
+    )
+  if (node?.type === 'BinaryExpression')
+    return (
+      (node.operator === '-' &&
+        /^((Date|performance)\.now\(\)|new Date\(\)\.getTime\(\))$/.test(
+          context.sourceCode.getText(node.left),
+        ) &&
+        // `Date.now() - 1000` and `Date.now() - DAY` are moments, not durations.
+        /^(Identifier|MemberExpression)$/.test(node.right.type) &&
+        !/^[A-Z][A-Z0-9_]*$/.test(node.right.name ?? '')) ||
+      (/^[-+*/]$/.test(node.operator) && isElapsedTime(node.left, context))
+    )
+  if (node?.type !== 'Identifier') return false
+  const [definition] = variableOf(node, context)?.defs ?? []
+  return (
+    definition?.type === 'Variable' &&
+    definition.parent.kind === 'const' &&
+    isElapsedTime(definition.node.init, context)
+  )
+}
+
 /** True for a parameter that is `boolean`, or has `true` or `false` as its default. */
 function isBoolean(parameter) {
   if (typeof parameter.right?.value === 'boolean') return true
@@ -1204,6 +1269,37 @@ const rules = {
       )
     },
   ),
+  'step-database-import': refuseImport(
+    'A step reaches the app as a user does. Assert on what the page shows, and put state in place through a test-only endpoint under `/api/test/`, which calls the services (§11.1).',
+    ({ from, node, context }) => {
+      if (isTypeOnly(node)) return false
+      const path = from.startsWith('.')
+        ? appPath(resolve(dirname(context.filename), from))
+        : from.replace(/^[#@~]\//, 'src/')
+      return (
+        /^drizzle-orm(\/|$)/.test(from) ||
+        DATABASE_DRIVER.test(from) ||
+        /^src\/(.*\/)?db(\/|\.ts$|$)/.test(path) ||
+        /^src\/.*-repo(\.ts)?$/.test(path)
+      )
+    },
+  ),
+  'test-sleep': rule(
+    'Do not sleep in a test: a fixed pause is too short on a slow machine and wasted on a fast one. Move the clock (`testContext()` has one, or `vi.useFakeTimers()`), or wait for the result: `vi.waitFor()` in Vitest, `expect.poll()` in a step (§11).',
+    ({ context, report }) => ({
+      "NewExpression[callee.name='Promise']"(node) {
+        if (isSleepPromise(node)) report(node)
+      },
+      CallExpression(node) {
+        if (isSleepCall(node, context)) report(node)
+      },
+    }),
+  ),
+  'test-elapsed-time': refuse(
+    "CallExpression[callee.name='expect']",
+    'Do not assert how long the code took: the answer depends on the machine. Pass a test clock in and assert the time it shows, or assert order and counts (§11).',
+    (node, context) => !isElapsedTime(node.arguments[0], context),
+  ),
 }
 
 const plugin = { meta: { name: 'arcnovus-standards' }, rules }
@@ -1254,6 +1350,7 @@ const TEST_CODE = [
   'src/routes/api/test/**',
 ]
 const TEST_FOLDER = '{test,tests}/**/*.ts'
+const TEST_FILES = ['**/*.{test,spec}.{ts,tsx}', '**/__tests__/**/*.{ts,tsx}']
 const STEPS = ['{features,playwright,e2e}/**/*.ts', 'tests-*/**/*.ts']
 // What the framework calls, and what hands a service its context.
 const EDGE = [
@@ -1480,4 +1577,10 @@ export default [
     generatedUi: true,
     names: ['ui-app-code'],
   }),
+  block({ files: ['features/**/*.ts'], names: ['step-database-import'] }),
+  block({
+    files: [...STEPS, ...TEST_FILES],
+    names: ['test-sleep'],
+  }),
+  block({ files: TEST_FILES, names: ['test-elapsed-time'] }),
 ]

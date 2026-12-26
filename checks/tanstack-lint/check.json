@@ -270,6 +270,21 @@
       "id": "standards/ui-app-code",
       "section": "4",
       "probe": "src/components/ui/combobox.tsx"
+    },
+    {
+      "id": "standards/step-database-import",
+      "section": "11.1",
+      "probe": "features/steps/order.steps.ts"
+    },
+    {
+      "id": "standards/test-sleep",
+      "section": "11",
+      "probe": "src/order/order.test.ts"
+    },
+    {
+      "id": "standards/test-elapsed-time",
+      "section": "11",
+      "probe": "src/order/order.test.ts"
     }
   ]
 }

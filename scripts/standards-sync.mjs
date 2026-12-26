@@ -1060,11 +1060,46 @@ async function typedRuleProblems({ dest, check, typed, settings }) {
   return problems
 }
 
+/**
+ * The findings that the app's own ESLint does not report as errors on the same line, so
+ * a comment or the app's config hides them. It reads only the files that have a finding,
+ * and without types, which no rule here needs.
+ */
+async function hiddenFindings({ dest, found }) {
+  const ESLint = await appESLint(dest)
+  const rules = new Set(found.map(({ rule }) => rule))
+  const eslint = new ESLint({
+    cwd: dest,
+    ruleFilter: ({ ruleId }) => rules.has(ruleId),
+    overrideConfig: {
+      files: ['**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}'],
+      languageOptions: {
+        parserOptions: { project: false, projectService: false },
+      },
+    },
+  })
+  const files = [...new Set(found.map(({ at }) => join(dest, at)))]
+  const results = await eslint.lintFiles(files)
+  const appPath = (file) => relative(dest, file).split(sep).join('/')
+  const shown = new Set(
+    results.flatMap(({ filePath, messages }) =>
+      messages
+        .filter(({ severity }) => severity === 2)
+        .map(({ ruleId, line }) => `${ruleId} at ${appPath(filePath)}:${line}`),
+    ),
+  )
+  const all = found.map(({ rule, at, line }) => `${rule} at ${at}:${line}`)
+  return [...new Set(all)].filter((place) => !shown.has(place))
+}
+
 /** What the shipped lint rules find that the baseline does not allow. */
 async function lintProblems({ dest, check }) {
   let result
+  let hidden = []
   try {
     result = await lintVendored({ dest, check })
+    if (result.found.length > 0)
+      hidden = await hiddenFindings({ dest, found: result.found })
     result.problems.push(
       ...(await typedRuleProblems({ dest, check, ...result })),
     )
@@ -1081,10 +1116,12 @@ async function lintProblems({ dest, check }) {
     const more = at.length > 5 ? ` and ${at.length - 5} more` : ''
     return `${place}:${at.slice(0, 5).join(', ')}${more} ${message.join(' ')}`
   })
-  if (lines.length > 0)
+  if (hidden.length > 0) {
+    const more = hidden.length > 5 ? ` and ${hidden.length - 5} more` : ''
     lines.push(
-      `An eslint-disable comment, or a block or "ignores" in the app's ESLint config, does not count for a rule of ${check.name}. For a real exception, add an "exempt" entry with a reason to ${BASELINE_FILE}.`,
+      `A comment, or the app's ESLint config, hides from the app's own lint: ${hidden.slice(0, 5).join(', ')}${more}. That does not count for a rule of ${check.name}. For a real exception, add an "exempt" entry with a reason to ${BASELINE_FILE}.`,
     )
+  }
   return [...lines, ...result.problems]
 }
 

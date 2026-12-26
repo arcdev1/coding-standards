@@ -67,6 +67,12 @@ export function createReader({ ts, app }) {
         for (const item of namedBindings.elements)
           if (item.name.text === identifier.text)
             return { from, name: (item.propertyName ?? item.name).text }
+      if (
+        namedBindings &&
+        ts.isNamespaceImport(namedBindings) &&
+        namedBindings.name.text === identifier.text
+      )
+        return { from, name: '*' }
     }
   }
 
@@ -145,6 +151,110 @@ export function createReader({ ts, app }) {
       }
     }
   }
+
+  /**
+   * The declaration `identifier` stands for, through the app's own imports: a variable,
+   * a function, a parameter. Undefined for a global and for what a package exports.
+   */
+  function definition(identifier) {
+    const local = declarationOf(identifier)
+    if (local) return local
+    const imported = importOf(identifier)
+    const path =
+      imported && moduleFile(imported.from, identifier.getSourceFile().fileName)
+    if (!path) return
+    return imported.name === '*'
+      ? open(path)
+      : exportedDeclaration(path, imported.name)
+  }
+
+  function exportedDeclaration(path, name) {
+    const isExported = (node) =>
+      node.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)
+    for (const statement of open(path).statements) {
+      if (
+        (ts.isFunctionDeclaration(statement) ||
+          ts.isClassDeclaration(statement) ||
+          ts.isEnumDeclaration(statement) ||
+          ts.isTypeAliasDeclaration(statement)) &&
+        isExported(statement)
+      ) {
+        const isDefault = statement.modifiers.some(
+          (m) => m.kind === ts.SyntaxKind.DefaultKeyword,
+        )
+        if ((isDefault ? 'default' : statement.name?.text) === name)
+          return statement
+      }
+      if (ts.isExportDeclaration(statement) && statement.moduleSpecifier) {
+        const clause = statement.exportClause
+        const item =
+          clause &&
+          ts.isNamedExports(clause) &&
+          clause.elements.find((e) => e.name.text === name)
+        if (clause && !item) continue
+        const next = moduleFile(statement.moduleSpecifier.text, path)
+        const found =
+          next &&
+          exportedDeclaration(
+            next,
+            (item?.propertyName ?? item?.name)?.text ?? name,
+          )
+        if (found) return found
+      }
+    }
+    const target = exported(path, name)
+    if (!target) return
+    return ts.isIdentifier(target) ? definition(target) : target
+  }
+
+  /**
+   * The code behind an expression, without its comments and layout: the expression, and
+   * each declaration of the app's own that it reaches.
+   */
+  function sourceOf(expression) {
+    const seen = new Set([expression])
+    const pending = [expression]
+    const texts = []
+    const inside = (node) => [...seen].some((whole) => within(node, whole))
+    const tokens = (node, found = []) => {
+      const children = node.getChildren().filter((child) => !ts.isJSDoc(child))
+      if (children.length === 0) found.push(node.getText())
+      for (const child of children) tokens(child, found)
+      return found.filter(Boolean)
+    }
+    while (pending.length > 0) {
+      const node = pending.shift()
+      texts.push(
+        tokens(node)
+          .join(' ')
+          .replace(/ , (?=[)\]}])/g, ' '),
+      )
+      const visit = (inner) => {
+        // `object.name` and `{ name: … }` name no declaration.
+        const { parent } = inner
+        const isKey =
+          (parent &&
+            ts.isPropertyAccessExpression(parent) &&
+            parent.name === inner) ||
+          (parent && ts.isPropertyAssignment(parent) && parent.name === inner)
+        if (ts.isIdentifier(inner) && !isKey) {
+          const found = definition(inner)
+          if (found && !inside(found)) {
+            seen.add(found)
+            pending.push(found)
+          }
+        }
+        ts.forEachChild(inner, visit)
+      }
+      visit(node)
+    }
+    return texts
+  }
+
+  const within = (node, whole) =>
+    node.getSourceFile() === whole.getSourceFile() &&
+    node.pos >= whole.pos &&
+    node.end <= whole.end
 
   const changedNames = new Map()
   /** True when the file writes to a property of `name`, or hands it to Object.assign. */
@@ -430,10 +540,14 @@ export function createReader({ ts, app }) {
   }
 
   /** Every call in a file of a function `test({ name, from })` accepts. */
-  function calls(path, test) {
+  const calls = (path, test) => uses(path, test, ts.isCallExpression)
+  /** Every `new` of a class `test({ name, from })` accepts. */
+  const constructions = (path, test) => uses(path, test, ts.isNewExpression)
+
+  function uses(path, test, isUse) {
     const found = []
     const visit = (node) => {
-      if (ts.isCallExpression(node)) {
+      if (isUse(node)) {
         let callee = node.expression
         while (ts.isCallExpression(callee)) callee = callee.expression
         if (ts.isIdentifier(callee)) {
@@ -451,14 +565,21 @@ export function createReader({ ts, app }) {
   }
 
   return {
+    /** An expression whose value the app has to state. */
+    asUnknown: unknown,
     calls,
+    constructions,
+    definition,
     elements,
+    exported,
     follow,
     isObject,
     literal,
+    open,
     /** What each object holds under `key`, unread: a component is only there or not. */
     present: (refs, key) => refs.flatMap((ref) => get(ref, key, asWritten)),
     resolve,
     root,
+    sourceOf,
   }
 }

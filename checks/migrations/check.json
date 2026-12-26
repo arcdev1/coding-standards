@@ -1,6 +1,6 @@
 {
   "name": "migrations",
-  "title": "Drizzle migrations match their journal, their snapshots, the schema and the base branch",
+  "title": "Drizzle migrations match their journal, their snapshots, the schema and the base branch, and nothing pushes a schema past them",
   "files": ["index.mjs"],
   "packages": ["drizzle-kit", "typescript"],
   "wiring": {
@@ -30,6 +30,10 @@
     },
     {
       "id": "standards/migration-changed",
+      "section": "7.4"
+    },
+    {
+      "id": "standards/migration-push",
       "section": "7.4"
     }
   ]

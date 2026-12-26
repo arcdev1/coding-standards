@@ -1,17 +1,21 @@
 {
   "name": "permission-census",
   "title": "Census of the permission each server edge names",
-  "files": ["index.mjs"],
+  "files": ["index.mjs", "files.mjs", "pages.mjs", "git-ignored.mjs"],
   "packages": ["typescript"],
   "wiring": { "kind": "run" },
   "settings": [
-    "guards (this or signedIn is required): the middleware that asks for a permission, as [\"requirePermission\"]. It counts in a server function's .middleware([...]), in a route's server.middleware, in one method's middleware, or as the call that wraps a route handler.",
+    "guards (this or signedIn is required): the middleware that asks for a permission, as [\"requirePermission\"]. It counts in a server function's .middleware([...]), in a route's server.middleware, in one method's middleware, or as the call that wraps a route handler. When two files declare the name, say which one is the guard, as \"src/auth/middleware.ts#requirePermission\".",
     "signedIn: the middleware that asks only for a signed-in caller, as [\"authMiddleware\"]. An edge that names one and no guard is reported under standards/edge-permission.",
-    "testGuards: what keeps a test endpoint closed outside tests, as [\"testOnlyEnabled\"]. It counts as middleware, or when the handler's first statement is `if (!testOnlyEnabled()) return …`.",
+    "testGuards: what keeps a test endpoint closed outside tests, as [\"testOnlyEnabled\"]. It counts as middleware, or when the handler's first statement is `if (!testOnlyEnabled()) return …`. Every endpoint under /api/test needs it.",
     "dirs: the folders that hold the app's source; [\"src\"] when left out."
   ],
   "rules": [
     { "id": "standards/edge-guard", "section": "8.1" },
-    { "id": "standards/edge-permission", "section": "8.1" }
+    { "id": "standards/edge-permission", "section": "8.1" },
+    { "id": "standards/guard-source", "section": "8.1" },
+    { "id": "standards/hidden-edge", "section": "8.1" },
+    { "id": "standards/test-endpoint", "section": "11.1" },
+    { "id": "standards/page-guard", "section": "8.1" }
   ]
 }

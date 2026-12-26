@@ -1,7 +1,14 @@
 {
   "name": "ci-workflows",
   "title": "GitHub and Gitea workflow files",
-  "files": ["index.mjs"],
+  "files": [
+    "index.mjs",
+    "read.mjs",
+    "commands.mjs",
+    "gates.mjs",
+    "ready-mark.mjs",
+    "git-ignored.mjs"
+  ],
   "packages": ["yaml@2.9.1"],
   "wiring": { "kind": "run" },
   "settings": [],
@@ -13,6 +20,15 @@
     { "id": "standards/ci-pull-request-target", "section": "12.1" },
     { "id": "standards/ci-secret", "section": "12.1" },
     { "id": "standards/ci-path-filter", "section": "12.1" },
-    { "id": "standards/ci-concurrency", "section": "12.1" }
+    { "id": "standards/ci-concurrency", "section": "12.1" },
+    { "id": "standards/ci-tool-range", "section": "12.1" },
+    { "id": "standards/ci-image-version", "section": "12.1" },
+    { "id": "standards/ci-job-permissions", "section": "12.1" },
+    { "id": "standards/ci-secret-detour", "section": "12.1" },
+    { "id": "standards/ci-timeout", "section": "12.1" },
+    { "id": "standards/ci-gate-step", "section": "12.1" },
+    { "id": "standards/ci-secret-scan", "section": "12.1" },
+    { "id": "standards/ci-smoke-check", "section": "12.1" },
+    { "id": "standards/ci-ready-mark", "section": "12.1" }
   ]
 }

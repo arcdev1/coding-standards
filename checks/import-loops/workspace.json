@@ -1,0 +1,8 @@
+{
+  "options": {
+    "enhancedResolveOptions": {
+      "exportsFields": ["exports"],
+      "conditionNames": ["types", "import", "require", "node", "default"]
+    }
+  }
+}

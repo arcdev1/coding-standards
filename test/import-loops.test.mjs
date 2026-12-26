@@ -1,16 +1,19 @@
 // The import-loop check as an app runs it: through standards:check.
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, rmSync, symlinkSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { cpSync, existsSync, mkdirSync, rmSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
 import {
+  commitAll,
   leftovers,
   makeApp,
   makeSource,
   only,
   readJson,
   runner,
+  tempDir,
   write,
 } from './support.mjs'
 
@@ -466,6 +469,136 @@ test('what a test run or a build leaves behind is not read', () => {
       }),
       `${folder}/a.ts:1 imports ${folder}/b.ts`,
     )
+})
+
+/** Commits the app with these ignore rules, before a build writes anything. */
+function commitWith(app, ignored) {
+  write(app, { '.gitignore': `node_modules\n${ignored}\n` })
+  execFileSync('git', ['-C', app, 'init', '-q'])
+  commitAll(app)
+}
+
+/** A bundle as a build writes it: its imports need not resolve here, and it can loop. */
+const BUNDLE = {
+  'index.js': `import '@not/installed'\nimport './chunk.js'\n`,
+  'chunk.js': `import './index.js'\n`,
+}
+const inEach = (folders, files) =>
+  Object.fromEntries(
+    folders.flatMap((folder) =>
+      Object.entries(files).map(([file, text]) => [`${folder}/${file}`, text]),
+    ),
+  )
+const PLANTED = {
+  'src/a.ts': `import './b'\n`,
+  'src/b.ts': `import './a'\n`,
+}
+
+test('a build that git ignores is not read, and a loop beside it is', () => {
+  const app = appWith(CLEAN)
+  commitWith(app, '/orders/*.js\n/bundle/')
+  assertPasses(app)
+  write(app, inEach(['orders', 'bundle'], BUNDLE))
+  assertPasses(app)
+  write(app, PLANTED)
+  assertFails(app, 'a loop of 2 files', 'src/a.ts:1 imports src/b.ts')
+})
+
+test('a build that git does not ignore is read', () => {
+  const app = appWith(CLEAN)
+  commitWith(app, '/other/')
+  write(app, inEach(['orders'], BUNDLE))
+  assertFails(app, '1 imports lead to no file', '@not/installed')
+})
+
+test('with no repository, or inside an ignored folder, every file is read', () => {
+  const files = { ...CLEAN, ...inEach(['orders'], BUNDLE) }
+  const alone = appWith({ ...files, '.gitignore': '/orders/\n' })
+  assertFails(alone, '@not/installed')
+
+  const outer = tempDir('outer')
+  commitWith(outer, '/app/')
+  cpSync(alone, join(outer, 'app'), { recursive: true, verbatimSymlinks: true })
+  assertFails(join(outer, 'app'), '@not/installed')
+})
+
+test('a tracked file counts whatever .gitignore says, and so does a hook', () => {
+  const app = appWith({ ...CLEAN, ...PLANTED })
+  commitWith(app, '/other/')
+  write(app, { '.gitignore': 'node_modules\n/src/\n' })
+  assertFails(app, 'src/a.ts:1 imports src/b.ts')
+
+  // A hook of another repository names that one in its environment.
+  const { code, out } = runner(app, ['--check'], { GIT_DIR: '/nowhere' })
+  assert.equal(code, 1)
+  assert.ok(out.includes('src/a.ts:1 imports src/b.ts'), out)
+})
+
+test('a loop through an ignored file that the source imports is found', () => {
+  // Straight, and by way of a second ignored file.
+  for (const generated of [
+    { 'src/tree.gen.ts': `export { a } from './a'\n` },
+    {
+      'src/tree.gen.ts': `export { a } from './more.gen'\n`,
+      'src/more.gen.ts': `export { a } from './a'\n`,
+    },
+  ]) {
+    const app = appWith({
+      ...CLEAN,
+      'src/a.ts': `import { a as b } from './tree.gen'\nexport const a = () => b\n`,
+    })
+    commitWith(app, '*.gen.ts')
+    write(app, generated)
+    assertFails(app, `a loop of ${Object.keys(generated).length + 1} files`)
+  }
+
+  const app = appWith({ ...CLEAN, 'src/a.ts': `import './tree.gen'\n` })
+  commitWith(app, '*.gen.ts')
+  write(app, { 'src/tree.gen.ts': `import '@not/installed'\n` })
+  assertFails(app, 'src/tree.gen.ts imports @not/installed')
+})
+
+test('in a workspace, an ignored build needs no setting until a file imports it', () => {
+  const app = appWith(WORKSPACE, {
+    settings: { packages: ['apps/web', 'apps/api'] },
+  })
+  rmSync(join(app, 'src'), { recursive: true })
+  commitWith(app, '/apps/api/orders/*.js\n/shipped/\n/seed.js')
+  assertPasses(app)
+  write(app, {
+    ...inEach(['apps/api/orders', 'shipped'], BUNDLE),
+    'shipped/package.json': { name: 'shipped' },
+    'seed.js': `export { main } from './apps/web/src/main'\n`,
+  })
+  assertPasses(app)
+
+  // From one package to the build in another, and back.
+  write(app, {
+    'apps/web/src/lib/x.ts': `import '../../../api/orders/own.js'\nexport const x = 1\n`,
+    'apps/api/orders/own.js': `import '../../web/src/main'\n`,
+  })
+  assertFails(app, 'a loop of 3 files', 'apps/api/orders/own.js')
+
+  // To a file of the root, which the settings do not name.
+  write(app, {
+    'apps/web/src/lib/x.ts': `export { main as x } from '../../../../seed.js'\n`,
+  })
+  assertFails(
+    app,
+    'apps/web/src/lib/x.ts imports seed.js, which no package in .standards.json holds',
+  )
+})
+
+test('an ignored package that the settings name is still read', () => {
+  const app = appWith(WORKSPACE, { settings: PACKAGES })
+  commitWith(app, '/other/')
+  execFileSync('git', ['-C', app, 'rm', '-rq', '--cached', 'apps/api'])
+  write(app, { '.gitignore': 'node_modules\n/apps/api/\n' })
+  assertPasses(app)
+  write(app, {
+    'apps/api/src/lib/x.ts': `import '../main'\nexport const x = 1\n`,
+  })
+  assertFails(app, 'a loop of 2 files')
 })
 
 test('a report in a workspace is no source of its root', () => {

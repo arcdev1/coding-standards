@@ -126,7 +126,7 @@ function textsIn({ ts, root }) {
   return found
 }
 
-/** The properties named `mark` that have a fixed value: `legalGroup: 'terms'`. */
+/** The properties named `mark` that have a fixed value: `legalKind: 'terms'`. */
 function marked({ ts, file, mark }) {
   const found = []
   const visit = (node) => {

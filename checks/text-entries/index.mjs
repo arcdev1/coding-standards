@@ -133,7 +133,7 @@ function readLegal(legal) {
   }
   if (legal === undefined || typeof legal !== 'object' || legal === null)
     throw new Error(
-      'name the legal texts of the app in .standards.json, as "text-entries": { "legal": ["src/terms/terms-copy.ts"] }. If it has none, say why: { "legal": { "none": "the app has no terms and no privacy page" } }',
+      'name the legal texts of the app in .standards.json, as "text-entries": { "legal": ["src/legal/agreement.ts"] }. If it has none, say why: { "legal": { "none": "the app has no terms and no privacy page" } }',
     )
   if (!isReason(legal.none) || Object.keys(legal).length !== 1)
     throw new Error(
@@ -500,7 +500,7 @@ function emptyFindings({ source, reader, steps, paths }) {
       if (!declaration || !ts.isParameter(declaration)) return
     }
     if (ts.isNewExpression(node) || ts.isClassLike(node)) return
-    // defineCopy({ … }): the texts are in what it is given.
+    // makeCopy({ … }): the texts are in what it is given.
     if (ts.isCallExpression(node)) {
       const shapes = node.arguments.filter(ts.isObjectLiteralExpression)
       if (shapes.length > 0) return shapes.forEach((shape) => inside(shape))

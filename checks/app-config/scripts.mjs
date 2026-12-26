@@ -144,193 +144,188 @@ export const hidesTool = ({ program }) =>
 export const failureStops = (list, index) =>
   list.slice(index).every(({ next }) => next === '&&' || next === '')
 
+// The arguments that a gate step may give its tool, each with the values it may have. They
+// say how the tool reports, how fast it works, or ask for more. Any other argument is a
+// finding: a tool gets new ones with each version, and one that this list does not know may
+// check less.
+const ON = /^(true)?$/
+const ON_OR_OFF = /^(true|false)?$/
+const VALUE = /./
+const COUNT = /^[1-9]\d*%?$/
 const TOOLS = {
   prettier: {
-    values: ['--log-level', '--cache-location', '--cache-strategy', '--plugin'],
-    refused: [
-      '--config',
-      '--no-config',
-      '--ignore-path',
-      '--write',
-      '-w',
-      '--version',
-      '-v',
-      '--help',
-      '-h',
-      '--find-config-path',
-      '--file-info',
-      '--support-info',
-    ],
+    allowed: {
+      '--check': ON,
+      '-c': ON,
+      '--list-different': ON,
+      '-l': ON,
+      '--log-level': VALUE,
+      '--cache': ON_OR_OFF,
+      '--cache-location': VALUE,
+      '--cache-strategy': VALUE,
+      '--color': ON_OR_OFF,
+      '--no-color': ON,
+    },
   },
   eslint: {
-    values: [
-      '--max-warnings',
-      '--format',
-      '-f',
-      '--output-file',
-      '-o',
-      '--cache-location',
-      '--cache-file',
-      '--cache-strategy',
-      '--concurrency',
-      '--flag',
-      '--report-unused-disable-directives-severity',
-      '--report-unused-inline-configs',
-    ],
-    refused: [
-      '-c',
-      '--config',
-      '--no-config-lookup',
-      '--rule',
-      '--ignore-pattern',
-      '--ext',
-      '--quiet',
-      '--fix',
-      '--fix-dry-run',
-      '--suppress-all',
-      '--suppress-rule',
-      '--suppressions-location',
-      '--pass-on-unpruned-suppressions',
-      '--print-config',
-      '--env-info',
-      '--init',
-      '--version',
-      '-v',
-      '--help',
-      '-h',
-    ],
+    allowed: {
+      // lint-warnings reads these two.
+      '--max-warnings': VALUE,
+      '--report-unused-disable-directives-severity': VALUE,
+      '--report-unused-disable-directives': ON,
+      '--report-unused-inline-configs': VALUE,
+      '--no-inline-config': ON,
+      '--format': VALUE,
+      '-f': VALUE,
+      '--output-file': VALUE,
+      '-o': VALUE,
+      '--cache': ON_OR_OFF,
+      '--cache-location': VALUE,
+      '--cache-file': VALUE,
+      '--cache-strategy': VALUE,
+      '--concurrency': VALUE,
+      '--color': ON_OR_OFF,
+      '--no-color': ON,
+      '--stats': ON,
+      '--debug': ON,
+    },
   },
   tsc: {
-    values: ['-p', '--project', '--tsBuildInfoFile', '--pretty', '--noCheck'],
-    // The type check's own flags; `--noCheck` is refused by gate-script.
-    refused: [
-      '--version',
-      '-v',
-      '--help',
-      '-h',
-      '--all',
-      '--init',
-      '--showConfig',
-      '--listFilesOnly',
-    ],
+    allowed: {
+      '-p': VALUE,
+      '--project': VALUE,
+      '-b': ON,
+      '--build': ON,
+      '--force': ON,
+      '-f': ON,
+      '--verbose': ON,
+      '--noEmit': ON,
+      '--strict': ON,
+      '--incremental': ON_OR_OFF,
+      '--tsBuildInfoFile': VALUE,
+      '--pretty': ON_OR_OFF,
+      '--diagnostics': ON_OR_OFF,
+      '--extendedDiagnostics': ON_OR_OFF,
+      '--generateTrace': VALUE,
+      // gate-script refuses it when it is on.
+      '--noCheck': ON_OR_OFF,
+    },
   },
   vitest: {
     first: ['run', 'watch', 'dev'],
-    values: [
-      '-c',
-      '--config',
-      '--reporter',
-      '--outputFile',
-      '--pool',
-      '--maxWorkers',
-      '--testTimeout',
-      '--hookTimeout',
-      '--teardownTimeout',
-      '--bail',
-      '--mode',
-      '--coverage.provider',
-      '--coverage.reporter',
-      '--coverage.reportsDirectory',
-    ],
-    refused: [
-      '--exclude',
-      '-t',
-      '--testNamePattern',
-      '--changed',
-      '--related',
-      '--shard',
-      '--dir',
-      '-r',
-      '--root',
-      '--project',
-      '--passWithNoTests',
-      '--allowOnly',
-      '--dangerouslyIgnoreUnhandledErrors',
-      '--update',
-      '-u',
-      '--version',
-      '-v',
-      '--help',
-      '-h',
-    ],
+    allowed: {
+      '--run': ON,
+      // vitest-config reads the file it names.
+      '-c': VALUE,
+      '--config': VALUE,
+      '--reporter': VALUE,
+      '--outputFile': VALUE,
+      '--silent': /^(true|false|passed-only)?$/,
+      '--color': ON_OR_OFF,
+      '--no-color': ON,
+      '--logHeapUsage': ON_OR_OFF,
+      '--pool': VALUE,
+      '--maxWorkers': COUNT,
+      '--testTimeout': VALUE,
+      '--hookTimeout': VALUE,
+      '--teardownTimeout': VALUE,
+      '--bail': VALUE,
+      '--sequence.shuffle': ON,
+      '--sequence.seed': VALUE,
+      '--expect.requireAssertions': ON,
+      '--typecheck': ON,
+      '--coverage': ON_OR_OFF,
+      '--coverage.enabled': ON_OR_OFF,
+      '--coverage.provider': VALUE,
+      '--coverage.reporter': VALUE,
+      '--coverage.reportsDirectory': VALUE,
+    },
   },
+  bddgen: { first: ['test'], allowed: { '--verbose': ON } },
   playwright: {
     first: ['test'],
-    values: [
-      '-c',
-      '--config',
-      '--reporter',
-      '--workers',
-      '-j',
-      '--retries',
-      '--timeout',
-      '--global-timeout',
-      '--max-failures',
-      '--output',
-      '--trace',
-      '--repeat-each',
-      '--tsconfig',
-    ],
-    // `--grep` is refused by gate-script.
-    elsewhere: ['--grep', '-g', '--grep-invert'],
-    refused: [
-      '--project',
-      '--no-deps',
-      '--list',
-      '--test-list',
-      '--test-list-invert',
-      '--shard',
-      '--last-failed',
-      '--only-changed',
-      '--pass-with-no-tests',
-      '--ignore-snapshots',
-      '--update-snapshots',
-      '-u',
-      '--ui',
-      '--version',
-      '-V',
-      '--help',
-      '-h',
-    ],
+    allowed: {
+      // playwright-config reads the file it names.
+      '-c': VALUE,
+      '--config': VALUE,
+      // gate-script refuses these three.
+      '--grep': VALUE,
+      '-g': VALUE,
+      '--grep-invert': VALUE,
+      '--reporter': VALUE,
+      '--output': VALUE,
+      '--trace': VALUE,
+      '--quiet': ON,
+      '--headed': ON,
+      '--workers': COUNT,
+      '-j': COUNT,
+      '--timeout': VALUE,
+      '--global-timeout': VALUE,
+      '--max-failures': VALUE,
+      '-x': ON,
+      '--forbid-only': ON,
+      '--fail-on-flaky-tests': ON,
+      '--fully-parallel': ON,
+      '--repeat-each': COUNT,
+      '--retries': /^0$/,
+    },
   },
 }
 // Say nothing about which files a tool reads or which rules it applies.
 const PLAIN_ENV = /^(CI|NODE_ENV|TZ|LANG|LC_ALL|FORCE_COLOR|NO_COLOR|DEBUG)=/
 const MEMORY_ONLY = /^NODE_OPTIONS=(--max[-_]\S+(\s+|$))+$/
 
-/** The words of a gate command that make its tool check less than the whole app. */
+/** The words of a gate command that its tool may not get there. */
 export function narrowing({ program, args, env }) {
-  const { first = [], values, elsewhere = [], refused } = TOOLS[program]
+  const { first = [], allowed } = TOOLS[program]
+  const values = new Map(
+    Object.entries(allowed).map(([flag, value]) => [plain(flag), value]),
+  )
   const found = env.filter(
     (word) => !PLAIN_ENV.test(word) && !MEMORY_ONLY.test(word),
   )
   let sub = first
   for (let i = 0; i < args.length; i++) {
-    const [flag] = args[i].split('=')
-    const hasValue = !args[i].includes('=')
-    if (/^\d?>/.test(args[i])) {
+    const word = args[i]
+    if (/^\d?>/.test(word)) {
       // `2>&1`, `>out.txt`, and `> out.txt`.
-      if (/^\d?>>?$/.test(args[i])) i++
-    } else if (sub.includes(args[i])) sub = []
-    else if (!args[i].startsWith('-')) {
-      const isProject = program === 'tsc' && args[i].endsWith('.json')
-      if (!isProject && !/^(\.\/?|true|false)$/.test(args[i]))
-        found.push(args[i])
-    } else if (elsewhere.includes(flag)) i += hasValue ? 1 : 0
-    else if (refused.some((name) => sameFlag(name, flag))) {
-      found.push(args[i])
-      // Its value is part of the same fault.
-      if (hasValue && args[i + 1] && !/^-|^\.$/.test(args[i + 1])) i++
-    } else if (hasValue && values.includes(flag)) i++
+      if (/^\d?>>?$/.test(word)) i++
+    } else if (sub.includes(word)) sub = []
+    else if (!word.startsWith('-')) {
+      const isProject = program === 'tsc' && word.endsWith('.json')
+      if (!isProject && !/^\.\/?$/.test(word)) found.push(word)
+    } else {
+      const [flag, ...rest] = word.split('=')
+      const allows = values.get(plain(flag, program))
+      let value = rest.join('=')
+      let text = word
+      // The next word is the value of a flag that needs one, or of a switch.
+      const next = args[i + 1]
+      if (
+        rest.length === 0 &&
+        next !== undefined &&
+        (/^(true|false)$/.test(next) ||
+          (!allows?.test('') && !/^(-|\.\/?$)/.test(next)))
+      ) {
+        value = next
+        text = `${word} ${next}`
+        i++
+      }
+      if (!allows?.test(value)) found.push(text)
+    }
   }
   return found
 }
 
-/** tsc and vitest take a flag in any case, and vitest `--test-name-pattern` too. */
-const sameFlag = (a, b) => {
-  const plain = (flag) =>
-    flag.length > 2 ? flag.slice(2).replaceAll('-', '').toLowerCase() : flag
-  return a.startsWith('--') === b.startsWith('--') && plain(a) === plain(b)
+/**
+ * One name for each way to write a flag: vitest takes `--max-workers` for `--maxWorkers`,
+ * and tsc takes any case and one dash.
+ */
+function plain(flag, program) {
+  const long = flag.startsWith('--') || (program === 'tsc' && flag.length > 2)
+  return long
+    ? `--${flag.replace(/^--?/, '').replaceAll('-', '').toLowerCase()}`
+    : flag
 }
 
 /** True for a command that starts Vite's development server. */

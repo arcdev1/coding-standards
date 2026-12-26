@@ -401,7 +401,7 @@ test('a script that pushes the schema is reported by name', () => {
 test('a push in a shell script, a workflow, a Dockerfile or a program is reported', () => {
   const { repo, app } = makeApp({ inside: 'app' })
   write(app, {
-    'scripts/reset-test-db.sh':
+    'scripts/db-reset.sh':
       '#!/usr/bin/env bash\nif x; then\n  pnpm drizzle-kit push --force\nfi\npnpm drizzle-kit \\\n  push --force\n',
     'scripts/setup': '#!/bin/sh\nnpx drizzle-kit push\n',
     'scripts/seed.mjs':
@@ -417,8 +417,8 @@ test('a push in a shell script, a workflow, a Dockerfile or a program is reporte
   assert.deepEqual(found(app).sort(), [
     `${PUSH} ../.github/workflows/ci.yml`,
     `${PUSH} Dockerfile`,
-    `${PUSH} scripts/reset-test-db.sh`,
-    `${PUSH} scripts/reset-test-db.sh`,
+    `${PUSH} scripts/db-reset.sh`,
+    `${PUSH} scripts/db-reset.sh`,
     `${PUSH} scripts/seed.mjs`,
     `${PUSH} scripts/setup`,
     `${PUSH} test/global-setup.ts`,
@@ -426,7 +426,7 @@ test('a push in a shell script, a workflow, a Dockerfile or a program is reporte
   const { findings, explain } = run({ app, settings: {} })
   assert.match(
     explain(findings).join('\n'),
-    /scripts\/reset-test-db\.sh runs `drizzle-kit push` \(line 3\).*db:migrate/,
+    /scripts\/db-reset\.sh runs `drizzle-kit push` \(line 3\).*db:migrate/,
   )
 })
 

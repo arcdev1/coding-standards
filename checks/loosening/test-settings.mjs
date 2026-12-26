@@ -1,6 +1,8 @@
 // Compares the settings of Vitest and Playwright that decide whether a failure counts. The
 // config is read as text and never run, so a value it computes is a note, not a loosening.
 
+import { bare } from './code.mjs'
+
 // The way each one loosens.
 const LOOSER = {
   branches: 'lower',
@@ -28,13 +30,6 @@ const DEFAULTS = {
   testTimeout: 5_000,
 }
 const LIMITS = ['branches', 'functions', 'lines', 'statements']
-
-/** Code without its comments. A string that holds `//` keeps it. */
-const bare = (text) =>
-  text.replace(
-    /('(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`)|\/\/.*|\/\*[\s\S]*?\*\//g,
-    (_, string) => string ?? ' ',
-  )
 
 /** The value that starts at `from`, up to the comma or bracket that ends it. */
 function valueAt(text, from) {

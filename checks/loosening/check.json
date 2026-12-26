@@ -4,11 +4,13 @@
   "required": true,
   "files": [
     "ci.mjs",
+    "code.mjs",
     "compare.mjs",
     "gate-commands.mjs",
     "index.mjs",
     "job.mjs",
     "release.mjs",
+    "selection.mjs",
     "standards-approval.yml",
     "test-settings.mjs",
     "text.mjs",

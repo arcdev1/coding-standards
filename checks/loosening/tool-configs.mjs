@@ -2,6 +2,8 @@
 // that was there, so the state before and the state after are both read.
 import { posix } from 'node:path'
 
+import { bare } from './code.mjs'
+import { selectionChanges } from './selection.mjs'
 import { testSettingChanges } from './test-settings.mjs'
 import { contentOf } from './text.mjs'
 
@@ -78,6 +80,32 @@ function successorOf({ file, tool, before, after, now, renamed }) {
   )
 }
 
+const ENDS = ['.ts', '.mts', '.cts', '.js', '.mjs', '.cjs', '.json'].flatMap(
+  (end) => [end, `/index${end}`],
+)
+/** What a file that `config` imports holds, with what that imports. A config is told by itself. */
+const importReader = (tree, config) => {
+  const seen = new Set()
+  const read = (from, by) => {
+    if (!/^\.\.?(\/|$)/.test(from)) return ''
+    const path = posix.join(dirname(by), from)
+    const file = [path, path.replace(/\.([cm]?)js$/, '.$1ts')]
+      .concat(ENDS.map((end) => path + end))
+      .find((name) => tree.files.includes(name))
+    const isConfig =
+      file && TOOLS.some((tool) => tool.file.test(basename(file)))
+    if (!file || isConfig || seen.has(file)) return ''
+    seen.add(file)
+    const text = tree.read(file)
+    const inner = [...bare(text).matchAll(/\bfrom\s*(['"])(.*?)\1/g)]
+    return [text, ...inner.map(([, , next]) => read(next, file))].join('\n')
+  }
+  return (from) => {
+    seen.clear()
+    return contentOf(read(from, config))
+  }
+}
+
 function changesOfTool({ tool, before, after, renamed, ran }) {
   const lines = []
   const notes = []
@@ -109,6 +137,22 @@ function changesOfTool({ tool, before, after, renamed, ran }) {
     }
     sources.set(next, [...(sources.get(next) ?? []), file])
     if (after.read(next) !== before.read(file)) compare(next, file)
+    if (tool.gate) {
+      const sideOf = (tree, path) => ({
+        text: tree.read(path),
+        readImport: importReader(tree, path),
+      })
+      const chosen = selectionChanges({
+        file: next,
+        gate: tool.gate,
+        before: sideOf(before, file),
+        after: sideOf(after, next),
+      })
+      // What `testSettingChanges` has told of an exclude is not told again.
+      const told = lines.map((line) => line.replaceAll('"', "'"))
+      lines.push(...chosen.lines.filter((line) => !told.includes(line)))
+      notes.push(...chosen.notes)
+    }
   }
 
   for (const file of now) {

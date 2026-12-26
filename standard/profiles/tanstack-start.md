@@ -3,7 +3,7 @@ name: tanstack-start
 title: TanStack Start
 summary: Full-stack React on TanStack Start, with Drizzle over PostgreSQL, Better Auth, shadcn/ui, Vitest and playwright-bdd.
 references: postgres, drizzle, ci, test-harness, tanstack-testing, visual-directions
-checks: tanstack-lint, postgres-schema, import-loops, ci-workflows, migrations, permission-census, app-config, text-entries, bdd-coverage, statement-counts, host-rules, client-canary
+checks: tanstack-lint, postgres-schema, import-loops, ci-workflows, migrations, permission-census, app-config, text-entries, bdd-coverage, statement-counts, host-rules, client-canary, loosening
 ---
 
 <!-- slot: stack -->
@@ -125,8 +125,8 @@ The sync copies these checks into `standards/`, beside this file:
 - **`loosening`** lists what a change loosens in these guards, for the owner's approval
   ([§12](#12-version-control-and-workflow)).
 
-You wire in the first two. `standards:check` runs the others itself. Every app runs `import-loops`.
-An app records its old loops in the baseline and never switches the check off.
+You wire in the first two. `standards:check` runs the others itself. Every app runs `import-loops`
+and `loosening`, and never switches one of them off. An app records its old loops in the baseline.
 
 Spread the lint rules last in the config, after the app's own blocks:
 

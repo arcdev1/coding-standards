@@ -429,11 +429,14 @@ a higher count, a new exemption, a changed setting, a gate command that is gone 
 file that differs from its release, or a test setting that allows more. `standards:check` prints the
 list and fails nothing for it. The job `standards-approval` fails until the owner has approved each line.
 
+In CI the list needs the history: give the checkout of that step `fetch-depth: 0`.
+
 **Turn it on in this order:**
 
 1. Write `"owner"` at the top of `.standards.json`: the number of the owner's account on that host.
 2. Copy `standards/loosening/standards-approval.yml`, unchanged, to `.github/workflows/` or
-   `.gitea/workflows/`. If your runner has another label, set the variable `CI_RUNNER`.
+   `.gitea/workflows/`. If your runner has another label, set the variable `CI_RUNNER`. The job runs on
+   Node, so the repository needs an `.nvmrc`, also in a Python app.
 3. Merge that pull request. On GitHub it gets no run of the job, because the job runs from the default
    branch. The owner reads its list from `standards:check`.
 4. Then require the check in the rule of the default branch. Its name is `standards-approval` on GitHub,
@@ -454,6 +457,9 @@ list and fails nothing for it. The job `standards-approval` fails until the owne
 
 **What it does not stop.** The job stops accidents and shortcuts:
 
+- It compares what CI and the package scripts say, and does not see what a program does: a script that a
+  gate calls, the code of an action, or an earlier step that changes files. It prints a new or changed
+  step before a gate, and the reviewer reads the rest in the diff.
 - No agent ever submits a review with the owner's account. An agent that can read the owner's token
   could, and could also change the branch rule. The approval is proof only when that token is out of the
   agents' reach.

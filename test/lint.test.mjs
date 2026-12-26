@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
@@ -130,6 +130,7 @@ for (const eslint of ESLINTS) {
       Object.entries(lint(app)).flatMap(([rule, at]) =>
         rule.startsWith('standards/') ? at : [],
       )
+    rmSync(join(app, '.git'), { recursive: true })
     assert.ok(files().some((at) => at.startsWith('orders/')))
     spawnSync('git', ['init', '-q'], { cwd: app })
     assert.deepEqual(files(), ['src/order/order.ts:1', 'src/order/order.ts:2'])

@@ -3,7 +3,7 @@ name: capacitor-pwa
 title: Offline-first PWA with Capacitor
 summary: The client of an offline-first app: a Vite React SPA on TanStack Router, installable as a PWA, wrapped by Capacitor, with domain data on the device in Dexie and an optional small server API.
 references: ci, test-harness, visual-directions
-checks: import-loops, ci-workflows, migrations
+checks: import-loops, ci-workflows, migrations, loosening
 ---
 
 <!-- slot: stack -->
@@ -92,10 +92,10 @@ Node-side configs, and any server package. Every `tsconfig` declares `strict`,
 `test:e2e` builds first because `vite preview` serves whatever `dist/` holds. An out-of-date build
 passes scenarios against old code.
 
-**The sync copies three checks into `standards/`, beside this file.** `standards:check` runs them, and
+**The sync copies four checks into `standards/`, beside this file.** `standards:check` runs them, and
 `node scripts/standards-sync.mjs --init` prints what is still to do.
 
-- **`import-loops`** reads every import and refuses a loop between files
+- **`import-loops`** reads every import, and refuses a loop between files and an import up the layers
   ([§4](#4-project-structure)). A workspace lists its package folders in `.standards.json`. Every app
   runs this check. An app records its old loops in the baseline and never switches the check off.
 - **`ci-workflows`** reads the GitHub and Gitea workflow files
@@ -103,6 +103,8 @@ passes scenarios against old code.
 - **`migrations`** compares the server's Drizzle migrations with their journal, their snapshots, the
   schema, and the base branch ([§7.4](#74-migrations)). An app with no Drizzle server switches it off
   with that reason.
+- **`loosening`** lists what a change loosens in these guards, for the owner's approval
+  ([§12](#12-version-control-and-workflow)). No app switches it off.
 <!-- /slot -->
 
 <!-- slot: 3 -->

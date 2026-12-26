@@ -1,6 +1,7 @@
 {
   "name": "loosening",
   "title": "What a change loosens, which only the owner approves",
+  "required": true,
   "files": [
     "ci.mjs",
     "compare.mjs",

@@ -115,9 +115,9 @@ const DEFAULT_PROFILES = ['tanstack-start']
 // --check misses a check that somebody deleted together with its record. `pnpm
 // build:check` compares both lists with the profiles and the manifests.
 export const PROFILE_CHECKS = {
-  'capacitor-pwa': ['import-loops', 'ci-workflows', 'migrations'],
+  'capacitor-pwa': ['import-loops', 'ci-workflows', 'migrations', 'loosening'],
   'kotlin-spring': [],
-  'python-fastapi': ['ci-workflows'],
+  'python-fastapi': ['ci-workflows', 'loosening'],
   'rust-cli': [],
   'tanstack-start': [
     'tanstack-lint',
@@ -132,9 +132,10 @@ export const PROFILE_CHECKS = {
     'statement-counts',
     'host-rules',
     'client-canary',
+    'loosening',
   ],
 }
-export const REQUIRED_CHECKS = ['import-loops']
+export const REQUIRED_CHECKS = ['import-loops', 'loosening']
 const HEADER_SIGNATURE = '<!--\n  GENERATED — DO NOT EDIT.'
 
 // ---- assembly: core + profiles → one standard ----

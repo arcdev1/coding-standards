@@ -131,6 +131,8 @@ test('schema', async () => {
 /** An app with the runner, ESLint and the WIRED checks; `files` override any. */
 export function makeApp({ eslint = 'eslint10', files = {} } = {}) {
   const dir = tempDir('app')
+  // `loosening`, which no app switches off, stops where git gives no answer.
+  execFileSync('git', ['init', '-q', dir])
   const modules = join(dir, 'node_modules')
   mkdirSync(join(modules, '@typescript-eslint'), { recursive: true })
   symlinkSync(join(ROOT, 'node_modules', eslint), join(modules, 'eslint'))
@@ -138,7 +140,12 @@ export function makeApp({ eslint = 'eslint10', files = {} } = {}) {
     join(ROOT, 'node_modules/@typescript-eslint/parser'),
     join(modules, '@typescript-eslint/parser'),
   )
-  for (const name of ['dependency-cruiser', 'typescript', 'typescript-eslint'])
+  for (const name of [
+    'dependency-cruiser',
+    'typescript',
+    'typescript-eslint',
+    'yaml',
+  ])
     symlinkSync(join(ROOT, 'node_modules', name), join(modules, name))
   // A file that imports a check which is off would import a file that is not there.
   const { checks = {} } = files['.standards.json'] ?? {}

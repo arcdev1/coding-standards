@@ -511,7 +511,7 @@ describe('CI', () => {
     await blocks(
       {
         after: {
-          '.gitea/workflows/more.yml': {
+          '.github/workflows/more.yml': {
             on: { pull_request: null },
             jobs: { a: { steps: [{ run: 'echo hi' }] } },
           },
@@ -1149,6 +1149,209 @@ describe('what stands around a gate', () => {
     await passes({
       after: scripts({ test: 'vitest run --coverage --reporter=dot' }),
     })
+  })
+})
+
+describe('a file that takes over from another one', () => {
+  const vitest = BASE['vitest.config.ts']
+  const loose = vitest.replace('lines: 80', 'lines: 10')
+  const isNew = (file, beside, tool) =>
+    new RegExp(
+      `^${file.replaceAll('.', '\\.')} is new, and ${tool} may load it instead of ${beside.replaceAll('.', '\\.')} \\(content [0-9a-f]{16}\\)$`,
+    )
+
+  const isNamed = (file, beside, tool) =>
+    new RegExp(
+      `^${file.replaceAll('.', '\\.')} is new beside ${beside.replaceAll('.', '\\.')}, and ${tool} loads it where something names it \\(content [0-9a-f]{16}\\)$`,
+    )
+
+  for (const [file, beside, tool, line = isNew] of [
+    ['vitest.config.mts', 'vitest.config.ts', 'Vitest'],
+    ['vite.config.ts', 'vitest.config.ts', 'Vitest'],
+    ['vitest.workspace.ts', 'vitest.config.ts', 'Vitest'],
+    ['vitest.workspace.json', 'vitest.config.ts', 'Vitest'],
+    ['packages/a/vitest.config.ts', 'vitest.config.ts', 'Vitest'],
+    ['playwright.config.ts', 'playwright.config.mts', 'Playwright'],
+    [
+      'playwright.fast.config.ts',
+      'playwright.config.mts',
+      'Playwright',
+      isNamed,
+    ],
+    ['eslint.config.js', 'eslint.config.mjs', 'ESLint'],
+    ['src/eslint.config.mjs', 'eslint.config.mjs', 'ESLint'],
+  ])
+    test(`${file} beside ${beside}`, () =>
+      blocks(
+        {
+          before: {
+            'playwright.config.mts': 'export default { retries: 0 }\n',
+            'eslint.config.mjs': 'export default []\n',
+          },
+          after: { [file]: 'export default {}\n' },
+        },
+        line(file, beside, tool),
+      ))
+  test('a new vitest.config beside a vite.config', () =>
+    blocks(
+      {
+        before: { 'app/vite.config.ts': vitest, 'app/package.json': {} },
+        remove: ['vitest.config.ts'],
+        after: { 'app/vitest.config.ts': loose },
+      },
+      'vitest.config.ts is gone, with its test settings',
+      /^app\/vitest\.config\.ts is new, and Vitest may load it instead of/,
+    ))
+
+  test('a plain rename is none, also beside a config it already outranked', async () => {
+    await passes({
+      before: { 'vite.config.ts': 'export default { base: 1 }\n' },
+      move: [['vitest.config.ts', 'vitest.config.mts']],
+    })
+    await passes({
+      before: {
+        'app/package.json': {},
+        'app/vitest.config.ts': `${vitest}//\n`,
+      },
+      move: [
+        ['app/vitest.config.ts', 'web/vitest.config.ts'],
+        ['app/package.json', 'web/package.json'],
+      ],
+    })
+  })
+  test('a rename that takes the place of another config', async () => {
+    await blocks(
+      {
+        before: {
+          'playwright.config.mts': 'export default { a: 1 }\n',
+          'playwright.config.cjs': 'export default { b: 2 }\n',
+        },
+        move: [['playwright.config.cjs', 'playwright.config.ts']],
+      },
+      isNew('playwright.config.ts', 'playwright.config.mts', 'Playwright'),
+    )
+  })
+  test('a rename after which the tool no longer finds the config', async () => {
+    await blocks(
+      { move: [['vitest.config.ts', 'vitest.old.config.ts']] },
+      'vitest.config.ts is gone, with its test settings',
+      isNamed('vitest.old.config.ts', 'vitest.config.ts', 'Vitest'),
+    )
+    await blocks(
+      { move: [['vitest.config.ts', 'docs/vitest.config.ts']] },
+      'vitest.config.ts is gone, with its test settings',
+      isNew('docs/vitest.config.ts', 'vitest.config.ts', 'Vitest'),
+    )
+  })
+
+  test('the first config of a tool is compared with the defaults it ran on', async () => {
+    const { blocked, notes } = await listOf({
+      after: {
+        'playwright.config.ts':
+          "export default { retries: 0, testDir: 'e2e' }\n",
+      },
+    })
+    assert.deepEqual(blocked, [])
+    assert.ok(
+      notes.includes(
+        'playwright.config.ts is new, and Playwright had no config there',
+      ),
+    )
+    await blocks(
+      {
+        after: {
+          'playwright.config.ts':
+            "export default { retries: 5, testIgnore: ['a/**'] }\n",
+        },
+      },
+      'playwright.config.ts: retries was not set and is 5',
+      "playwright.config.ts: testIgnore is new for 'a/**'",
+    )
+  })
+  test('the first config of a tool that nothing ran is printed', async () => {
+    const { blocked, notes } = await listOf({
+      before: {
+        ...scripts({ 'test:e2e': 'echo none' }),
+        [CI]: ci([{ run: 'pnpm check' }]),
+      },
+      after: { 'playwright.config.ts': 'export default { retries: 5 }\n' },
+    })
+    assert.deepEqual(blocked, [])
+    assert.ok(
+      notes.includes(
+        'playwright.config.ts is new, and Playwright had no config there',
+      ),
+    )
+  })
+
+  test('a file that arrives by a rename alone', async () => {
+    await blocks(
+      {
+        before: { 'docs/example.txt': 'script-shell=true\n' },
+        move: [['docs/example.txt', '.npmrc']],
+      },
+      '.npmrc: every package script now runs with script-shell=true',
+    )
+    await blocks(
+      {
+        standard: async () => ({
+          read: () => null,
+          reference: () => null,
+          assemble: () => null,
+        }),
+        before: { 'docs/example.txt': 'export const x = 1\n' },
+        move: [['docs/example.txt', 'standards/loops/more.mjs']],
+      },
+      /^standards\/loops\/more\.mjs differs from the standard's release/,
+    )
+  })
+  test('a file this program cannot judge is printed, new or gone', async () => {
+    const { blocked, notes } = await listOf({
+      before: { 'tsconfig.json': '{}\n', '.prettierrc': '{}\n' },
+      remove: ['tsconfig.json'],
+      after: {
+        'src/tsconfig.json': '{ "files": [] }\n',
+        'pnpm-workspace.yaml': 'packages: [a]\n',
+      },
+    })
+    assert.deepEqual(blocked, [])
+    assert.ok(
+      notes.includes(
+        'tsconfig.json is gone, and this program does not read it',
+      ),
+    )
+    for (const file of ['src/tsconfig.json', 'pnpm-workspace.yaml'])
+      assert.ok(
+        notes.includes(`${file} changed, and this program does not read it`),
+        file,
+      )
+  })
+
+  describe('the workflow folder that Gitea reads', () => {
+    const FORGE = '.gitea/workflows/ci.yml'
+    test('a new one, where the old one still holds the gates', () =>
+      blocks(
+        { after: { [FORGE]: ci([{ run: 'pnpm check' }]) } },
+        'CI on Gitea: no job runs `playwright test` any more',
+      ))
+    test('a gate that leaves it, and stays in the other', () =>
+      blocks(
+        {
+          before: { [FORGE]: BASE[CI] },
+          after: { [FORGE]: ci([{ run: 'pnpm check' }]) },
+        },
+        'CI on Gitea: no job runs `playwright test` any more',
+      ))
+    test('a new one without the approval job', () =>
+      blocks(
+        {
+          before: { [APPROVAL]: shipped },
+          after: { [FORGE]: BASE[CI] },
+        },
+        `Gitea no longer reads ${APPROVAL}, because .gitea/workflows is there`,
+      ))
+    test('the same gates in both are none', () =>
+      passes({ after: { [FORGE]: BASE[CI] } }))
   })
 })
 

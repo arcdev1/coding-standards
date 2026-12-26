@@ -178,8 +178,18 @@ export function runTexts(tree) {
   return texts
 }
 
-/** Every workflow of the tree, and what each of its jobs runs. */
-export function readCi({ tree, scripts, skip }) {
+/**
+ * The workflows that a host starts. GitHub reads its own folder. Gitea reads its own when it
+ * is there, and that of GitHub only when it is not.
+ */
+export const startedBy = (host, { files }) => {
+  const own = '.gitea/workflows/'
+  const isForge = host === 'Gitea' && files.some((f) => f.startsWith(own))
+  return (file) => file.startsWith(isForge ? own : '.github/workflows/')
+}
+
+/** Every workflow that `host` starts in the tree, and what each of its jobs runs. */
+export function readCi({ tree, scripts, skip, host }) {
   const files = tree.files.filter((file) => WORKFLOW.test(file) && !skip(file))
   const workflows = files.map((file) => {
     let content
@@ -326,7 +336,10 @@ export function readCi({ tree, scripts, skip }) {
         })
     }
   }
-  for (const workflow of workflows)
+  // One in the other folder runs only when it is called.
+  const isStarted = startedBy(host, tree)
+  const started = workflows.filter(({ file }) => isStarted(file))
+  for (const workflow of started)
     runJobs({
       workflow,
       events: Object.keys(workflow.on),
@@ -335,7 +348,7 @@ export function readCi({ tree, scripts, skip }) {
       inputs: [],
       seen: [workflow.file],
     })
-  return { workflows, commands, early }
+  return { workflows: started, commands, early }
 }
 
 const onPullRequest = ({ events, when }) =>
@@ -561,7 +574,7 @@ function needChanges({ was, is }) {
   })
 }
 
-export function ciChanges({ before, after }) {
+export function ciChanges({ before, after, name }) {
   const { lines, notes } = commandChanges({
     before: before.commands,
     after: after.commands,
@@ -589,5 +602,5 @@ export function ciChanges({ before, after }) {
           `${is.file}: ${name} can stand under the name of the approval job, ${APPROVAL_NAME} (${contentOf(is.text)})`,
         )
   }
-  return { lines: lines.map((line) => `CI: ${line}`), notes }
+  return { lines: lines.map((line) => `${name}: ${line}`), notes }
 }

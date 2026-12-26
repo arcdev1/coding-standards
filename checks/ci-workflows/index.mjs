@@ -1,28 +1,51 @@
 // Checks the workflow files of GitHub Actions and Gitea Actions against §12.1 of the
-// coding standard. It reads files alone: no network, no git command, and it prints the
-// name of a secret, never a value.
+// coding standard. It reads files alone and uses no network, and it prints the name of a
+// secret, never a value.
 //
 // The workflows are at the root of the git repository, which can be above the app. The
-// check also reads each local action (`uses: ./…`) that a workflow runs.
+// check also reads each local action (`uses: ./…`) that a workflow runs, the shell and
+// package scripts its steps name, and the deploy jobs of an Azure pipeline.
+//
+// A rule that finds more than an older one has an ID of its own, such as ci-tool-range
+// beside ci-tool-version, so an app can record the new findings and keep its old counts.
 //
 // `at` is the file and the thing found, such as `.github/workflows/ci.yml#ubuntu-latest`.
 // It holds no line number, so an edit elsewhere in the file leaves the baseline valid.
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { dirname, join, posix } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { basename, join, relative } from 'node:path'
 
-import { LineCounter, parseDocument } from 'yaml'
+import {
+  azureSmokeChecks,
+  gates,
+  readyMark,
+  smokeChecks,
+  startsOnCommit,
+  timeouts,
+} from './gates.mjs'
+import {
+  actionFolder,
+  asList,
+  asMap,
+  dotted,
+  expressionsIn,
+  gitRoot,
+  isLocal,
+  isMap,
+  isSet,
+  localActions,
+  PULL_REQUEST,
+  readWorkflow,
+  scalars,
+  STRING,
+  textsOf,
+  valuesOf,
+  yamlFiles,
+} from './read.mjs'
 
 const WORKFLOW_FOLDERS = ['.github/workflows', '.gitea/workflows']
-const PULL_REQUEST = ['pull_request', 'pull_request_target']
 const BUILT_IN_TOKENS = ['GITHUB_TOKEN', 'GITEA_TOKEN', 'FORGEJO_TOKEN']
 
-const isMap = (value) =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
-const asMap = (value) => (isMap(value) ? value : {})
-const asList = (value) => (Array.isArray(value) ? value : [value])
-const isSet = (value) => value !== undefined && value !== null
-
-export function run({ app }) {
+export function run({ app, owner }) {
   const root = gitRoot(app)
   const files = WORKFLOW_FOLDERS.flatMap((folder) =>
     yamlFiles({ root, folder }),
@@ -31,8 +54,13 @@ export function run({ app }) {
     throw new Error(
       `no workflow file in ${WORKFLOW_FOLDERS.join(' or ')} at ${root}. If CI runs on another service, such as Azure DevOps, switch this check off with that reason in .standards.json`,
     )
-  const workflows = files.map((file) => readWorkflow({ root, file }))
+  const workflows = files
+    .filter((file) => !isApprovalJob({ root, app, file }))
+    .map((file) => readWorkflow({ root, file }))
+  if (workflows.length === 0)
+    throw new Error(`${files[0]} is the only workflow, and it runs no gate`)
   const actions = localActions({ root, workflows })
+  const appFolder = relative(root, app) || '.'
   const findings = [
     ...workflows.flatMap((workflow) => [
       ...actionPins({ source: workflow, actions }),
@@ -43,13 +71,23 @@ export function run({ app }) {
       ...secrets(workflow),
       ...pathFilters(workflow),
       ...concurrency(workflow),
+      ...versionRanges(workflow),
+      ...images(workflow),
+      ...jobPermissions(workflow),
+      ...secretsAfterPullRequest({ workflow, workflows }),
+      ...timeouts(workflow),
+      ...smokeChecks({ workflow, actions, root, app, appFolder }),
+      ...readyMark({ workflow, actions, owner }),
     ]),
     ...[...actions.values()]
       .filter(Boolean)
       .flatMap((action) => [
         ...actionPins({ source: action, actions }),
         ...toolVersions(action),
+        ...versionRanges(action),
       ]),
+    ...gates({ workflows, actions, root, app, appFolder }),
+    ...azureSmokeChecks(root),
   ]
   return { findings, explain }
 }
@@ -59,195 +97,18 @@ const explain = (fresh) =>
     ({ rule, file, line, message }) => `${file}:${line} ${rule}: ${message}`,
   )
 
-// ---- reading the files ----
-
-/** The nearest folder at or above `app` that holds `.git`, a folder or a worktree's file. */
-function gitRoot(app) {
-  for (let dir = app; ; dir = dirname(dir)) {
-    if (existsSync(join(dir, '.git'))) return dir
-    if (dir === dirname(dir))
-      throw new Error(
-        `${app} is not in a git repository, so its workflow files cannot be found`,
-      )
-  }
-}
-
-/** The services read the files of the folder itself, and none in a folder below it. */
-function yamlFiles({ root, folder }) {
-  if (!existsSync(join(root, folder))) return []
-  return readdirSync(join(root, folder))
-    .filter((name) => /\.ya?ml$/.test(name))
-    .sort()
-    .map((name) => `${folder}/${name}`)
-}
-
-function readYaml({ root, file }) {
-  let text
-  try {
-    text = readFileSync(join(root, file), 'utf8')
-  } catch (err) {
-    throw new Error(`${file} cannot be read (${err.code})`)
-  }
-  const lines = new LineCounter()
-  const doc = parseDocument(text, { lineCounter: lines, merge: true })
-  // The parser's own message quotes the line, which could hold a value to keep private.
-  const [error] = doc.errors
-  if (error)
-    throw new Error(
-      `${file}:${lines.linePos(error.pos[0]).line} is not valid YAML (${error.code})`,
-    )
-  const content = doc.toJS()
-  if (!isMap(content)) throw new Error(`${file} is empty or holds no mapping`)
-  /** The line of the value at `path`, or of the nearest parent that has one. */
-  const lineOf = (path) => {
-    for (let end = path.length; end > 0; end -= 1) {
-      const start = doc.getIn(path.slice(0, end), true)?.range?.[0]
-      if (start !== undefined) return lines.linePos(start).line
-    }
-    return 1
-  }
-  const finding = ({ rule, thing, path, message }) => ({
-    rule: `standards/${rule}`,
-    at: `${file}#${thing}`,
-    file,
-    line: lineOf(path),
-    message,
-  })
-  return { file, content, finding }
-}
-
-function readWorkflow({ root, file }) {
-  const source = readYaml({ root, file })
-  const { on, jobs, env } = source.content
-  if (!isSet(on) || !isMap(jobs))
-    throw new Error(`${file} is not a workflow: it has no "on" or no "jobs"`)
-  const events = isMap(on)
-    ? on
-    : Object.fromEntries(asList(on).map((event) => [event, null]))
-  const jobList = Object.entries(jobs).map(([id, job]) => {
-    if (!isMap(job)) throw new Error(`${file}: job ${id} is not a mapping`)
-    return { id, job, path: ['jobs', id] }
-  })
-  const steps = jobList.flatMap(({ job, path }) =>
-    stepsOf({
-      steps: job.steps,
-      path: [...path, 'steps'],
-      scope: { env: [job.env, env], matrix: job.strategy?.matrix },
-    }),
-  )
-  return { ...source, events, jobs: jobList, steps, workflowEnv: env }
-}
-
-/** `scope` is what an expression in the step can name: env, matrix, and inputs. */
-function stepsOf({ steps, path, scope }) {
-  if (!isSet(steps)) return []
-  return asList(steps).map((step, i) => ({
-    step: asMap(step),
-    path: [...path, i],
-    scope: { ...scope, env: [asMap(step).env, ...scope.env] },
-  }))
-}
-
-// GitHub also writes the root of the repository as `$/`.
-const isLocal = (uses) => /^[.$]\//.test(uses)
-const actionFolder = (uses) =>
-  posix.normalize(uses.replace(/^\$/, '.')).replace(/\/$/, '')
-
-/** Each local action a workflow runs, directly or through another: { folder: action | null }. */
-function localActions({ root, workflows }) {
-  const actions = new Map()
-  const visit = ({ step }) => {
-    if (typeof step.uses !== 'string' || !isLocal(step.uses)) return
-    const folder = actionFolder(step.uses)
-    if (actions.has(folder)) return
-    const file = ['action.yml', 'action.yaml']
-      .map((name) => posix.join(folder, name))
-      .find((path) => existsSync(join(root, path)))
-    if (!file) {
-      actions.set(folder, null)
-      return
-    }
-    const source = readYaml({ root, file })
-    const steps = stepsOf({
-      steps: source.content.runs?.steps,
-      path: ['runs', 'steps'],
-      scope: { env: [], inputs: source.content.inputs },
-    })
-    actions.set(folder, { ...source, steps })
-    steps.forEach(visit)
-  }
-  workflows.flatMap(({ steps }) => steps).forEach(visit)
-  return actions
-}
-
-// ---- expressions ----
-
-const EXPRESSION = /\$\{\{([\s\S]*?)\}\}/g
-const STRING = /'((?:[^']|'')*)'/g
-
-/** `github['ref']` as `github.ref`, so one pattern finds both. */
-const dotted = (expression) =>
-  expression.replace(/\[\s*'([\w-]+)'\s*\]/g, '.$1')
-
-const expressionsIn = (text) =>
-  [...String(text).matchAll(EXPRESSION)].map(([, inner]) => dotted(inner))
-
-/** What a name in an expression stands for, where the file itself says so. */
-function valuesOf({ context, keys, scope }) {
-  const [key, ...rest] = keys
-  if (context === 'env') {
-    const holder = scope.env.find((env) => isSet(asMap(env)[key]))
-    return holder ? [holder[key]] : []
-  }
-  if (context === 'inputs') return [asMap(scope.inputs)[key]?.default]
-  const { matrix } = scope
-  if (!isMap(matrix)) return [matrix]
-  const { include } = matrix
-  const found = isMap(asList(include)[0])
-    ? asList(include).map((entry) => entry[key])
-    : [include]
-  return [...asList(matrix[key]), ...found].flatMap((value) =>
-    rest.reduce((part, name) => part?.[name], value),
-  )
-}
+const APPROVAL_JOB = 'standards-approval.yml'
 
 /**
- * Every text `value` can become, as far as the file shows it. A string an expression only
- * compares with is left out: `github.event_name == 'schedule'` never yields 'schedule'.
+ * The approval job of the `loosening` check needs pull_request_target. Its file is left
+ * out only while it equals the one the standard ships, byte for byte.
  */
-function textsOf(value, scope, depth = 0) {
-  if (!isSet(value) || typeof value === 'object' || depth > 5) return []
-  const text = String(value)
-  const parts = expressionsIn(text)
-  if (parts.length === 0) return [text]
-  const options = parts.map((part) => {
-    const yields = part
-      .replace(/[!=]=\s*'(?:[^']|'')*'/g, '')
-      .replace(/'(?:[^']|'')*'\s*[!=]=/g, '')
-    const literals = [...yields.matchAll(STRING)].map(([, literal]) => literal)
-    const names = [
-      ...yields
-        .replace(STRING, '')
-        .matchAll(/\b(env|inputs|matrix)\.([\w.-]+)/g),
-    ]
-    const named = names.flatMap(([, context, path]) =>
-      valuesOf({ context, keys: path.split('.'), scope }).flatMap((found) =>
-        textsOf(found, scope, depth + 1),
-      ),
-    )
-    return [...literals, ...named]
-  })
-  if (text.trim().replace(EXPRESSION, '') === '') return options.flat()
-  // Text around the expressions: every combination, with an unknown one left empty.
-  const around = text.split(/\$\{\{[\s\S]*?\}\}/)
-  return options.reduce(
-    (heads, option, i) =>
-      heads.flatMap((head) =>
-        (option.length > 0 ? option : ['']).map(
-          (o) => head + o + around[i + 1],
-        ),
-      ),
-    [around[0]],
+function isApprovalJob({ root, app, file }) {
+  if (basename(file) !== APPROVAL_JOB) return false
+  const shipped = join(app, 'standards/loosening', APPROVAL_JOB)
+  return (
+    existsSync(shipped) &&
+    readFileSync(shipped).equals(readFileSync(join(root, file)))
   )
 }
 
@@ -389,7 +250,110 @@ function withEnv(script, scope) {
     .replace(/\$\{\{\s*env\.([\w-]+)\s*\}\}|\$\{?([A-Za-z_]\w*)\}?/g, fill)
 }
 
+const RANGE = /^\s*(?:[<>=^~*]|x\b)/i
+const PNPM_UNPINNED =
+  /(?<![\w@/.-])pnpm@["']?(?=[<>=^~*])([^\s"']+)|\b(?:npm|yarn|bun)\s+(?:i|install|add)\s+(?:-g|--global)\s+(?:\S+\s+)*?["']?(pnpm)["']?(?=\s|$)|(get\.pnpm\.io\/install)/g
+
+/** A version that is a range or missing, so each run can get another one. */
+function versionRanges({ steps, finding }) {
+  return steps.flatMap(({ step, path, scope }) => {
+    const report = ({ tool, version, key }) =>
+      finding({
+        rule: 'ci-tool-range',
+        thing: `${tool} ${version}`,
+        path: [...path, ...key],
+        message: `${tool} ${version} can be another version on each run. Read the version from the file that a developer machine also uses: .nvmrc for Node, packageManager in package.json for pnpm.`,
+      })
+    const [, tool] =
+      String(step.uses ?? '').match(
+        /(?:^|\/)(setup-node|pnpm\/action-setup)@/,
+      ) ?? []
+    if (tool) {
+      const node = tool === 'setup-node'
+      const input = node ? 'node-version' : 'version'
+      return [...new Set(textsOf(asMap(step.with)[input], scope))]
+        .filter((version) => RANGE.test(version))
+        .map((version) =>
+          report({
+            tool: node ? 'Node' : 'pnpm',
+            version,
+            key: ['with', input],
+          }),
+        )
+    }
+    if (typeof step.run !== 'string') return []
+    return [...withEnv(step.run, scope).matchAll(PNPM_UNPINNED)].map(
+      ([, range]) =>
+        report({ tool: 'pnpm', version: range ?? 'latest', key: ['run'] }),
+    )
+  })
+}
+
+const MOVING_TAG = /^(latest|edge|main|master|nightly|dev|stable|rolling)$/i
+
+/** Why this container image can change by itself, or null. */
+function movingImage(image) {
+  if (image.trim() === '' || image.includes('@sha256:')) return null
+  const [, tag] = image.split('/').at(-1).split(':')
+  if (!tag) return 'has no version'
+  return MOVING_TAG.test(tag) ? `is on the tag ${tag}, which moves` : null
+}
+
+function images({ jobs, steps, workflowEnv, finding }) {
+  const report = ({ image, why, path }) =>
+    finding({
+      rule: 'ci-image-version',
+      thing: image,
+      path,
+      message: `the image ${image} ${why}, so each run can test on another one. Name at least its major version, the one production runs, such as postgres:18.`,
+    })
+  const ofJobs = jobs.flatMap(({ job, path }) => {
+    const scope = { env: [job.env, workflowEnv], matrix: job.strategy?.matrix }
+    const { container } = job
+    return [
+      {
+        image: isMap(container) ? container.image : container,
+        path: [...path, 'container'],
+      },
+      ...Object.entries(asMap(job.services)).map(([name, service]) => ({
+        image: asMap(service).image,
+        path: [...path, 'services', name],
+      })),
+    ].flatMap(({ image, path: at }) =>
+      textsOf(image, scope).map((text) => ({ image: text, path: at })),
+    )
+  })
+  // An image that `docker build` names is the workflow's own.
+  const ofScripts = steps.flatMap(({ step, path }) =>
+    typeof step.run === 'string'
+      ? [
+          ...step.run
+            .replace(/^\s*#.*$/gm, '')
+            .matchAll(
+              /\bdocker\s+(?:run|pull)\b[^\n;&|]*?\s([\w./-]+:[\w.-]+)/g,
+            ),
+        ].map(([, image]) => ({ image, path: [...path, 'run'] }))
+      : [],
+  )
+  return [...ofJobs, ...ofScripts].flatMap(({ image, path }) => {
+    const why = movingImage(image)
+    return why ? [report({ image, why, path })] : []
+  })
+}
+
 // ---- what CI may read ----
+
+const jobPermissions = ({ jobs, finding }) =>
+  jobs
+    .filter(({ job }) => job.permissions === 'write-all')
+    .map(({ id, path }) =>
+      finding({
+        rule: 'ci-job-permissions',
+        thing: id,
+        path: [...path, 'permissions'],
+        message: `job ${id} asks for every write permission. Name the one it needs, such as permissions: { contents: read, pull-requests: write }.`,
+      }),
+    )
 
 function permissions({ content, events, jobs, finding }) {
   const { permissions: granted } = content
@@ -433,17 +397,6 @@ const pullRequestTarget = ({ events, finding }) =>
       ]
     : []
 
-/** Every scalar of the file, as { value, path }. */
-function scalars(value, path = []) {
-  if (Array.isArray(value))
-    return value.flatMap((item, i) => scalars(item, [...path, i]))
-  if (isMap(value))
-    return Object.entries(value).flatMap(([key, item]) =>
-      scalars(item, [...path, key]),
-    )
-  return [{ value, path }]
-}
-
 /** The secrets an expression names. `*` is all of them: toJSON(secrets), secrets[name]. */
 function secretsIn(expression) {
   const code = expression.replace(STRING, "''")
@@ -452,11 +405,51 @@ function secretsIn(expression) {
   )
 }
 
-function secrets({ content, events, finding }) {
-  const onPullRequest = [...PULL_REQUEST, 'merge_group'].some(
-    (event) => event in events,
-  )
-  if (!onPullRequest) return []
+const readsOnPullRequest = ({ events }) =>
+  [...PULL_REQUEST, 'merge_group'].some((event) => event in events)
+
+const secrets = (workflow) =>
+  readsOnPullRequest(workflow)
+    ? secretsRead({
+        workflow,
+        rule: 'ci-secret',
+        because: 'so any branch can read it, whatever condition the step has',
+      })
+    : []
+
+const REVIEW = ['pull_request_review', 'pull_request_review_comment']
+
+/** The secrets of a workflow that a pull request starts by a detour. */
+function secretsAfterPullRequest({ workflow, workflows }) {
+  const { events } = workflow
+  if (readsOnPullRequest(workflow)) return []
+  const review = REVIEW.find((event) => event in events)
+  if (review)
+    return secretsRead({
+      workflow,
+      rule: 'ci-secret-detour',
+      because: `and ${review} runs the workflow file of the pull request`,
+    })
+  if (!('workflow_run' in events)) return []
+  const after = asList(asMap(events.workflow_run).workflows ?? [])
+  // One that no file here has the name of can be started by a pull request too.
+  const waits = after.some((name) => {
+    const found = workflows.find(
+      ({ content, file }) => (content.name ?? file) === name,
+    )
+    return !found || readsOnPullRequest(found)
+  })
+  if (!waits) return []
+  return secretsRead({
+    workflow,
+    rule: 'ci-secret-detour',
+    because:
+      'and workflow_run starts it after a workflow that a pull request starts, so what that one leaves behind can reach the secret',
+  })
+}
+
+function secretsRead({ workflow, rule, because }) {
+  const { content, finding } = workflow
   return scalars(content).flatMap(({ value, path }) => {
     if (typeof value !== 'string') return []
     const inherits =
@@ -469,10 +462,10 @@ function secrets({ content, events, finding }) {
       .filter((name) => !BUILT_IN_TOKENS.includes(name))
       .map((name) =>
         finding({
-          rule: 'ci-secret',
+          rule,
           thing: `secrets.${name}`,
           path,
-          message: `a pull request's workflow reads ${name === '*' ? 'every secret' : `the secret ${name}`}, so any branch can read it, whatever condition the step has. Move the step to a workflow that no pull request starts, or use a fake value.`,
+          message: `a pull request's workflow reads ${name === '*' ? 'every secret' : `the secret ${name}`}, ${because}. Move the step to a workflow that no pull request starts, or use a fake value.`,
         }),
       )
   })
@@ -513,16 +506,7 @@ function concurrencyFault(setting) {
 }
 
 function concurrency({ content, events, jobs, finding }) {
-  // Without `types`, a pull request starts a run when it opens and on each commit.
-  const onCommit = PULL_REQUEST.filter((event) => event in events).some(
-    (event) => {
-      const { types } = asMap(events[event])
-      return (
-        !isSet(types) || asList(types).some((t) => /^synchronized?$/.test(t))
-      )
-    },
-  )
-  if (!onCommit) return []
+  if (!startsOnCommit({ events })) return []
   const fault = concurrencyFault(content.concurrency)
   if (!fault) return []
   if (jobs.every(({ job }) => !concurrencyFault(job.concurrency))) return []

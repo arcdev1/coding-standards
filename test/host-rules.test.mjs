@@ -18,12 +18,19 @@ jobs:
   last:
     name: "\${{ needs.changes.outputs.full == 'true' && 'ci-ok' || 'push-ok' }}"
 `
+const NIGHTLY_YML = '.github/workflows/nightly.yml'
 const NIGHTLY = `on:
   schedule: [{ cron: '0 7 * * *' }]
+permissions: { contents: read }
 jobs:
   host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
+      - uses: actions/checkout@v7
+      - run: pnpm install --frozen-lockfile
       - run: node standards/host-rules/host.mjs
+        env: { GITHUB_TOKEN: "\${{ github.token }}" }
 `
 
 function repo(files) {
@@ -39,7 +46,7 @@ const things = ({ files, settings = { production: ['prod'] } }) =>
   run({ app: repo(files), settings }).findings.map(({ at }) => at)
 
 test('a scheduled step and the production branches are asked for', () => {
-  const good = { [CI]: CI_YML, '.github/workflows/nightly.yml': NIGHTLY }
+  const good = { [CI]: CI_YML, [NIGHTLY_YML]: NIGHTLY }
   assert.deepEqual(things({ files: good }), [])
   assert.deepEqual(
     things({ files: good, settings: { production: { none: 'a library' } } }),
@@ -53,38 +60,193 @@ test('a scheduled step and the production branches are asked for', () => {
   ])
 })
 
-test('a package script may start the step', () => {
-  const nightly = NIGHTLY.replace(
-    'node standards/host-rules/host.mjs',
-    'pnpm host',
-  )
-  const script = (command) => ({
-    [CI]: nightly,
-    'package.json': { scripts: { host: command } },
+const RUN = 'run: node standards/host-rules/host.mjs'
+const STEP = (command) => [RUN, `run: ${JSON.stringify(command)}`]
+const JOB = (line) => ['    runs-on:', `    ${line}\n    runs-on:`]
+const ON_STEP = (line) => [RUN, `${RUN}\n        ${line}`]
+const BEFORE = (step) => [`      - ${RUN}`, `      - ${step}\n      - ${RUN}`]
+const CRON = (cron) => ["'0 7 * * *'", `'${cron}'`]
+
+/** What the check says of the scheduled step, with one part of a good workflow replaced. */
+function said([from, to]) {
+  const changed = NIGHTLY.replace(from, () => to)
+  assert.notEqual(changed, NIGHTLY, `${from} is not in the workflow`)
+  const { findings } = run({
+    app: repo({ [CI]: CI_YML, [NIGHTLY_YML]: changed }),
+    settings: { production: ['prod'] },
   })
-  assert.deepEqual(
-    things({ files: script('node standards/host-rules/host.mjs') }),
-    [],
-  )
-  assert.deepEqual(things({ files: script('true') }), [
-    '.github#scheduled step',
+  return findings.map(({ at, message }) => `${at} ${message}`).join('\n')
+}
+
+test('a scheduled step may differ in what does not matter', () => {
+  for (const change of [
+    [RUN, 'run: |\n          node standards/host-rules/host.mjs'],
+    ON_STEP('name: Branch rules'),
+    ON_STEP('timeout-minutes: 2'),
+    JOB('name: Host'),
+    JOB('env: { NODE_ENV: test }'),
+    JOB('needs: other'),
+    BEFORE('run: node standards/other/x.mjs'),
+    BEFORE('run: node scripts/standards-sync.mjs --check'),
+    CRON('30 6 * * 1'),
+    CRON('30 6 * * MON-FRI'),
+    CRON('*/15 0-6/2,8 * * 0,3'),
+    ['[{ cron', "[{ cron: '0 0 1 * *' }, { cron"],
   ])
+    assert.equal(
+      said(
+        // `needs` has to name a job that is there.
+        change[1].includes('needs: other')
+          ? [
+              '  host:\n    runs-on:',
+              '  other: { runs-on: x }\n  host:\n    needs: other\n    runs-on:',
+            ]
+          : change,
+      ),
+      '',
+      change[1],
+    )
 })
 
-test('a scheduled step that never runs or cannot fail is no step', () => {
-  for (const [from, to] of [
-    ["schedule: [{ cron: '0 7 * * *' }]", 'push:'],
-    ['host.mjs', 'host.mjs || true'],
-    ['host.mjs', 'host.mjs\n        if: false'],
-    ['host.mjs', 'host.mjs\n        continue-on-error: true'],
-    ['    steps:', '    if: ${{ false }}\n    steps:'],
-    ['    steps:', '    continue-on-error: true\n    steps:'],
+test('a scheduled step of any other shape is a finding that says why', () => {
+  const exact = /runs? exactly `node standards\/host-rules\/host\.mjs`/
+  for (const [expected, ...changes] of [
+    [
+      exact,
+      ...[
+        'echo node standards/host-rules/host.mjs',
+        'node -e "0" standards/host-rules/host.mjs',
+        'node --check standards/host-rules/host.mjs',
+        'node standards/host-rules/host.mjs || true',
+        'node standards/host-rules/host.mjs; exit 0',
+        'node standards/host-rules/host.mjs | tee out.txt',
+        'node standards/host-rules/host.mjs &',
+        'set +e\nnode standards/host-rules/host.mjs',
+        'if ! node standards/host-rules/host.mjs; then echo bad; fi',
+        'cd x && node standards/host-rules/host.mjs',
+        '# node standards/host-rules/host.mjs',
+        'GITHUB_REPOSITORY=a/b node standards/host-rules/host.mjs',
+      ].map(STEP),
+    ],
+    [
+      /the step sets if/,
+      ON_STEP('if: false'),
+      ON_STEP("if: github.event_name == 'workflow_dispatch'"),
+      ON_STEP('if: always()'),
+    ],
+    [/the step sets continue-on-error/, ON_STEP('continue-on-error: true')],
+    [
+      /the step sets shell/,
+      ON_STEP('shell: "bash {0}"'),
+      ON_STEP('shell: bash'),
+    ],
+    [
+      /job host sets if/,
+      JOB('if: false'),
+      JOB("if: github.event_name == 'workflow_dispatch'"),
+      JOB("if: github.event_name != 'schedule'"),
+    ],
+    [/job host sets continue-on-error/, JOB('continue-on-error: true')],
+    [/job host sets strategy/, JOB('strategy: { matrix: { a: [1] } }')],
+    [/job host sets environment/, JOB('environment: production')],
+    [
+      /job host needs job off, which has an if/,
+      [
+        '  host:\n',
+        '  off: { if: false, runs-on: x }\n  host:\n    needs: off\n',
+      ],
+      [
+        '  host:\n',
+        '  off: { if: false, runs-on: x }\n  mid: { needs: [off], runs-on: x }\n  host:\n    needs: [mid]\n',
+      ],
+    ],
+    [
+      /another shell/,
+      JOB('defaults: { run: { shell: "bash {0}" } }'),
+      ['jobs:', 'defaults: { run: { shell: sh } }\njobs:'],
+    ],
+    [
+      /sets GITHUB_REPOSITORY/,
+      ['env: { GITHUB_TOKEN', 'env: { GITHUB_REPOSITORY: a/b, GITHUB_TOKEN'],
+      JOB('env: { GITHUB_REPOSITORY: a/b }'),
+      ['jobs:', 'env: { GITHUB_REPOSITORY: a/b }\njobs:'],
+    ],
+    [/sets GITHUB_API_URL/, JOB('env: { GITHUB_API_URL: "https://x.test" }')],
+    [/sets NODE_OPTIONS/, JOB('env: { NODE_OPTIONS: --check }')],
+    [/sets PATH/, JOB('env: { PATH: /x }')],
+    [/no GITHUB_TOKEN/, [/\n +env: .*/, '']],
+    [/runs in the folder x/, ON_STEP('working-directory: x')],
+    [
+      /a step before it writes to/,
+      BEFORE('run: echo > standards/host-rules/host.mjs'),
+      BEFORE('run: rm -r ./standards/host-rules'),
+      BEFORE('run: echo GITHUB_API_URL=https://x.test >> "$GITHUB_ENV"'),
+      BEFORE('run: echo /x >> $GITHUB_PATH'),
+      BEFORE(
+        '{ run: "echo > host-rules/host.mjs", working-directory: standards }',
+      ),
+    ],
+    [
+      /a step before it checks out/,
+      ['checkout@v7', 'checkout@v7\n        with: { repository: a/b }'],
+      ['checkout@v7', 'checkout@v7\n        with: { ref: old }'],
+    ],
+    [
+      /no schedule that runs at least weekly/,
+      ...[
+        '0 0 31 2 *',
+        '0 0 1 * *',
+        '0 0 * 1 *',
+        '61 0 * * *',
+        '0 24 * * *',
+        '0 0 * * 8',
+        '0 0 * * FRI-MON',
+        '*/0 0 * * *',
+        '0 0 * *',
+        '@daily',
+      ].map(CRON),
+      ["[{ cron: '0 7 * * *' }]", '[]'],
+    ],
+    [
+      /no scheduled workflow/,
+      ["schedule: [{ cron: '0 7 * * *' }]", 'workflow_dispatch:'],
+      [RUN, 'run: pnpm host\n        name: node standards/host-rules/host.mjs'],
+    ],
   ])
-    assert.deepEqual(
-      things({ files: { [CI]: NIGHTLY.replace(from, to) } }),
-      ['.github#scheduled step'],
-      to,
-    )
+    for (const change of changes) {
+      const text = said(change)
+      assert.match(text, /^\.github#scheduled step /, change[1])
+      assert.match(text, expected, change[1])
+    }
+})
+
+test('one good step is enough, and the app may be in a subfolder', () => {
+  const bad = NIGHTLY.replace(
+    RUN,
+    'run: echo node standards/host-rules/host.mjs',
+  )
+  assert.deepEqual(
+    things({
+      files: { [NIGHTLY_YML]: bad, '.github/workflows/z.yml': NIGHTLY },
+    }),
+    [],
+  )
+  const inFolder = (change) =>
+    run({
+      app: join(
+        repo({ 'web/x': '', [NIGHTLY_YML]: NIGHTLY.replace(...change) }),
+        'web',
+      ),
+      settings: { production: ['prod'] },
+    }).findings.map(({ message }) => message)
+  for (const change of [
+    ON_STEP('working-directory: web'),
+    ON_STEP('working-directory: ./web/'),
+    JOB('defaults: { run: { working-directory: web } }'),
+    ['jobs:', 'defaults: { run: { working-directory: web } }\njobs:'],
+  ])
+    assert.deepEqual(inFolder(change), [], change[1])
+  assert.match(inFolder(['x', 'x'])[0], /working-directory: web/)
 })
 
 test('it refuses to judge what it cannot read', () => {

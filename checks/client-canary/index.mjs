@@ -28,6 +28,9 @@ import {
 const WRAPPER = 'node standards/client-canary/build.mjs'
 const RUNS_WRAPPER =
   /\bnode\s+(?:\S*\/)?standards\/client-canary\/build\.mjs\s+\S/
+// Its own words end at the next command or redirect.
+const RUNS_BUILD_SCRIPT =
+  /\bnode\s+(?:\S*\/)?standards\/client-canary\/build\.mjs\s+pnpm\s+(run\s+)?build\s*($|[;&|)]|\d?>)/
 const RUNS_BUILD = /\bvite\s+build\b/
 const DEPLOYS =
   /\baws\s+(s3\s+(sync|cp)|lambda\s+update-function-code|cloudformation\s+deploy|ecs\s+update-service)\b|\baz\s+(webapp\s+(deploy|deployment)|containerapp\s+(up|update)|acr\s+build)\b|\bdocker\s+(push|buildx\s+build\b.*--push)|\b(swa|fly|flyctl|vercel|netlify|wrangler|firebase|gcloud\s.*)\s+(deploy|publish|--prod)\b|\bwrangler\s+pages\s+deploy\b|\bazd\s+(up|deploy)\b|\bkubectl\s+(apply|set\s+image|rollout\s+restart)\b|\bhelm\s+upgrade\b|\b(rsync|scp)\s/
@@ -48,7 +51,9 @@ export function run({ app }) {
     ({ job, lines, canFail }) =>
       job.onPush &&
       canFail &&
-      lines.some(({ line, forgiven }) => RUNS_WRAPPER.test(line) && !forgiven),
+      lines.some(
+        ({ line, forgiven }) => RUNS_BUILD_SCRIPT.test(line) && !forgiven,
+      ),
   )
   console.log(
     `client-canary: not run here, because it needs a build. ${guard ? `CI runs it in ${guard.job.file}` : 'No CI step runs it either'}.`,
@@ -78,6 +83,11 @@ export function run({ app }) {
 }
 
 function advice({ wrapped, steps }) {
+  const other = wrapped.find(
+    ({ lines }) => !lines.some(({ line }) => RUNS_BUILD_SCRIPT.test(line)),
+  )
+  if (other)
+    return `${other.job.file} runs client-canary with something else than the app's build script, so it is not known what was built, and with which values. Write \`${WRAPPER} pnpm build\`, with nothing between or after. A variable that needs its real value goes under "keep" in .standards.json, under client-canary (§6)`
   if (wrapped.length > 0)
     return `${wrapped[0].job.file} runs client-canary in a step that cannot fail the run, or that no push and no pull request starts. Remove \`continue-on-error\` or \`|| true\`, or move the step to a workflow that a pull request starts (§6)`
   const build = steps.find(

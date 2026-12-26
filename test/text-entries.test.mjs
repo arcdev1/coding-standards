@@ -261,16 +261,16 @@ test('"legal" takes one export of a file, and a JSON file', () => {
     'src/order/order-copy.ts': `export const LABELS = { send: 'Send my order' }
 export const REFUND = 'We pay you back within thirty days.'
 `,
-    'src/data/privacy.json': {
+    'src/content/privacy.json': {
       title: 'How we use data',
       items: [{ text: 'We keep it.' }],
     },
-    'src/data/privacy.ts': `import data from './privacy.json'
+    'src/content/privacy.ts': `import data from './privacy.json'
 export const privacyItems = () => data.items
 `,
     [A]: `import { expect } from '@playwright/test'
 import { LABELS, REFUND } from '#/order/order-copy'
-import { privacyItems } from '#/data/privacy'
+import { privacyItems } from '#/content/privacy'
 await expect(p).toHaveText(LABELS.send)
 await expect(p).toHaveText(REFUND)
 for (const item of privacyItems()) await expect(p).toHaveText(item.text)
@@ -283,7 +283,7 @@ for (const item of privacyItems()) await expect(p).toHaveText(item.text)
         legal: [
           ...settings.legal,
           'src/order/order-copy.ts#REFUND',
-          'src/data/privacy.json',
+          'src/content/privacy.json',
         ],
       }),
     ),
@@ -379,11 +379,14 @@ test('a text file in JSON is read as well', () => {
   assert.deepEqual(
     listed(
       judge(
-        { [A]: STEP, 'src/data/faq.json': { items: [{ q: 'Why?', a: '' }] } },
-        { ...settings, texts: ['src/data/*.json'] },
+        {
+          [A]: STEP,
+          'src/content/faq.json': { items: [{ q: 'Why?', a: '' }] },
+        },
+        { ...settings, texts: ['src/content/*.json'] },
       ),
     ),
-    [[EMPTY, 'src/data/faq.json#items.0.a']],
+    [[EMPTY, 'src/content/faq.json#items.0.a']],
   )
 })
 
@@ -469,8 +472,8 @@ test('a text that reads like a legal one and is in no list is reported', () => {
       `export const Page = () => <p>${LONG}</p>`,
       'src/privacy.tsx',
     ],
-    ['src/data/terms.json', { body: LONG }, 'src/data/terms.json'],
-    ['src/data/page.json', { body: CLAUSE }, 'src/data/page.json'],
+    ['src/content/terms.json', { body: LONG }, 'src/content/terms.json'],
+    ['src/content/page.json', { body: CLAUSE }, 'src/content/page.json'],
   ])
     assert.deepEqual(net({ [file]: text }), [[UNLISTED, at]], String(text))
 })

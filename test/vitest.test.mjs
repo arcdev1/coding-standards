@@ -31,11 +31,20 @@ for (const vitest of ['vitest4', 'vitest5']) {
     const app = makeApp({
       files: {
         [wiring.file]: wiring.lines.join('\n') + '\n',
-        'src/db/index.ts': `import pg from 'pg'
+        'src/db/index.ts': `import '@tanstack/react-start/server-only'
+import pg from 'pg'
 export const db = { $client: new pg.Pool(${JSON.stringify({ host, port, user, database })}) }
 `,
-        'vitest.config.ts': `export default {
-  resolve: { alias: { '#': new URL('./src', import.meta.url).pathname } },
+        // Stands in for the package, which this app does not install.
+        'server-only.mjs': 'export {}\n',
+        'vitest.config.ts': `const path = (file) => new URL(file, import.meta.url).pathname
+export default {
+  resolve: {
+    alias: {
+      '#': path('./src'),
+      '@tanstack/react-start/server-only': path('./server-only.mjs'),
+    },
+  },
 }
 `,
       },

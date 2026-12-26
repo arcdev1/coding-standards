@@ -833,9 +833,23 @@ async function eslintProblems({ dest, check }) {
  */
 async function runVendored({ dest, check }) {
   const path = join(dest, checkPath(check.name, 'index.mjs'))
-  const { run } = await import(pathToFileURL(path).href)
   const settings = readConfig(dest).checks[check.name] ?? {}
-  return run({ app: dest, settings })
+  let result
+  try {
+    const { run } = await import(pathToFileURL(path).href)
+    result = await run({ app: dest, settings })
+  } catch (err) {
+    throw new Error(`${check.name} could not judge this app: ${err.message}`)
+  }
+  if (!Array.isArray(result?.findings))
+    throw new Error(`${check.name} returned no findings array`)
+  const listed = new Set(check.rules.map(({ id }) => id))
+  const stray = result.findings.find((f) => !listed.has(f?.rule))
+  if (stray !== undefined)
+    throw new Error(
+      `${check.name} reported ${stray?.rule}, which its ${CHECK_MANIFEST} does not list`,
+    )
+  return result
 }
 
 /** What a check of the "run" kind finds beyond the baseline, and what it lists in vain. */
@@ -844,7 +858,7 @@ async function runProblems({ dest, check }) {
   try {
     result = await runVendored({ dest, check })
   } catch (err) {
-    return [`${check.name} could not judge this app: ${err.message}`]
+    return [err.message]
   }
   const { adopted, seeded, exempt } = readBaseline(dest)
   const fresh = []

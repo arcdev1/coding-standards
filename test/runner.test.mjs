@@ -384,7 +384,7 @@ test('--init reports an adopted app as done', () => {
 })
 
 /** A source with one more check, of the kind --check runs itself. */
-function withRunCheck({ packages = [] } = {}) {
+function withRunCheck({ packages = [], code } = {}) {
   const from = makeSource()
   write(from, {
     'checks/words/check.json': {
@@ -396,7 +396,9 @@ function withRunCheck({ packages = [] } = {}) {
       settings: [],
       rules: [{ id: 'standards/word', section: '3' }],
     },
-    'checks/words/index.mjs': `import { existsSync, readFileSync } from 'node:fs'
+    'checks/words/index.mjs':
+      code ??
+      `import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 export function run({ app, settings }) {
   const file = join(app, 'words.txt')
@@ -446,6 +448,31 @@ test('--check runs a check of the "run" kind and holds it to the baseline', () =
   rmSync(join(app, 'words.txt'))
   assertCheck(app, /words could not judge this app: there is no words\.txt/)
   assert.equal(runner(app, ['--baseline']).code, 1)
+})
+
+test('a "run" check that breaks its contract fails --check and --baseline', () => {
+  const finding = `{ rule: 'standards/wrod', at: 'a' }`
+  for (const [returned, expected] of [
+    [
+      `{ findings: [${finding}] }`,
+      /words reported standards\/wrod, which its check\.json does not list/,
+    ],
+    ['{}', /words returned no findings array/],
+    ['undefined', /words returned no findings array/],
+  ]) {
+    const app = adopted({
+      files: {
+        '.standards.json': {
+          checks: { words: {}, 'postgres-schema': { off: 'none' } },
+        },
+      },
+      from: withRunCheck({ code: `export const run = () => (${returned})\n` }),
+    })
+    assertCheck(app, expected)
+    const { code, out } = runner(app, ['--baseline'])
+    assert.equal(code, 1)
+    assert.match(out, expected)
+  }
 })
 
 test('--check fails when a pinned package is missing or of another major', () => {

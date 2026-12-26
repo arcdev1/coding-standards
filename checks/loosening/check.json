@@ -3,8 +3,8 @@
   "title": "What a change loosens, which only the owner approves",
   "files": [
     "ci.mjs",
-    "commands.mjs",
     "compare.mjs",
+    "gate-commands.mjs",
     "index.mjs",
     "job.mjs",
     "release.mjs",

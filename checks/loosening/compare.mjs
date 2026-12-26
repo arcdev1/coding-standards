@@ -12,7 +12,7 @@ import {
   commandText,
   gateCommands,
   sameCommand,
-} from './commands.mjs'
+} from './gate-commands.mjs'
 import { isTestConfig, testSettingChanges } from './test-settings.mjs'
 import { contentOf, plain } from './text.mjs'
 

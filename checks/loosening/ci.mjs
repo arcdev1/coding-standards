@@ -10,7 +10,7 @@ import {
   gateCommands,
   sameCommand,
   toolText,
-} from './commands.mjs'
+} from './gate-commands.mjs'
 import { contentOf } from './text.mjs'
 
 const WORKFLOW = /^\.(github|gitea)\/workflows\/[^/]+\.ya?ml$/

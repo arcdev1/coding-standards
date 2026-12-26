@@ -13,7 +13,7 @@ app records what it already has with `--baseline`, so none of its existing code 
 code is held to the check. `standards:check` still fails between the sync and that first
 `--baseline`, so both go in one pull request.
 
-## 5.2.0 — 2026-12-28
+## 5.2.0 — 2026-12-26
 
 `standards:check` now sees the ways round it that 5.1 left open, and checks more of the standard.
 Every old rule keeps its ID and finds what it found. What a check finds beyond that has a new ID, so the

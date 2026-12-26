@@ -52,7 +52,11 @@ for (const eslint of ESLINTS) {
         ...Object.fromEntries(all.map((e) => [e.file, e.code])),
         '.standards.json': {
           checks: {
-            'tanstack-lint': { submitHelpers: ['submitForm'] },
+            'tanstack-lint': {
+              submitHelpers: ['submitForm'],
+              clockModules: ['src/context/clock.ts', 'src/lib/clock.ts'],
+              configModules: ['src/lib/config.ts'],
+            },
             'postgres-schema': {},
           },
         },
@@ -100,6 +104,32 @@ for (const eslint of ESLINTS) {
       files: { 'src/order/order.ts': 'export const a = (n) => n.toFixed(1)\n' },
     })
     assert.ok(lint(app)['standards/display-format'])
+  })
+
+  test(`${eslint}: src/context/clock.ts is the clock module until the setting names others`, () => {
+    const clock = 'export const now = () => Date.now()\n'
+    const app = synced({
+      eslint,
+      files: { 'src/context/clock.ts': clock, 'src/lib/clock.ts': clock },
+    })
+    const rule = 'standards/service-clock'
+    assert.deepEqual(lint(app)[rule], ['src/lib/clock.ts:1'])
+    write(app, {
+      '.standards.json': {
+        checks: { 'tanstack-lint': { clockModules: ['src/lib/clock.ts'] } },
+      },
+    })
+    assert.deepEqual(lint(app)[rule], ['src/context/clock.ts:1'])
+  })
+
+  test(`${eslint}: a setting that names a missing file stops the lint`, () => {
+    const app = synced({ eslint })
+    for (const clockModules of [['src/lib/moved.ts'], 'src/lib/clock.ts']) {
+      write(app, {
+        '.standards.json': { checks: { 'tanstack-lint': { clockModules } } },
+      })
+      assert.throws(() => lint(app), /clockModules/)
+    }
   })
 
   test(`${eslint}: the vendored folder is not linted`, () => {

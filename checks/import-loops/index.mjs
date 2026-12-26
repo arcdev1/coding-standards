@@ -1,5 +1,5 @@
 // The import-loop check of the Arcnovus coding standard: no file imports itself back
-// through other files (§4).
+// through other files, and no import points up the layers (§4).
 //
 // Vendored from arcdev1/coding-standards. Do not edit: `standards:check` fails on a
 // hand edit. `standards:check` runs it, so the app wires in nothing.
@@ -13,16 +13,26 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, posix, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { gitIgnored } from './git-ignored.mjs'
+import { addLateImports } from './late-imports.mjs'
+import { TEST, upwardImports } from './layers.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const RULE = 'standards/import-loop'
+// A loop that the first releases of this check did not see, under an ID of its own, so
+// that a baseline made with them stays true.
+const INDIRECT = 'standards/indirect-loop'
+const COMPUTED = 'standards/computed-import'
 const SCRIPT = /\.[cm]?[jt]sx?$/
 const GENERATED = /\.gen\.[cm]?[jt]sx?$/
 const NOT_SOURCE = new RegExp(
   [
-    /(^|\/)(\.[^./][^/]*|node_modules|dist|build|coverage)(\/|$)/,
+    /(^|\/)node_modules(\/|$)/,
+    // Under src/ such a name is the app's own. dependency-cruiser refuses a repetition
+    // inside another, so this is two conditions.
+    /(?<!(?:^|\/)src)(?<!(?:^|\/)src\/.*)(?:^|\/)(\.[^./][^/]*|dist|build|coverage)(\/|$)/,
     /^standards\//,
-    // What a test run or a build leaves behind. Under src/ such a name is the app's own.
+    // What a test run or a build leaves behind.
     /^(?!src\/|.*\/src\/)(.*\/|)(playwright-report|test-results|blob-report|storybook-static|(dist|coverage)-[^/]*)\//,
     // The web bundle that `cap copy` puts in the native projects.
     /(^|\/)(ios|android)\/(.*\/|)public\//,
@@ -30,6 +40,10 @@ const NOT_SOURCE = new RegExp(
     .map(({ source }) => source)
     .join('|'),
 )
+
+// Read since `standards/indirect-loop`.
+const HIDDEN_FOLDER =
+  /(^|\/)src\/(.*\/)?(\.[^./][^/]*|dist|build|coverage)(\/|$)/
 
 /**
  * The files of `app` that `wanted` accepts, as paths relative to it with forward
@@ -48,14 +62,82 @@ function filesIn({ app, wanted, skip = [] }) {
 }
 
 /**
- * Whether the root package holds code of the app: a script outside the other packages
- * that is no config file of a tool, and not the vendored runner.
+ * The ignored files that no other file of the app leads to by imports, such as a
+ * bundle a build wrote beside the source. An ignored file that the source does import,
+ * such as a generated route tree, is not among them, so no loop through it is lost.
  */
-function rootHasSource({ app, others }) {
-  return filesIn({ app, wanted: SCRIPT, skip: others }).some(
-    (file) =>
-      file !== 'scripts/standards-sync.mjs' && !/^[^/]+\.config\./.test(file),
+function strayFiles({ modules, ignores }) {
+  const imports = new Map(modules.map((m) => [m.source, m.dependencies]))
+  const reached = new Set(
+    [...imports.keys()].filter((source) => !ignores(source)),
   )
+  // A Set also visits what is added to it during the walk.
+  for (const source of reached)
+    for (const { resolved } of imports.get(source) ?? []) reached.add(resolved)
+  return (path) => ignores(path) && !reached.has(path)
+}
+
+/** The modules that are no stray, each `late` when only a late import reaches it. */
+function ownModules({ modules, isStray, ignores }) {
+  const early = modules.map(({ source, dependencies }) => ({
+    source,
+    dependencies: dependencies.filter((d) => !d.late),
+  }))
+  const isLate = strayFiles({ modules: early, ignores })
+  return modules
+    .filter(({ source }) => !isStray(source))
+    .map((m) => ({ ...m, late: isLate(m.source) }))
+}
+
+const SOURCES = {
+  '.js': ['.ts', '.tsx', '.d.ts'],
+  '.jsx': ['.tsx', '.ts', '.d.ts'],
+  '.mjs': ['.mts', '.d.mts'],
+  '.cjs': ['.cts', '.d.cts'],
+}
+
+/**
+ * The same modules, with each import of an ignored build led to the source beside it,
+ * as TypeScript does. dependency-cruiser takes the build, which hides a loop.
+ */
+function preferSource({ modules, ignores }) {
+  const read = new Set(modules.map((m) => m.source))
+  const sourceOf = ({ resolved, module }) => {
+    const [ending] = resolved.match(/\.[cm]?jsx?$/) ?? []
+    if (!ending || !ignores(resolved)) return undefined
+    const [written] = module.match(/\.[cm]?jsx?$/) ?? ['.js']
+    return SOURCES[written]
+      .map((source) => resolved.slice(0, -ending.length) + source)
+      .find((file) => read.has(file))
+  }
+  return modules.map(({ source, dependencies }) => ({
+    source,
+    dependencies: dependencies.map((d) => ({
+      ...d,
+      resolved: sourceOf(d) ?? d.resolved,
+    })),
+  }))
+}
+
+const isConfig = (file) => /^[^/]+\.config\./.test(file)
+
+/**
+ * The scripts of the root package: those outside the other packages, without the config
+ * files of tools and the vendored runner.
+ */
+function rootScripts({ app, others }) {
+  return filesIn({ app, wanted: SCRIPT, skip: others }).filter(
+    (file) => file !== 'scripts/standards-sync.mjs' && !isConfig(file),
+  )
+}
+
+/** Whether git ignores every script in `folder`, outside the other packages. */
+function ignoresScripts({ app, folder, others, ignores }) {
+  return filesIn({
+    app: join(app, folder),
+    wanted: SCRIPT,
+    skip: others.map((other) => posix.relative(folder, other)),
+  }).every((file) => ignores(posix.join(folder, file)))
 }
 
 /**
@@ -63,9 +145,10 @@ function rootHasSource({ app, others }) {
  * one package. Throws on a package folder the settings do not account for, so a new
  * package cannot go unread.
  */
-function packageFolders({ app, settings }) {
+function packageFolders({ app, settings, ignores }) {
   const unknown = Object.keys(settings).find(
-    (key) => !['packages', 'leftOut'].includes(key),
+    (key) =>
+      !['packages', 'leftOut', 'sharedHomes', 'compositionRoots'].includes(key),
   )
   if (unknown) throw new Error(`.standards.json: "${unknown}" is no setting`)
   const { packages, leftOut = [] } = settings
@@ -82,12 +165,12 @@ function packageFolders({ app, settings }) {
     throw new Error(
       '.standards.json: "leftOut" names the root package, which every app reads. Put "." in "packages", or name it nowhere if it holds no source file. To record the loops it already has, run `node scripts/standards-sync.mjs --baseline`',
     )
+  const named = [...packages, ...leftOut.flatMap(({ folders }) => folders)]
   const others = filesIn({ app, wanted: /\/package\.json$/ }).map((file) =>
     posix.dirname(file),
   )
   // The root counts also when it has no package.json.
   const present = ['.', ...others]
-  const named = [...packages, ...leftOut.flatMap(({ folders }) => folders)]
   for (const folder of named) {
     if (named.indexOf(folder) !== named.lastIndexOf(folder))
       throw new Error(`.standards.json names the folder ${folder} twice`)
@@ -96,16 +179,92 @@ function packageFolders({ app, settings }) {
         `.standards.json names ${folder}, and ${existsSync(join(app, folder)) ? 'it holds no package.json, or is not written as a plain path from the root' : 'there is no such folder'}`,
       )
   }
-  const missed = others.filter((folder) => !named.includes(folder))
+  const extra = others.filter((folder) => !named.includes(folder))
+  // Ignored as a whole, so the settings need not name it. A file that counts may not
+  // import from it: see `refuseUnnamed`.
+  const unnamed = extra.filter(
+    (folder) =>
+      ignores(`${folder}/package.json`) &&
+      ignoresScripts({ app, folder, others, ignores }),
+  )
+  const missed = extra.filter((folder) => !unnamed.includes(folder))
   if (missed.length > 0)
     throw new Error(
       `.standards.json does not name the package ${missed.join(', ')}: add it to "packages", or to "leftOut" with a reason`,
     )
-  if (!named.includes('.') && rootHasSource({ app, others }))
+  if (!named.includes('.')) {
+    const scripts = rootScripts({ app, others })
+    if (scripts.some((file) => !ignores(file)))
+      throw new Error(
+        '.standards.json does not name the root package, and it holds source files: add "." to "packages"',
+      )
+    if (scripts.length > 0 || unnamed.length > 0)
+      assertConfigsStayOut({ app, others, unnamed, ignores })
+  }
+  // The settings name such a package on purpose, so all of it is the app's: an ignored
+  // one, or one whose scripts are all generated. A package inside it is judged alone.
+  const kept = packages.filter(
+    (folder) =>
+      ignores(`${folder}/package.json`) ||
+      ignoresScripts({ app, folder, others, ignores }),
+  )
+  const packageOf = (path) =>
+    others
+      .filter((folder) => path.startsWith(`${folder}/`))
+      .sort((a, b) => b.length - a.length)[0] ?? '.'
+  return {
+    packages,
+    present,
+    unnamed,
+    ignores: (path) => ignores(path) && !kept.includes(packageOf(path)),
+  }
+}
+
+/** Throws for an import by `source` of a file in a package that git ignores. */
+function refuseUnnamed({ source, resolved, unnamed }) {
+  const [folder] = unnamed
+    .filter((name) => resolved.startsWith(`${name}/`))
+    .sort((a, b) => b.length - a.length)
+  if (folder)
     throw new Error(
-      '.standards.json does not name the root package, and it holds source files: add "." to "packages"',
+      `${source} imports ${resolved}, and .standards.json does not name the package ${folder}: add it to "packages", or to "leftOut" with a reason`,
     )
-  return { packages, present }
+}
+
+/** Throws for an import by `source` that only the root package can answer for. */
+function refuseRoot({ source, target }) {
+  throw new Error(
+    `${source} imports ${target}, and .standards.json does not name the root package: add "." to "packages"`,
+  )
+}
+
+/** An ignored script. A config file in the root is none: the root may hold those. */
+const isIgnoredScript = ({ path, ignores }) =>
+  SCRIPT.test(path) &&
+  !NOT_SOURCE.test(path) &&
+  !isConfig(path) &&
+  ignores(path)
+
+/**
+ * Throws when a config file in the root leads to an ignored script or package. Nothing
+ * else reads the root when the settings do not name it.
+ */
+function assertConfigsStayOut({ app, others, unnamed, ignores }) {
+  const configs = filesIn({ app, wanted: SCRIPT, skip: others }).filter(
+    isConfig,
+  )
+  if (configs.length === 0) return
+  const read = cruise({ app, others, start: configs }).filter(
+    ({ source }) => !others.some((o) => source.startsWith(`${o}/`)),
+  )
+  for (const { source, dependencies } of read)
+    for (const { resolved, module, couldNotResolve } of dependencies) {
+      refuseUnnamed({ source, resolved, unnamed })
+      if (isIgnoredScript({ path: resolved, ignores }))
+        refuseRoot({ source, target: `${resolved}, which git ignores` })
+      if (couldNotResolve && mustResolve({ app, specifier: module }))
+        refuseRoot({ source, target: `${module}, which leads to no file` })
+    }
 }
 
 const inFolder = (folder) =>
@@ -113,12 +272,14 @@ const inFolder = (folder) =>
 
 /**
  * What dependency-cruiser reads in `folder`: [{ source, dependencies }]. In a
- * workspace, it names a file of another package and does not open it.
+ * workspace, it names a file of another package and does not open it. `start` holds
+ * files to begin at, in place of all of them; then a tsconfig.json is optional.
  */
-function cruise({ app, folder = '.', others }) {
+function cruise({ app, folder = '.', others, start }) {
   const home = join(app, 'node_modules/dependency-cruiser')
   const cwd = join(app, folder)
-  if (!existsSync(join(cwd, 'tsconfig.json')))
+  const hasTsconfig = existsSync(join(cwd, 'tsconfig.json'))
+  if (!hasTsconfig && !start)
     throw new Error('there is no tsconfig.json, so no alias can be followed')
   const { bin } = JSON.parse(readFileSync(join(home, 'package.json'), 'utf8'))
   const out = execFileSync(
@@ -132,12 +293,13 @@ function cruise({ app, folder = '.', others }) {
             ['^\\.\\./', ...others.map(inFolder)].join('|'),
           ]
         : ['--no-config']),
-      ...['--ts-config', 'tsconfig.json'],
+      ...(hasTsconfig ? ['--ts-config', 'tsconfig.json'] : []),
       // Type-only imports count too.
       '--ts-pre-compilation-deps',
       ...['--exclude', NOT_SOURCE.source],
       ...['--output-type', 'json'],
-      '.',
+      // A name can start with a dash.
+      ...(start?.map((file) => `./${file}`) ?? ['.']),
     ],
     {
       cwd,
@@ -176,9 +338,10 @@ const LOCAL_IMPORT =
 
 /**
  * Throws when dependency-cruiser missed files or imports of the package in `app`,
- * naming some of them. `skip` holds the packages inside it.
+ * naming some of them. `skip` holds the packages inside it, and `isStray` tells which
+ * files are not the app's.
  */
-function assertComplete({ app, modules, skip }) {
+function assertComplete({ app, modules, skip, isStray }) {
   const read = new Map(modules.map((m) => [m.source, m.dependencies]))
   const some = (list) =>
     list
@@ -186,7 +349,9 @@ function assertComplete({ app, modules, skip }) {
       .map((line) => `\n      ${line}`)
       .join('') + (list.length > 5 ? `\n      and ${list.length - 5} more` : '')
 
-  const files = filesIn({ app, wanted: SCRIPT, skip })
+  const files = filesIn({ app, wanted: SCRIPT, skip }).filter(
+    (file) => !isStray(file),
+  )
   const unread = files.filter((file) => !read.has(file))
   if (files.length === 0) throw new Error('the app has no source file')
   if (unread.length > 0)
@@ -224,39 +389,111 @@ function assertComplete({ app, modules, skip }) {
     )
 }
 
-/** What was read in each package, as one list with paths from the app's root. */
-function readPackages({ app, packages, present }) {
-  return packages.flatMap((folder) => {
+/**
+ * What was read in each package, as one list with paths from the app's root:
+ * { modules, unknown }, where `unknown` holds the imports that lead to no known file.
+ */
+function readPackages({ app, packages, present, unnamed, ignores }) {
+  const inPackage = (folder, work) => {
+    try {
+      return work()
+    } catch (err) {
+      throw new Error(`in ${folder}: ${err.message}`)
+    }
+  }
+  const read = packages.map((folder) => {
     const others = present
       .filter((other) => other !== folder)
       .map((other) => posix.relative(folder, other))
       .filter((other) => other && !other.startsWith('..'))
-    try {
-      const read = cruise({ app, folder, others }).filter(
+    const modules = inPackage(folder, () => cruise({ app, folder, others }))
+    return {
+      folder,
+      others,
+      modules: modules.filter(
         ({ source }) =>
           !source.startsWith('../') &&
           !others.some((other) => source.startsWith(`${other}/`)),
-      )
-      assertComplete({ app: join(app, folder), modules: read, skip: others })
-      const fromRoot = (path) => posix.join(folder, path)
-      return read.map(({ source, dependencies }) => ({
-        source: fromRoot(source),
-        dependencies: dependencies.map((d) => ({
-          ...d,
-          resolved: fromRoot(d.resolved),
-        })),
-      }))
-    } catch (err) {
-      throw new Error(`in ${folder}: ${err.message}`)
+      ),
     }
   })
+
+  const unknown = []
+  const cruised = read.flatMap(({ folder, modules }) => {
+    const fromRoot = (path) => posix.join(folder, path)
+    const late = inPackage(folder, () =>
+      addLateImports({ app, folder, modules }),
+    )
+    unknown.push(
+      ...late.unknown.map((u) => ({ ...u, source: fromRoot(u.source) })),
+    )
+    return late.modules.map(({ source, dependencies }) => ({
+      source: fromRoot(source),
+      dependencies: dependencies.map((d) => ({
+        ...d,
+        resolved: fromRoot(d.resolved),
+      })),
+    }))
+  })
+  const all = preferSource({ modules: cruised, ignores })
+  // One package can import what a build wrote in another, so this looks at them all.
+  const isStray = strayFiles({ modules: all, ignores })
+  for (const { folder, others, modules } of read) {
+    const strayHere = (path) => isStray(posix.join(folder, path))
+    inPackage(folder, () =>
+      assertComplete({
+        app: join(app, folder),
+        modules: modules.filter(({ source }) => !strayHere(source)),
+        skip: others,
+        isStray: strayHere,
+      }),
+    )
+  }
+  const own = ownModules({ modules: all, isStray, ignores })
+  assertAllHeld({ modules: own, packages, present, unnamed, ignores })
+  return { modules: own, unknown: unknown.filter((u) => !isStray(u.source)) }
 }
 
-/** The app's imports of its own files: [{ at, from, to, specifier, typeOnly }]. */
+/**
+ * Throws when a file imports an ignored one that is in no package the settings name.
+ * The settings need not account for an ignored file until then.
+ */
+function assertAllHeld({ modules, packages, present, unnamed, ignores }) {
+  const inRoot = (path) =>
+    !present.some((folder) => folder !== '.' && path.startsWith(`${folder}/`))
+  for (const { source, dependencies } of modules)
+    for (const { resolved } of dependencies) {
+      refuseUnnamed({ source, resolved, unnamed })
+      if (
+        !packages.includes('.') &&
+        inRoot(resolved) &&
+        isIgnoredScript({ path: resolved, ignores })
+      )
+        refuseRoot({ source, target: `${resolved}, which git ignores` })
+    }
+}
+
+/** What was read in an app that is one package, as `readPackages` gives it. */
+function readApp({ app, ignores }) {
+  const { modules: cruised, unknown } = addLateImports({
+    ...{ app, folder: '.' },
+    modules: cruise({ app }),
+  })
+  const modules = preferSource({ modules: cruised, ignores })
+  const isStray = strayFiles({ modules, ignores })
+  const own = ownModules({ modules, isStray, ignores })
+  assertComplete({ app, modules: own, isStray })
+  return { modules: own, unknown: unknown.filter((u) => !isStray(u.source)) }
+}
+
+/**
+ * The app's imports of its own files: [{ at, from, to, specifier, line?, typeOnly, late }].
+ * `late` marks one that only `standards/indirect-loop` counts.
+ */
 function importsOf(modules) {
   const own = new Set(modules.map((m) => m.source))
   const imports = new Map()
-  for (const { source: from, dependencies } of modules)
+  for (const { source: from, dependencies, late: lateFile } of modules)
     for (const d of dependencies) {
       const to = d.resolved
       // `?raw` and `?url` read a file's text or address, not the module.
@@ -269,12 +506,17 @@ function importsOf(modules) {
       if (typeOnly && GENERATED.test(from)) continue
       const at = `${from} -> ${to}`
       const before = imports.get(at)
+      const late =
+        Boolean(d.late || lateFile) ||
+        [from, to].some((f) => HIDDEN_FOLDER.test(f))
       imports.set(at, {
         at,
         from,
         to,
         specifier: d.module,
+        line: d.line,
         typeOnly: typeOnly && (before?.typeOnly ?? true),
+        late: late && (before?.late ?? true),
       })
     }
   return [...imports.values()].sort((a, b) => (a.at < b.at ? -1 : 1))
@@ -355,20 +597,25 @@ function cheapestCut({ loop, isNew }) {
     ).cut
 }
 
-function describe({ app, loop, cut, isNew }) {
-  const place = ({ from, to, specifier, typeOnly }) => {
-    const line = readFileSync(join(app, from), 'utf8')
+/** "a.ts:3 imports b.ts", for a message. */
+function placeOf({ app, from, to, specifier, line, typeOnly }) {
+  const at =
+    line ??
+    readFileSync(join(app, from), 'utf8')
       .split('\n')
       .findIndex(
         (l) => l.includes(`'${specifier}'`) || l.includes(`"${specifier}"`),
-      )
-    return `${from}:${line + 1} imports ${to}${typeOnly ? ' (types only)' : ''}`
-  }
+      ) + 1
+  return `${from}:${at} imports ${to}${typeOnly ? ' (types only)' : ''}`
+}
+
+function describe({ app, rule, loop, cut, isNew }) {
+  const place = (i) => placeOf({ app, ...i })
   const path = shortestLoop({ loop, cut })
   const files = new Set(loop.flatMap((i) => [i.from, i.to])).size
   const old = loop.filter((i) => !isNew(i)).length
   return [
-    `${RULE} (§4): a loop of ${path.length} ${path.length === 1 ? 'file' : 'files'}:`,
+    `${rule} (§4): a loop of ${path.length} ${path.length === 1 ? 'file' : 'files'}:`,
     ...path.map((i) => `    ${place(i)}`),
     `  Cheapest to cut: ${place(cut)}.`,
     cut.typeOnly
@@ -382,35 +629,79 @@ function describe({ app, loop, cut, isNew }) {
   ].join('\n')
 }
 
+/** The message for each loop with a new import, one cut at a time. */
+function explainLoops({ app, rule, imports, fresh }) {
+  const news = new Set(fresh.map(({ at }) => at))
+  const isNew = ({ at }) => news.has(at)
+  const messages = []
+  let left = imports
+  for (;;) {
+    const loop = loopsIn(left).find((l) => l.some(isNew))
+    if (!loop) return messages
+    const cut = cheapestCut({ loop, isNew })
+    messages.push(describe({ app, rule, loop, cut, isNew }))
+    left = left.filter((i) => i !== cut)
+  }
+}
+
+/** The imports in the app's source, outside tests, whose path nothing can follow. */
+const computedImports = (unknown) =>
+  unknown
+    .filter(({ source }) => /(^|\/)src\//.test(source) && !TEST.test(source))
+    .map(({ source, line, written }) => ({
+      rule: COMPUTED,
+      at: `${source} -> ${written}`,
+      message: `${COMPUTED} (§4): ${source}:${line} imports ${written}, and no check can tell which file that is. Write a path that starts with ./ and has one part that varies, or an object with one import() for each file.`,
+    }))
+
 /**
  * Runs the check on the app in the folder `app`. Returns every import that is part of
- * a loop, as { rule, at }, and `explain(fresh)`: the messages for the ones the
- * baseline does not allow. Throws when it cannot vouch for what it read.
+ * a loop or points up the layers, as { rule, at }, and `explain(fresh)`: the messages
+ * for the ones the baseline does not allow. Throws when it cannot vouch for what it read.
  */
 export function run({ app, settings = {} }) {
-  const workspace = packageFolders({ app, settings })
-  const modules = workspace
-    ? readPackages({ app, ...workspace })
-    : cruise({ app })
-  if (!workspace) assertComplete({ app, modules })
-  const imports = importsOf(modules)
+  const { ignores, silence } = gitIgnored(app)
+  const note = silence
+    ? `\n  Git did not say which files it ignores, so a build counts as source here: ${silence}`
+    : ''
+  let imports, computed, upward
+  try {
+    const workspace = packageFolders({ app, settings, ignores })
+    const { modules, unknown } = workspace
+      ? readPackages({ app, ...workspace })
+      : readApp({ app, ignores })
+    imports = importsOf(modules)
+    computed = computedImports(unknown)
+    upward = upwardImports({ app, imports, settings })
+  } catch (err) {
+    throw new Error(`${err.message}${note}`)
+  }
+  const early = imports.filter(({ late }) => !late)
+  const direct = loopsIn(early)
+    .flat()
+    .map(({ at }) => at)
+  const known = new Set(direct)
+  const indirect = loopsIn(imports)
+    .flat()
+    .map(({ at }) => at)
+    .filter((at) => !known.has(at))
   return {
-    findings: loopsIn(imports)
-      .flat()
-      .map(({ at }) => ({ rule: RULE, at })),
+    findings: [
+      ...direct.map((at) => ({ rule: RULE, at })),
+      ...indirect.map((at) => ({ rule: INDIRECT, at })),
+      ...[...upward, ...computed].map(({ rule, at }) => ({ rule, at })),
+    ],
     explain(fresh) {
-      const news = new Set(fresh.map(({ at }) => at))
-      const isNew = ({ at }) => news.has(at)
-      const messages = []
-      // One loop and one cut at a time, until no new import is left in a loop.
-      let left = imports
-      for (;;) {
-        const loop = loopsIn(left).find((l) => l.some(isNew))
-        if (!loop) return messages
-        const cut = cheapestCut({ loop, isNew })
-        messages.push(describe({ app, loop, cut, isNew }))
-        left = left.filter((i) => i !== cut)
-      }
+      const of = (rule) => fresh.filter((f) => f.rule === rule)
+      const isFresh = ({ rule, at }) => of(rule).some((f) => f.at === at)
+      return [
+        ...explainLoops({ app, rule: RULE, imports: early, fresh: of(RULE) }),
+        ...explainLoops({ app, rule: INDIRECT, imports, fresh: of(INDIRECT) }),
+        ...upward
+          .filter(isFresh)
+          .map((i) => `${i.rule} (§4): ${placeOf({ app, ...i })}.\n  ${i.why}`),
+        ...computed.filter(isFresh).map(({ message }) => message),
+      ].map((message) => `${message}${note}`)
     },
   }
 }

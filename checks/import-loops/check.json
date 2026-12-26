@@ -1,17 +1,47 @@
 {
   "name": "import-loops",
-  "title": "No import loop between files",
+  "title": "No import loop between files, and no import that points up the layers",
   "required": true,
-  "files": ["index.mjs", "workspace.json"],
+  "files": [
+    "index.mjs",
+    "git-ignored.mjs",
+    "late-imports.mjs",
+    "layers.mjs",
+    "workspace.json"
+  ],
   "packages": ["dependency-cruiser@18.9.1", "typescript"],
-  "wiring": { "kind": "run" },
+  "wiring": {
+    "kind": "run"
+  },
   "settings": [
     "packages: in a workspace, the package folders to read, each with its own tsconfig.json, such as [\"apps/web\", \"apps/api\"]. \".\" is the root package, needed when the root holds source files.",
-    "leftOut: the other package folders, as [{ \"folders\": [\"tools/worker\"], \"reason\": \"deployed on its own\" }]."
+    "leftOut: the other package folders, as [{ \"folders\": [\"tools/worker\"], \"reason\": \"deployed on its own\" }].",
+    "sharedHomes: what every slice may import and what imports no slice, besides src/lib, src/db and src/error: a folder directly under src/, or one file of a slice, such as [\"src/i18n\", \"src/order/money.ts\"].",
+    "compositionRoots: the files in a shared home that wire slices together, such as [\"src/lib/auth.ts\"]. They may import the slices they wire."
   ],
   "rules": [
     {
       "id": "standards/import-loop",
+      "section": "4"
+    },
+    {
+      "id": "standards/indirect-loop",
+      "section": "4"
+    },
+    {
+      "id": "standards/computed-import",
+      "section": "4"
+    },
+    {
+      "id": "standards/shared-home-import",
+      "section": "4"
+    },
+    {
+      "id": "standards/repo-layer-import",
+      "section": "4"
+    },
+    {
+      "id": "standards/slice-logic-import",
       "section": "4"
     }
   ]

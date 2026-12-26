@@ -1,0 +1,17 @@
+{
+  "name": "bdd-coverage",
+  "title": "Every page has a scenario that runs",
+  "files": ["features.mjs", "index.mjs", "routes.mjs", "steps.mjs"],
+  "packages": ["typescript"],
+  "wiring": { "kind": "run" },
+  "settings": [
+    "tagged: true when each page needs a scenario with its own tag, such as @route:/about. When it is left out, an address that a step opens or checks counts as well.",
+    "surfaces: what else in the app needs a scenario, by the name its tags have, with the command that prints one ID on each line: { \"rule\": \"node scripts/bdd/enum-rules.mjs\" }. The tag is then @rule:<id>.",
+    "features: the folder of the feature files and their steps; \"features\" when left out."
+  ],
+  "rules": [
+    { "id": "standards/page-scenario", "section": "11.1" },
+    { "id": "standards/surface-scenario", "section": "11.1" },
+    { "id": "standards/scenario-tag", "section": "11.1" }
+  ]
+}

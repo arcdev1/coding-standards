@@ -7,8 +7,9 @@
 // reader browsing this repo sees. They are build output: edit standard/, then run
 // this.
 //
-//   node scripts/build.mjs           rebuild the root files
-//   node scripts/build.mjs --check   fail if a root file is stale, a profile fails to
+//   node scripts/build.mjs           rebuild the root files, and the copy of each file
+//                                    of scripts/shared/ in the checks that list it
+//   node scripts/build.mjs --check   fail if a built file is stale, a profile fails to
 //                                    assemble against the core, a profile names a
 //                                    reference or a check that does not exist, or a
 //                                    check's manifest does not match its folder
@@ -28,8 +29,10 @@ import {
   parseCheck,
   parseProfile,
   parseReference,
+  PROFILE_CHECKS,
   referenceFile,
   referenceNames,
+  REQUIRED_CHECKS,
 } from './standards-sync.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -57,6 +60,24 @@ const checkDir = join(ROOT, 'checks')
 const sections = new Set(
   [...core.matchAll(/^#{2,3} (\d+(?:\.\d+)?)\.? /gm)].map((m) => m[1]),
 )
+// A file that more than one check needs has its original in scripts/shared/. Each check
+// that lists it ships a copy, because the runner vendors a check's own folder alone.
+const sharedDir = join(ROOT, 'scripts/shared')
+const sharedCopies = readdirSync(checkDir).flatMap((name) => {
+  const manifest = join(checkDir, name, 'check.json')
+  if (!existsSync(manifest)) return []
+  const { files } = JSON.parse(readFileSync(manifest, 'utf8'))
+  return files
+    .filter((file) => existsSync(join(sharedDir, file)))
+    .map((file) => [
+      `checks/${name}/${file}`,
+      readFileSync(join(sharedDir, file), 'utf8'),
+    ])
+})
+// Before any check is read, because a check must hold every file it lists.
+if (!process.argv.includes('--check'))
+  for (const [file, text] of sharedCopies) writeFileSync(join(ROOT, file), text)
+
 // A check's manifest is what consumers copy, wire in and cite, so it must match the
 // folder, and each rule must name a section the core has.
 function loadCheck(name) {
@@ -114,6 +135,26 @@ for (const file of readdirSync(profileDir).filter((f) => f.endsWith('.md'))) {
     `  ${name.padEnd(16)} ${String(lines).padStart(5)} lines${over}${refs}`,
   )
 }
+// The runner holds which checks an app must have, so that --check needs no network.
+const required = readdirSync(checkDir).filter(
+  (name) => loadCheck(name).required,
+)
+const named = Object.fromEntries(
+  readdirSync(profileDir)
+    .filter((f) => f.endsWith('.md'))
+    .sort()
+    .map((f) => f.replace(/\.md$/, ''))
+    .map((name) => [name, loadProfile(name).checks]),
+)
+for (const [list, held, real] of [
+  ['PROFILE_CHECKS', PROFILE_CHECKS, named],
+  ['REQUIRED_CHECKS', REQUIRED_CHECKS, required],
+])
+  if (JSON.stringify(held) !== JSON.stringify(real))
+    throw new Error(
+      `${list} in scripts/standards-sync.mjs is not what standard/ and checks/ say. Set it to ${JSON.stringify(real)}`,
+    )
+
 // Every reference parses, including one no profile names yet.
 for (const file of readdirSync(referenceDir).filter((f) => f.endsWith('.md')))
   loadReference(file.replace(/\.md$/, ''))
@@ -138,6 +179,7 @@ const outputs = new Map([
     referenceFile(r.name),
     note(`standard/references/${r.name}.md`) + r.body,
   ]),
+  ...sharedCopies,
 ])
 
 if (process.argv.includes('--check')) {

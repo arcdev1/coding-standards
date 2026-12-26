@@ -35,6 +35,9 @@
 //
 // A check whose check.json says `"required": true` cannot be switched off.
 //
+// "owner", beside "checks", is the number of the owner's account on the host. Every check
+// of the "run" kind receives it.
+//
 // Each one is vendored, byte for byte, to <dest>/standards/<name>/. A check of the
 // "run" kind is run by --check itself. For any other kind, the app wires it
 // in with a few lines that --init prints. What the check found on the day the app
@@ -50,10 +53,13 @@
 //                <dest>/standards/<name>/*           the checks, verbatim
 //   --check    Network-free: recompute the local body hash (and each reference's, each
 //              check file's and each local profile's hash) and compare them to
-//              .standards-version; fail if a vendored file was hand-edited or a local
-//              profile changed without a re-sync. Fail too if a check is not wired in,
-//              or the baseline grew. Reading the app's ESLint config needs the app's
-//              packages installed.
+//              .standards-version; fail if a vendored file was hand-edited, a local
+//              profile changed without a re-sync, or a check of the app's profiles is
+//              missing. Fail too if a check is not wired in, or the baseline grew. Run
+//              the lint rules with their own config, where no comment or block of the app
+//              can hide a violation. A rule that needs types is left to the app's lint
+//              script, and --check looks that nothing switches it off. ESLint needs the
+//              app's packages installed.
 //   --init     Print what this app still has to do to adopt the standard, with the
 //              exact commands and lines. Syncs first when no check is vendored yet, and
 //              edits no file of the app's own.
@@ -105,6 +111,31 @@ const REFERENCE_FILE = /^CODING_STANDARDS\.[\w-]+\.md$/
 const VERSION_PATH = 'VERSION'
 const CONFIG_FILE = '.standards.json'
 const DEFAULT_PROFILES = ['tanstack-start']
+// The checks each profile names, and those no app may switch off. They stand here so that
+// --check misses a check that somebody deleted together with its record. `pnpm
+// build:check` compares both lists with the profiles and the manifests.
+export const PROFILE_CHECKS = {
+  'capacitor-pwa': ['import-loops', 'ci-workflows', 'migrations', 'loosening'],
+  'kotlin-spring': [],
+  'python-fastapi': ['ci-workflows', 'loosening'],
+  'rust-cli': [],
+  'tanstack-start': [
+    'tanstack-lint',
+    'postgres-schema',
+    'import-loops',
+    'ci-workflows',
+    'migrations',
+    'permission-census',
+    'app-config',
+    'text-entries',
+    'bdd-coverage',
+    'statement-counts',
+    'host-rules',
+    'client-canary',
+    'loosening',
+  ],
+}
+export const REQUIRED_CHECKS = ['import-loops', 'loosening']
 const HEADER_SIGNATURE = '<!--\n  GENERATED — DO NOT EDIT.'
 
 // ---- assembly: core + profiles → one standard ----
@@ -356,8 +387,22 @@ function readConfig(dest) {
     .concat(raw.local ?? [])
     .map((entry) => (typeof entry === 'string' ? { path: entry } : entry))
   const references = [].concat(raw.references ?? [])
-  return { profiles, local, references, checks: raw.checks ?? {} }
+  const checks = raw.checks ?? {}
+  for (const [name, value] of Object.entries(checks))
+    if (typeof value !== 'object' || value === null || Array.isArray(value))
+      throw fatal(
+        `${CONFIG_FILE}: "${name}" under "checks" is not an object. Write its settings, { "off": "<why it cannot apply>" }, or delete the entry.`,
+      )
+  const { owner } = raw
+  if (owner !== undefined && !(Number.isSafeInteger(owner) && owner > 0))
+    throw fatal(
+      `${CONFIG_FILE}: "owner" is the number of the owner's account on the host, such as 12345, without quotes. A name can change hands.`,
+    )
+  return { profiles, local, references, checks, owner }
 }
+
+const refusedOff = (name) =>
+  `${CONFIG_FILE} switches off ${name}, which every app runs. Delete its "off" and sync again. Then run \`node scripts/standards-sync.mjs --baseline\`, which records what the app already has.`
 
 function readLocalProfiles({ dest, local }) {
   return local.map((entry) => {
@@ -550,10 +595,7 @@ async function fetchCanonical({
         text: await source.file(manifest, head),
         name,
       })
-      if (check.required)
-        throw fatal(
-          `${CONFIG_FILE} switches off ${name}, which every app runs. Delete its "off" and sync again. Then run \`node scripts/standards-sync.mjs --baseline\`, which records what the app already has.`,
-        )
+      if (check.required) throw fatal(refusedOff(name))
     }
     const fetchedChecks = await Promise.all(
       wanted.map((name) => fetchCheck({ name, source, head })),
@@ -661,15 +703,18 @@ async function runCheck(dest) {
     }
   }
   const problems = checkFileProblems({ dest, meta })
+  const checks = problems.length === 0 ? readVendoredChecks({ dest, meta }) : []
   // Wiring and baseline are read through the vendored manifests, so they say nothing
   // until those are intact.
   if (problems.length === 0) {
-    const checks = readVendoredChecks({ dest, meta })
     for (const check of checks) {
       const unwired = await wiringProblems({ dest, check })
       problems.push(...unwired)
-      if (check.wiring.kind === 'run' && unwired.length === 0)
+      if (unwired.length > 0) continue
+      if (check.wiring.kind === 'run')
         problems.push(...(await runProblems({ dest, check })))
+      if (check.wiring.kind === 'eslint')
+        problems.push(...(await lintProblems({ dest, check })))
     }
     problems.push(...baselineProblems({ dest, checks }))
   }
@@ -685,6 +730,11 @@ async function runCheck(dest) {
     `standards:check OK — vendored ${STANDARD_PATH} matches v${meta.version} (${meta.sha.slice(0, 7)})` +
       `${names.length ? `, and ${names.join(', ')} ${names.length > 1 ? 'are' : 'is'} wired in` : ''}.`,
   )
+  const typed = checks.flatMap(typedRules)
+  if (typed.length > 0)
+    console.log(
+      `Not run here, because ${typed.length > 1 ? 'they need' : 'it needs'} types: ${typed.join(', ')}. The app's own \`lint\` script runs ${typed.length > 1 ? 'them' : 'it'}.`,
+    )
 }
 
 // ---- checks: vendored files, wiring, baseline ----
@@ -728,13 +778,51 @@ function checkFileProblems({ dest, meta }) {
         `${path} is not part of the standard: ${VENDORED_CHECKS}/ holds generated files alone. Move or delete it.`,
       )
   }
-  const { checks } = readConfig(dest)
-  for (const [name, { off }] of Object.entries(checks))
-    if ((off === undefined) !== name in (meta.checks ?? {}))
-      problems.push(
+  return [...problems, ...missingChecks({ dest, meta })]
+}
+
+/** Which checks this app must have and has not, by .standards.json and its profiles. */
+function missingChecks({ dest, meta }) {
+  const config = readConfig(dest)
+  const locals = readLocalProfiles({ dest, local: config.local }).map(
+    ({ text }) => parseProfile({ text }),
+  )
+  const names = [...config.profiles, ...locals].map((p) => p.name)
+  if (names.join() !== (meta.profiles ?? names).join())
+    return [
+      `${CONFIG_FILE} changed its profiles since the last sync: re-run \`pnpm standards:sync\`.`,
+    ]
+  const unknown = config.profiles.find(({ name }) => !(name in PROFILE_CHECKS))
+  if (unknown)
+    return [
+      `this runner does not know the profile ${unknown.name}: copy the current scripts/standards-sync.mjs and re-run \`pnpm standards:sync\`.`,
+    ]
+  const refused = REQUIRED_CHECKS.filter(
+    (name) => config.checks[name]?.off !== undefined,
+  )
+  const vendored = Object.keys(meta.checks ?? {})
+  const changed = Object.entries(config.checks)
+    .filter(
+      ([name, { off }]) => (off === undefined) !== vendored.includes(name),
+    )
+    .map(([name]) => name)
+  const wanted = config.profiles
+    .flatMap(({ name }) => PROFILE_CHECKS[name])
+    .concat(locals.flatMap((p) => p.checks))
+  const missing = [...new Set(wanted)].filter(
+    (name) => !vendored.includes(name) && !(name in config.checks),
+  )
+  return [
+    ...refused.map(refusedOff),
+    ...changed.map(
+      (name) =>
         `${CONFIG_FILE} changed check ${name} since the last sync: re-run \`pnpm standards:sync\`.`,
-      )
-  return problems
+    ),
+    ...missing.map(
+      (name) =>
+        `the check ${name} is missing from ${VENDORED_CHECKS}/, and ${CONFIG_FILE} does not switch it off: re-run \`pnpm standards:sync\`.`,
+    ),
+  ]
 }
 
 function readVendoredChecks({ dest, meta }) {
@@ -840,18 +928,222 @@ async function eslintProblems({ dest, check }) {
   ]
 }
 
+/** The rules of a check that need type information, which ESLint takes long to get. */
+const typedRules = (check) =>
+  check.rules.filter(({ typed }) => typed).map(({ id }) => id)
+
+/** Whether an ESLint comment switches off the rule `id`. */
+function switchesOff({ comment, id }) {
+  const [text] = comment.value.trim().split(/\s-{2,}\s/)
+  const [, names] =
+    text.match(/^eslint-disable(?:-next-line|-line)?(?:\s+([^]*))?$/) ?? []
+  if (names !== undefined)
+    return names.split(',').some((name) => name.trim() === id)
+  return (
+    /^eslint-disable(-next-line|-line)?$/.test(text) ||
+    (comment.type === 'Block' && /^eslint\s/.test(text) && text.includes(id))
+  )
+}
+
 /**
- * Runs a check of the "run" kind. Its index.mjs exports `run({ app, settings })`, which
+ * Lints the app with a check's own config in place of the app's, so no comment, ignored
+ * folder or later block there can hide a violation. Rules that need types do not run.
+ * Returns { found: [{ rule, at, line, message }], typed, settings, problems }: `typed`
+ * holds the files of each rule that needs types, `settings` how each is shipped, and
+ * `problems` the comments that switch one off.
+ */
+async function lintVendored({ dest, check }) {
+  const ESLint = await appESLint(dest)
+  const { probe } = check.rules.find((rule) => /\.tsx?$/.test(rule.probe))
+  const appConfig = await new ESLint({ cwd: dest }).calculateConfigForFile(
+    join(dest, probe),
+  )
+  const parser = appConfig?.languageOptions?.parser
+  if (!/typescript/.test(parser?.meta?.name))
+    throw new Error(
+      `the app's ESLint config gives ${probe} no TypeScript parser, such as the one of @tanstack/eslint-config`,
+    )
+  const load = (file) =>
+    import(pathToFileURL(join(dest, checkPath(check.name, file))).href)
+  const { default: shipped } = await load('index.mjs')
+  const appPath = (file) => relative(dest, file).split(sep).join('/')
+
+  const typed = Object.fromEntries(typedRules(check).map((id) => [id, []]))
+  const problems = []
+  // Stands in for a rule that needs types, on the same files.
+  const standIn = (id) => ({
+    create: (context) => ({
+      Program() {
+        const at = appPath(context.filename)
+        typed[id].push(at)
+        for (const comment of context.sourceCode.getAllComments())
+          if (switchesOff({ comment, id }))
+            problems.push(
+              `${at}:${comment.loc.start.line} has a comment that switches off ${id}. Delete it and correct the code. For a real exception, add an "exempt" entry with a reason to ${BASELINE_FILE}.`,
+            )
+      },
+    }),
+  })
+  const standInName = (id) => `standards-runner/${id.split('/')[1]}`
+  const plugin = {
+    rules: Object.fromEntries(
+      Object.keys(typed).map((id) => [id.split('/')[1], standIn(id)]),
+    ),
+  }
+  const config = shipped.map((block) =>
+    Object.keys(block.rules ?? {}).some((id) => id in typed)
+      ? {
+          ...block,
+          plugins: { ...block.plugins, 'standards-runner': plugin },
+          rules: Object.fromEntries(
+            Object.entries(block.rules).map(([id, setting]) =>
+              id in typed ? [standInName(id), 'error'] : [id, setting],
+            ),
+          ),
+        }
+      : block,
+  )
+  // What git ignores is not the app's. The rules know that too; this saves reading it.
+  if (check.files.includes('git-ignored.mjs')) {
+    const { gitIgnored } = await load('git-ignored.mjs')
+    const { ignores } = gitIgnored(dest)
+    config.unshift({ ignores: [(file) => ignores(appPath(file))] })
+  }
+  const eslint = new ESLint({
+    cwd: dest,
+    allowInlineConfig: false,
+    errorOnUnmatchedPattern: false,
+    overrideConfigFile: true,
+    overrideConfig: [
+      {
+        files: ['**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}'],
+        languageOptions: { parser },
+      },
+      ...config,
+    ],
+  })
+  const results = await eslint.lintFiles(['.'])
+  if (results.length === 0) throw new Error('ESLint found no file to read')
+  const settings = Object.assign({}, ...shipped.map(({ rules }) => rules))
+  return { found: messagesOf({ results, appPath }), typed, settings, problems }
+}
+
+/** The findings in ESLint's results. Throws when it could not read a file. */
+function messagesOf({ results, appPath }) {
+  return results.flatMap(({ filePath, messages }) =>
+    messages.flatMap(({ ruleId, line, message, fatal }) => {
+      const at = appPath(filePath)
+      if (fatal) throw new Error(`${at}:${line} ${message}`)
+      return ruleId ? [{ rule: ruleId, at, line, message }] : []
+    }),
+  )
+}
+
+/**
+ * Where the app's own ESLint, which runs the rules that need types, does not run one as
+ * it is shipped: off, at warn, with other options, or in an ignored file.
+ */
+async function typedRuleProblems({ dest, check, typed, settings }) {
+  const ESLint = await appESLint(dest)
+  const eslint = new ESLint({ cwd: dest })
+  const problems = []
+  for (const [id, files] of Object.entries(typed))
+    for (const at of files) {
+      const config = await eslint.calculateConfigForFile(join(dest, at))
+      const [severity, ...options] = [config?.rules?.[id] ?? 'off'].flat()
+      const [, ...shipped] = settings[id]
+      let state
+      if (config === undefined)
+        state = 'not run, because the config ignores it,'
+      else if (severity !== 2 && severity !== 'error') state = 'not an error'
+      else if (JSON.stringify(options) !== JSON.stringify(shipped))
+        state = 'given other options'
+      if (state)
+        problems.push(
+          `${id} is ${state} for ${at}. Take that out of the app's ESLint config.`,
+        )
+    }
+  return problems
+}
+
+/**
+ * The findings that the app's own ESLint does not report as errors on the same line, so
+ * a comment or the app's config hides them. It reads only the files that have a finding,
+ * and without types, which no rule here needs.
+ */
+async function hiddenFindings({ dest, found }) {
+  const ESLint = await appESLint(dest)
+  const rules = new Set(found.map(({ rule }) => rule))
+  const eslint = new ESLint({
+    cwd: dest,
+    ruleFilter: ({ ruleId }) => rules.has(ruleId),
+    overrideConfig: {
+      files: ['**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}'],
+      languageOptions: {
+        parserOptions: { project: false, projectService: false },
+      },
+    },
+  })
+  const files = [...new Set(found.map(({ at }) => join(dest, at)))]
+  const results = await eslint.lintFiles(files)
+  const appPath = (file) => relative(dest, file).split(sep).join('/')
+  const shown = new Set(
+    results.flatMap(({ filePath, messages }) =>
+      messages
+        .filter(({ severity }) => severity === 2)
+        .map(({ ruleId, line }) => `${ruleId} at ${appPath(filePath)}:${line}`),
+    ),
+  )
+  const all = found.map(({ rule, at, line }) => `${rule} at ${at}:${line}`)
+  return [...new Set(all)].filter((place) => !shown.has(place))
+}
+
+/** What the shipped lint rules find that the baseline does not allow. */
+async function lintProblems({ dest, check }) {
+  let result
+  let hidden = []
+  try {
+    result = await lintVendored({ dest, check })
+    if (result.found.length > 0)
+      hidden = await hiddenFindings({ dest, found: result.found })
+    result.problems.push(
+      ...(await typedRuleProblems({ dest, check, ...result })),
+    )
+  } catch (err) {
+    return [`${check.name} could not judge this app: ${err.message}`]
+  }
+  const places = new Map()
+  for (const { rule, at, line, message } of result.found) {
+    const key = `${rule}: ${at}\n${message}`
+    places.set(key, [...(places.get(key) ?? []), line])
+  }
+  const lines = [...places].map(([key, at]) => {
+    const [place, ...message] = key.split('\n')
+    const more = at.length > 5 ? ` and ${at.length - 5} more` : ''
+    return `${place}:${at.slice(0, 5).join(', ')}${more} ${message.join(' ')}`
+  })
+  if (hidden.length > 0) {
+    const more = hidden.length > 5 ? ` and ${hidden.length - 5} more` : ''
+    lines.push(
+      `A comment, or the app's ESLint config, hides from the app's own lint: ${hidden.slice(0, 5).join(', ')}${more}. That does not count for a rule of ${check.name}. For a real exception, add an "exempt" entry with a reason to ${BASELINE_FILE}.`,
+    )
+  }
+  return [...lines, ...result.problems]
+}
+
+/**
+ * Runs a check of the "run" kind. Its index.mjs exports `run({ app, settings, owner })`, which
  * returns { findings: [{ rule, at }], explain?(fresh) } and throws when it cannot
  * judge the app. `explain` turns the findings the baseline does not allow into messages.
  */
 async function runVendored({ dest, check }) {
   const path = join(dest, checkPath(check.name, 'index.mjs'))
-  const settings = readConfig(dest).checks[check.name] ?? {}
+  const { checks, owner } = readConfig(dest)
+  const settings = checks[check.name] ?? {}
   let result
   try {
     const { run } = await import(pathToFileURL(path).href)
-    result = await run({ app: dest, settings })
+    result = await run({ app: dest, settings, owner })
   } catch (err) {
     throw new Error(`${check.name} could not judge this app: ${err.message}`)
   }
@@ -1010,6 +1302,25 @@ function baselineProblems({ dest, checks }) {
   return problems
 }
 
+/**
+ * Every violation of a lint check. The app's own ESLint config runs the rules that need
+ * types, because it says how the app gives them.
+ */
+async function allLintFindings({ dest, check }) {
+  const { found, typed } = await lintVendored({ dest, check })
+  const files = [...new Set(Object.values(typed).flat())]
+  if (files.length === 0) return found
+  const ESLint = await appESLint(dest)
+  const eslint = new ESLint({
+    cwd: dest,
+    allowInlineConfig: false,
+    ruleFilter: ({ ruleId }) => ruleId in typed,
+  })
+  const results = await eslint.lintFiles(files.map((at) => join(dest, at)))
+  const appPath = (file) => relative(dest, file).split(sep).join('/')
+  return [...found, ...messagesOf({ results, appPath })]
+}
+
 /** { rule: { at: count } } for every rule of `check`, with the baseline left out. */
 async function findingsOf({ dest, check }) {
   const found = Object.fromEntries(check.rules.map(({ id }) => [id, {}]))
@@ -1023,23 +1334,8 @@ async function findingsOf({ dest, check }) {
       const { findings } = await runVendored({ dest, check })
       for (const { rule, at } of findings) add(rule, at)
     } else if (check.wiring.kind === 'eslint') {
-      const ESLint = await appESLint(dest)
-      const eslint = new ESLint({
-        cwd: dest,
-        ruleFilter: ({ ruleId }) => ruleId.startsWith('standards/'),
-      })
-      for (const {
-        filePath,
-        messages,
-        suppressedMessages,
-      } of await eslint.lintFiles(['.'])) {
-        const at = relative(dest, filePath).split(sep).join('/')
-        const live = new Set(messages.map((m) => m.ruleId))
-        for (const { ruleId } of messages) add(ruleId, at)
-        // The rule counts a violation before ESLint applies an inline disable.
-        for (const { ruleId } of suppressedMessages)
-          if (live.has(ruleId)) add(ruleId, at)
-      }
+      for (const { rule, at } of await allLintFindings({ dest, check }))
+        add(rule, at)
     } else {
       const { path } = findWiredTest({ dest, check })
       execFileSync(join(dest, 'node_modules/.bin/vitest'), ['run', path], {
@@ -1185,6 +1481,8 @@ function ciFiles(dest) {
 }
 
 async function runInit({ dest, source }) {
+  // Refuses a broken .standards.json before anything reads a part of it.
+  readConfig(dest)
   // Nothing vendored yet, or vendored by a runner that knew no checks.
   if (!readLocalMeta(dest)?.checks) await runSync({ dest, source })
   const meta = readLocalMeta(dest)
@@ -1205,8 +1503,19 @@ async function runInit({ dest, source }) {
   ])
 
   const installed = { ...pkg.dependencies, ...pkg.devDependencies }
+  // A workspace package may hold what its check uses. A pinned one is read at the root.
+  const anywhere = filesUnder(dest, NOT_SOURCE)
+    .filter((path) => path.endsWith('/package.json'))
+    .map((path) => JSON.parse(readFileSync(join(dest, path), 'utf8')))
+    .reduce(
+      (all, p) => ({ ...all, ...p.dependencies, ...p.devDependencies }),
+      installed,
+    )
   const packages = [...new Set(checks.flatMap((c) => c.packages))].filter(
-    (entry) => !(parsePackage(entry).name in installed),
+    (entry) => {
+      const { name, version } = parsePackage(entry)
+      return !(name in (version ? installed : anywhere))
+    },
   )
   step(
     'The packages the checks use are installed',
@@ -1231,6 +1540,8 @@ async function runInit({ dest, source }) {
 
   for (const check of checks) {
     const problems = await wiringProblems({ dest, check })
+    if (check.wiring.kind === 'run' && problems.length === 0)
+      problems.push(...(await runProblems({ dest, check })))
     step(
       `${check.name}: ${check.title}`,
       problems.length

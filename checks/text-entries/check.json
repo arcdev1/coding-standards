@@ -1,0 +1,26 @@
+{
+  "name": "text-entries",
+  "title": "The app's own texts: none is empty, and a step quotes legal text word for word",
+  "files": [
+    "index.mjs",
+    "git-ignored.mjs",
+    "legal-net.mjs",
+    "source.mjs",
+    "values.mjs"
+  ],
+  "packages": ["typescript"],
+  "wiring": { "kind": "run" },
+  "settings": [
+    "legal (required): each legal text of the app, as a file, as file#export, or as a part of one: [\"src/legal/agreement.ts\", \"src/order/order-copy.ts#REFUND.terms\"]. An app that has none says why: { \"none\": \"the app has no terms and no privacy page\" }.",
+    "texts: the files that hold the app's own texts, as patterns: [\"src/**/*-copy.ts\"]. Leave it out when no step imports a text.",
+    "notLegal: a text that reads like a legal one and is not, as [{ \"text\": \"src/guide/guide-texts.ts\", \"reason\": \"quotes the label of a button\" }].",
+    "legalMark: the property that marks legal text in the code, if the app has one, as \"legalKind\". A text that has it must be in \"legal\".",
+    "steps: the folders that hold the step code; [\"features\"] when left out."
+  ],
+  "rules": [
+    { "id": "standards/legal-text-quoted", "section": "11.1" },
+    { "id": "standards/legal-text-unlisted", "section": "11.1" },
+    { "id": "standards/text-entry-empty", "section": "11.1" },
+    { "id": "standards/text-entry-unnamed", "section": "11.1" }
+  ]
+}

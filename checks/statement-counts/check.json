@@ -1,0 +1,25 @@
+{
+  "name": "statement-counts",
+  "title": "Each representative request has a test that counts its statements",
+  "files": ["count.d.mts", "count.mjs", "index.mjs", "git-ignored.mjs"],
+  "packages": ["pg", "typescript"],
+  "wiring": {
+    "kind": "run"
+  },
+  "settings": [
+    "requests: the main read and the main write of each feature, each as `<file>#<name>` of its server function, handler or service function, as [\"src/order/order-fns.ts#getOrderFn\"]. A test counts one with assertStatementCount() from count.mjs, under the same name."
+  ],
+  "tightens": {
+    "requests": "added"
+  },
+  "rules": [
+    {
+      "id": "standards/statement-requests",
+      "section": "7.5"
+    },
+    {
+      "id": "standards/statement-count-test",
+      "section": "7.5"
+    }
+  ]
+}

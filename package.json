@@ -19,6 +19,7 @@
     "pg": "8.23.0",
     "prettier": "3.9.6",
     "typescript": "6.0.3",
+    "typescript-eslint": "8.72.0",
     "vitest4": "npm:vitest@4.1.12",
     "vitest5": "npm:vitest@5.1.2",
     "yaml": "2.9.1"

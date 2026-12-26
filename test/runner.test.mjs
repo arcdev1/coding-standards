@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import {
   existsSync,
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
@@ -19,6 +21,7 @@ import {
   profileChecks,
   readJson,
   runner,
+  tempDir,
   WIRED,
   write,
 } from './support.mjs'
@@ -102,6 +105,375 @@ for (const eslint of ESLINTS) {
     assertCheck(app, /standards\/fixed-wait reaches no file/)
   })
 }
+
+/** Puts `code` last in the app's ESLint config, after the shipped rules. */
+const lastBlock = (app, code) =>
+  edit(app, 'eslint.config.js', (text) =>
+    text.replace('...standards,', `...standards,\n  ${code},`),
+  )
+
+for (const eslint of ESLINTS) {
+  // Each of these makes the app's own ESLint pass.
+  for (const [name, arrange] of Object.entries({
+    'a comment for one line, with a reason': (app) =>
+      write(app, {
+        'src/a.ts':
+          '// eslint-disable-next-line standards/no-todo -- x\n// TODO: one\nexport const a = 1\n',
+      }),
+    'a comment for the whole file': (app) =>
+      write(app, {
+        'src/a.ts':
+          '/* eslint-disable standards/no-todo -- x */\n// TODO: one\nexport const a = 1\n',
+      }),
+    'a comment that configures the rule': (app) =>
+      write(app, {
+        'src/a.ts':
+          '/* eslint standards/no-todo: "off" */\n// TODO: one\nexport const a = 1\n',
+      }),
+    'a later block for one file': (app) => {
+      write(app, { 'src/a.ts': '// TODO: one\nexport const a = 1\n' })
+      lastBlock(
+        app,
+        "{ files: ['src/a.ts'], rules: { 'standards/no-todo': 'off' } }",
+      )
+    },
+    'a later block that allows more': (app) => {
+      write(app, { 'src/a.ts': '// TODO: one\nexport const a = 1\n' })
+      lastBlock(
+        app,
+        "{ files: ['src/a.ts'], rules: { 'standards/no-todo': ['error', { allowed: { 'src/a.ts': 1 } }] } }",
+      )
+    },
+    'an ignored folder': (app) => {
+      write(app, { 'src/old/a.ts': '// TODO: one\nexport const a = 1\n' })
+      lastBlock(app, "{ ignores: ['src/old/**'] }")
+    },
+  }))
+    test(`${eslint}: --check finds a violation that ${name} hides from the app's ESLint`, () => {
+      const app = adopted({ eslint })
+      arrange(app)
+      assert.equal(lint(app)['standards/no-todo'], undefined)
+      assertCheck(app, /standards\/no-todo: src\/(old\/)?a\.ts:[12]\b/)
+      assertCheck(
+        app,
+        /hides from the app's own lint: standards\/no-todo at src\/(old\/)?a\.ts:[12]\. /,
+      )
+    })
+
+  test(`${eslint}: --check speaks of a hidden violation only where one is hidden`, () => {
+    const app = adopted({ eslint })
+    const hides = "hides from the app's own lint"
+    const TODO = '// TODO: one\n'
+    const allow = '// eslint-disable-next-line'
+    for (const text of [
+      `${TODO}export const a = 1\n`,
+      // A comment for another rule, on another line, or in a string.
+      `${allow} no-console -- the entry prints\n${TODO}export const a = 1\n`,
+      `${TODO}${allow} standards/no-todo -- x\nexport const a = 1\n`,
+      `${TODO}export const a = '/* eslint-disable */'\n`,
+    ]) {
+      write(app, { 'src/a.ts': text })
+      const { code, out } = runner(app, ['--check'])
+      assert.equal(code, 1, out)
+      assert.match(out, /standards\/no-todo: src\/a\.ts:/)
+      assert.ok(!out.includes(hides), out)
+    }
+    // Of three, only the hidden one is named.
+    write(app, {
+      'src/a.ts': `${TODO}${allow} standards/no-todo -- x\n${TODO}export const a = 1\n`,
+      'src/b.ts': `${TODO}export const b = 1\n`,
+    })
+    const { out } = runner(app, ['--check'])
+    assert.match(out, /own lint: standards\/no-todo at src\/a\.ts:3\. /)
+    assert.equal(out.split(hides).length, 2, out)
+  })
+}
+
+test('an exempt entry covers a violation in --check, and a comment is not needed', () => {
+  const rule = 'standards/no-todo'
+  const app = adopted({ files: { 'src/a.ts': '// TODO: one\nexport {}\n' } })
+  assertCheck(app, /no-todo: src\/a\.ts:1/)
+  write(app, {
+    'standards-baseline.json': {
+      ...CLEAN,
+      exempt: [{ rule, at: 'src/a.ts', reason: 'a generator writes it' }],
+    },
+  })
+  assertCheck(app)
+  assert.equal(lint(app)[rule], undefined)
+  // The violation goes, so the entry must.
+  write(app, { 'src/a.ts': 'export {}\n' })
+  assertCheck(app, /allows 1 here and the file has 0/)
+})
+
+test('--baseline counts what --check finds, also where a comment hides it', () => {
+  const app = makeApp({
+    files: {
+      '.standards.json': { checks: LINT_ALONE },
+      'src/a.ts':
+        '/* eslint-disable standards/no-todo -- x */\n// TODO: one\nexport {}\n',
+      'old/b.ts': '// TODO: two\nexport {}\n',
+    },
+  })
+  lastBlock(app, "{ ignores: ['old/**'] }")
+  sync(app)
+  const { code, out } = runner(app, ['--baseline'])
+  assert.equal(code, 0, out)
+  assert.match(out, /no-todo: adopted with 2/)
+  assertCheck(app)
+})
+
+test('--check refuses a config that ignores a folder in src', () => {
+  const app = adopted({ files: { 'src/old/b.ts': 'export {}\n' } })
+  lastBlock(app, "{ ignores: ['src/old/**'] }")
+  // Only the app's own ESLint has the types these rules need.
+  for (const id of ['floating-promise', 'misused-promise'])
+    assertCheck(
+      app,
+      new RegExp(
+        `standards/${id} is not run, because the config ignores it, for src/old/b\\.ts`,
+      ),
+    )
+})
+
+test('--check fails on a file that ESLint cannot read, and names it', () => {
+  const app = adopted({ files: { 'src/a.ts': 'export const = 1\n' } })
+  assertCheck(app, /tanstack-lint could not judge this app: src\/a\.ts:1 /)
+  const { code, out } = runner(app, ['--baseline'])
+  assert.equal(code, 1)
+  assert.match(out, /src\/a\.ts:1 /)
+})
+
+test('--check fails when the app gives ESLint no TypeScript parser', () => {
+  const app = adopted()
+  edit(app, 'eslint.config.js', (text) =>
+    text.replace(
+      'languageOptions: { parser, parserOptions',
+      'languageOptions: { parserOptions',
+    ),
+  )
+  assertCheck(app, /gives .* no TypeScript parser/)
+})
+
+// A rule that needs types is not run by --check, so what could switch it off is.
+/** A source whose lint check has one rule that needs types. */
+function withTypedRule() {
+  const from = makeSource()
+  edit(from, 'checks/tanstack-lint/check.json', (text) =>
+    text.replace(
+      '"rules": [',
+      '"rules": [{ "id": "standards/typed-word", "section": "2", "probe": "src/order/order.ts", "typed": true },',
+    ),
+  )
+  edit(from, 'checks/tanstack-lint/index.mjs', (text) =>
+    text
+      .replace(
+        'const rules = {',
+        `const rules = {
+  'typed-word': rule('no word', ({ context, report }) => {
+    if (!context.languageOptions.parserOptions.withTypes) throw new Error('no types')
+    return { "Identifier[name='word']": report }
+  }),`,
+      )
+      .replace(
+        'export default [',
+        "export default [\n  block({ files: ['src/**/*.ts'], names: ['typed-word'] }),",
+      ),
+  )
+  commitAll(from)
+  return from
+}
+const typedApp = (files) => {
+  const app = makeApp({ files })
+  edit(app, 'eslint.config.js', (text) =>
+    text.replace('parserOptions: {', 'parserOptions: { withTypes: true,'),
+  )
+  write(app, {
+    'standards-baseline.json': {
+      ...CLEAN,
+      adopted: { ...CLEAN.adopted, 'standards/typed-word': 0 },
+    },
+  })
+  sync(app, withTypedRule())
+  return app
+}
+
+test('--check does not run a rule that needs types, and says so', () => {
+  const app = typedApp({ 'src/a.ts': 'export const word = 1\n' })
+  assertCheck(app)
+  const [, typed] = runner(app, ['--check']).out.match(
+    /Not run here, because they need types: (.*)\. The app's own `lint` script runs them\./,
+  )
+  // Every shipped rule that needs types, and the one of this test.
+  assert.deepEqual(typed.split(', ').sort(), [
+    'standards/floating-promise',
+    'standards/misused-promise',
+    'standards/typed-word',
+  ])
+  assert.deepEqual(lint(app)['standards/typed-word'], ['src/a.ts:1'])
+})
+
+test('--baseline runs a rule that needs types, also where a comment hides it', () => {
+  const app = typedApp({
+    'src/a.ts': '/* eslint-disable -- x */\nexport const word = 1\n',
+    'src/$id/[b].ts': 'export const word = 1\n',
+  })
+  const { adopted } = readJson(app, 'standards-baseline.json')
+  delete adopted['standards/typed-word']
+  write(app, { 'standards-baseline.json': { ...CLEAN, adopted } })
+  runner(app, ['--baseline'])
+  assert.deepEqual(
+    readJson(app, 'standards-baseline.json').seeded['standards/typed-word'],
+    { 'src/$id/[b].ts': 1, 'src/a.ts': 1 },
+  )
+})
+
+test('--check refuses a comment that switches off a rule that needs types', () => {
+  for (const comment of [
+    '// eslint-disable-next-line standards/typed-word -- a reason',
+    '// eslint-disable-next-line no-var, standards/typed-word',
+    '/* eslint-disable -- a reason */',
+    '/* eslint-disable standards/typed-word */',
+    '/* eslint standards/typed-word: "off" */',
+  ]) {
+    const app = typedApp({ 'src/a.ts': `${comment}\nexport const word = 1\n` })
+    assertCheck(app, /src\/a\.ts:1 .*standards\/typed-word/)
+  }
+  // A comment about another rule, or one that only names this one.
+  for (const comment of [
+    '// eslint-disable-next-line no-var -- not standards/typed-word',
+    '// standards/typed-word is why this waits',
+  ])
+    assertCheck(typedApp({ 'src/a.ts': `${comment}\nexport const a = 1\n` }))
+})
+
+test('--check refuses a config that switches off a rule that needs types for one file', () => {
+  for (const block of [
+    "{ files: ['src/a.ts'], rules: { 'standards/typed-word': 'off' } }",
+    "{ files: ['src/a.ts'], rules: { 'standards/typed-word': ['error', { allowed: { 'src/a.ts': 1 } }] } }",
+    "{ ignores: ['src/a.ts'] }",
+  ]) {
+    const app = typedApp({ 'src/a.ts': 'export const word = 1\n' })
+    lastBlock(app, block)
+    assertCheck(app, /standards\/typed-word is .* for src\/a\.ts/)
+  }
+})
+
+test('--check fails when a check is deleted together with its record', () => {
+  const app = adopted({ files: { '.standards.json': {} } })
+  const forget = (name) => {
+    const meta = readJson(app, '.standards-version')
+    delete meta.checks[name]
+    write(app, { '.standards-version': meta })
+    rmSync(join(app, 'standards', name), { recursive: true })
+  }
+  for (const name of ['import-loops', 'migrations']) {
+    forget(name)
+    assertCheck(app, new RegExp(`the check ${name} is missing`))
+  }
+})
+
+test('--check refuses an "off" that an older runner accepted for a check every app runs', () => {
+  const app = adopted()
+  const meta = readJson(app, '.standards-version')
+  delete meta.checks['import-loops']
+  write(app, {
+    '.standards-version': meta,
+    '.standards.json': {
+      checks: { ...only(WIRED), 'import-loops': { off: 'too many loops' } },
+    },
+  })
+  rmSync(join(app, 'standards/import-loops'), { recursive: true })
+  assertCheck(app, /switches off import-loops, which every app runs/)
+})
+
+test('--check asks for a sync when .standards.json changed its profiles since', () => {
+  const app = adopted()
+  write(app, {
+    '.standards.json': { profiles: ['rust-cli'], checks: {} },
+  })
+  assertCheck(app, /changed its profiles since the last sync/)
+})
+
+test('a check whose settings are not an object is refused by name', () => {
+  const app = adopted()
+  for (const value of [null, 'on', []]) {
+    write(app, {
+      '.standards.json': { checks: { ...only(WIRED), 'import-loops': value } },
+    })
+    for (const args of [['--source', source], ['--check'], ['--init']]) {
+      const { code, out } = runner(app, args)
+      assert.equal(code, 1)
+      assert.match(out, /"import-loops" .* is not an object/)
+    }
+  }
+})
+
+test('a "run" check receives the owner that .standards.json names', () => {
+  const from = withRunCheck({
+    code: `export const run = ({ owner, settings }) => ({
+  findings: [{ rule: 'standards/word', at: \`\${typeof owner} \${owner}, \${Object.keys(settings)}\` }],
+})
+`,
+  })
+  const app = adopted({
+    files: {
+      '.standards.json': { checks: { ...LINT_ALONE, words: { a: 1 } } },
+    },
+    from,
+  })
+  const found = () => {
+    write(app, { 'standards-baseline.json': CLEAN })
+    runner(app, ['--baseline'])
+    const { seeded } = readJson(app, 'standards-baseline.json')
+    return Object.keys(seeded['standards/word'])
+  }
+  const own = (owner) =>
+    write(app, {
+      '.standards.json': { owner, checks: { ...LINT_ALONE, words: { a: 1 } } },
+    })
+  assert.deepEqual(found(), ['undefined undefined, a'])
+  own(12345)
+  assert.deepEqual(found(), ['number 12345, a'])
+  for (const wrong of ['12345', 'a-name', 0, -1, 1.5, null, [1]]) {
+    own(wrong)
+    for (const args of [['--source', from], ['--check'], ['--baseline']]) {
+      const { code, out } = runner(app, args)
+      assert.equal(code, 1)
+      assert.match(out, /"owner" is the number of the owner's account/)
+    }
+  }
+})
+
+test('--init names what a "run" check still needs', () => {
+  const app = adopted({
+    files: {
+      '.standards.json': { checks: { ...LINT_ALONE, words: { prefix: 'x' } } },
+    },
+    from: withRunCheck(),
+  })
+  const { code, out } = runner(app, ['--init'])
+  assert.equal(code, 0, out)
+  assert.match(out, /\[to do\] words[^]*there is no words\.txt/)
+  write(app, { 'words.txt': 'a' })
+  assert.match(runner(app, ['--init']).out, /\[done\] words/)
+})
+
+test('--init takes a package from the workspace package that has it', () => {
+  const app = adopted({
+    files: {
+      'package.json': { name: 'app', type: 'module' },
+      'apps/api/package.json': {
+        name: 'api',
+        devDependencies: { pg: '1', typescript: '1' },
+      },
+    },
+  })
+  const install = runner(app, ['--init']).out.match(/pnpm add -D (.*)/)[1]
+  assert.doesNotMatch(install, /\bpg\b|typescript/)
+  // A pinned one is read from the root.
+  assert.match(install, /dependency-cruiser@/)
+})
 
 test('--check says to install when eslint is missing', () => {
   const app = adopted()
@@ -437,6 +809,7 @@ test('--init reports an adopted app as done', () => {
           vitest: '1',
           'dependency-cruiser': '1',
           typescript: '1',
+          yaml: '1',
         },
       },
       '.prettierignore':
@@ -459,9 +832,15 @@ for (const [profile, names] of Object.entries({
     'migrations',
     'permission-census',
     'app-config',
+    'text-entries',
+    'bdd-coverage',
+    'statement-counts',
+    'host-rules',
+    'client-canary',
+    'loosening',
   ],
-  'capacitor-pwa': ['import-loops', 'ci-workflows', 'migrations'],
-  'python-fastapi': ['ci-workflows'],
+  'capacitor-pwa': ['import-loops', 'ci-workflows', 'migrations', 'loosening'],
+  'python-fastapi': ['ci-workflows', 'loosening'],
   'kotlin-spring': [],
   'rust-cli': [],
 }))
@@ -485,6 +864,15 @@ for (const [profile, names] of Object.entries({
       for (const pkg of packages)
         assert.ok(install.includes(pkg), `${pkg} is not in: ${install}`)
     }
+  })
+
+for (const profile of ['kotlin-spring', 'rust-cli'])
+  test(`${profile}: --check does not ask for a required check that the profile does not name`, () => {
+    const app = makeApp({
+      files: { '.standards.json': { profiles: [profile] } },
+    })
+    sync(app)
+    assertCheck(app)
   })
 
 /** A source with one more check, of the kind --check runs itself. */
@@ -610,10 +998,15 @@ require('node:net').Socket.prototype.connect = refuse
 globalThis.fetch = refuse
 `,
   })
+  // Git, which `loosening` asks, and no `gh` or `curl` to shell out to.
+  const bin = tempDir('bin')
+  const git = execFileSync('/bin/sh', ['-c', 'command -v git'], {
+    encoding: 'utf8',
+  }).trim()
+  symlinkSync(git, join(bin, 'git'))
   const { code, out } = runner(app, ['--check'], {
     NODE_OPTIONS: `--require ${join(app, 'no-network.cjs')}`,
-    // No \`gh\` or \`curl\` to shell out to either.
-    PATH: '/nonexistent',
+    PATH: bin,
   })
   assert.equal(code, 0, out)
 })

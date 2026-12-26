@@ -3,7 +3,7 @@ name: python-fastapi
 title: Python on FastAPI
 summary: A Python HTTP backend on FastAPI and PostgreSQL (psycopg 3), with pydantic, a Drizzle-owned schema, pytest, ruff, pyright and uv. Usually the server half of an app whose UI is a separate frontend.
 references: postgres, ci, test-harness
-checks: ci-workflows
+checks: ci-workflows, loosening
 ---
 
 <!-- slot: stack -->
@@ -51,9 +51,13 @@ as a wheel.
 **import-linter** checks the import rule ([§4](#4-project-structure)). It uses an `independence`
 contract over the slices and a `forbidden` contract from `app.core` to each slice.
 
-**The sync copies one check into `standards/`, beside this file.** `ci-workflows` reads the GitHub and
-Gitea workflow files ([§12.1](#121-continuous-integration-and-deploys)). `standards:check` runs it, and
-it needs Node and the `yaml` package.
+**The sync copies two checks into `standards/`, beside this file.** `standards:check` runs them, and
+they need Node and the `yaml` package.
+
+- **`ci-workflows`** reads the GitHub and Gitea workflow files
+  ([§12.1](#121-continuous-integration-and-deploys)).
+- **`loosening`** lists what a change loosens in these guards, for the owner's approval
+  ([§12](#12-version-control-and-workflow)). No app switches it off.
 
 | Step        | Command, from the backend root                                                      |
 | ----------- | ----------------------------------------------------------------------------------- |
@@ -231,7 +235,7 @@ dataclasses. The owner comes from the `Depends` context and has no payload field
 <!-- /slot -->
 
 <!-- slot: 9 -->
-`AppError` is in `app/core/app_error.py`. `ErrorCode` is a `Literal` of the six codes.
+`AppError` is in `app/core/app_error.py`. `ErrorCode` is a `Literal` of the core's codes.
 `raise AppError("CONFLICT", "...") from exc` wraps an underlying error as its cause.
 `main.py` installs the one handler:
 

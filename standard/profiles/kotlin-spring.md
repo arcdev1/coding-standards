@@ -212,7 +212,7 @@ Once the service has a PostgreSQL database, add `"references": ["postgres"]` to
 <!-- /slot -->
 
 <!-- slot: 9 -->
-`ErrorCode` is an enum of the six codes. `AppException(code, message, cause)` extends
+`ErrorCode` is an enum of the core's codes. `AppException(code, message, cause)` extends
 `RuntimeException`. Both are in the `error` package. One advice sets every status:
 
 ```kotlin

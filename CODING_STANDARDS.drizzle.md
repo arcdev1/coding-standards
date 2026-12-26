@@ -53,8 +53,27 @@ export const db = drizzle({ client: pool, schema })
   operator sets one (PgBouncer leaves it off).
 
 **Server-side timeouts** (`statement_timeout`, `lock_timeout`,
-`idle_in_transaction_session_timeout`) belong to the app's database role. Set them once in a
-tracked migration (`ALTER ROLE app SET statement_timeout = '10s'`).
+`idle_in_transaction_session_timeout`) belong to the database. Set them in one tracked migration,
+which names no role and no database, so it runs on every host:
+
+```sql
+DO $$
+BEGIN
+  EXECUTE format('ALTER DATABASE %I SET statement_timeout = %L', current_database(), '10s');
+  EXECUTE format('ALTER DATABASE %I SET lock_timeout = %L', current_database(), '3s');
+  EXECUTE format('ALTER DATABASE %I SET idle_in_transaction_session_timeout = %L', current_database(), '15s');
+END $$;
+```
+
+- **The login that migrates must own the database,** or have its owner's role.
+- **A connection that is open keeps its old value.** The setting starts with the next connection.
+- **The connection that migrates needs longer limits.** An index on a large table can take more than
+  ten seconds, and an app that waits for an advisory lock at start can wait longer than three. Run
+  `SET statement_timeout = 0` and `SET lock_timeout = 0` on it first, and reset both before it goes
+  back to the pool.
+- **`lock_timeout` also ends a wait for an advisory lock.** An app that takes one chooses the value with
+  that wait in mind.
+- **A copy made with `TEMPLATE`, or a restore from a plain dump, does not have the setting.**
 
 `pg` can also send them as pool options. Use the pool options only on a direct connection,
 because `pg` sends them as startup parameters. PgBouncer rejects those unless they are listed
@@ -313,50 +332,32 @@ Build an index on a populated table `CONCURRENTLY`, in a tracked custom migratio
 
 ## 9. A test that counts statements
 
-Drizzle's logger sees every statement Drizzle sends, `begin`, `commit`, and `rollback`
-included [12]. Count the statements per test, and assert the budget of each representative
-request:
+The `statement-counts` check ships a counter. It counts at the `pg` client, so it sees `begin`,
+`commit`, and a raw `pool.query` too. Assert the exact number for each representative request, and list
+the request in `.standards.json`:
 
 ```ts
-// src/test/statement-counter.ts
-import type { Logger } from 'drizzle-orm/logger'
+import { assertStatementCount } from '../../standards/statement-counts/count.mjs'
 
-export class StatementCounter implements Logger {
-  statements: string[] = []
-  logQuery(query: string) {
-    this.statements.push(query)
-  }
-  reset() {
-    this.statements = []
-  }
-}
-
-// the test database client, built once per worker
-export const counter = new StatementCounter()
-export const db = drizzle({ client: testPool, schema, logger: counter })
-```
-
-```ts
 it('loads an order page in four statements whatever its line count', async () => {
   const { context, orderId } = await seedOrder({ lines: 25 })
-  await drainAfterResponse() // the seed's after-response work is not this request's
-  counter.reset()
-
-  await getOrderPage({ context, query: { orderId } })
 
   // begin, set_config(tenant), the order with its lines, commit;
   // a query per line would make 28.
-  expect(counter.statements).toHaveLength(4)
+  const page = await assertStatementCount({
+    request: 'src/order/order-fns.ts#getOrderFn',
+    statements: 4,
+    run: () => getOrder({ context, query: { orderId } }),
+  })
+  expect(page.lines).toHaveLength(25)
 })
 ```
 
+- **Call it with `await` in the test itself.** A call in a helper, a `try` or an `if` does not count.
 - **Seed more than one child row**, so N+1 queries show as a count that grows.
-- **Drain the after-response register before `reset()`.** The worker shares the counter, so work a
-  previous step started would count against this request.
-- **Count a statement issued outside Drizzle at the `pg` client**, or send it through `db.execute`.
-  Drizzle does not log one from a raw `pool.query` or a library with its own `pg` client.
+- **A lower count fails too.** Lower the number in the test, so the gain is kept.
 
-In production, the same logger interface feeds a per-request counter. Keep the count in an
+In production, Drizzle's logger feeds a per-request counter [12]. Keep the count in an
 `AsyncLocalStorage` store opened by a request middleware, and log it with the request's duration
 (core §7.5).
 

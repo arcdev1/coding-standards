@@ -1,0 +1,2038 @@
+// What a change loosens, and who approved it. Each test makes a small repository with a
+// state before and a state after, and reads both as the approval job does.
+import assert from 'node:assert/strict'
+import { execFileSync, spawn } from 'node:child_process'
+import { readFileSync, rmSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { join } from 'node:path'
+import { describe, test } from 'node:test'
+
+import { parse } from 'yaml'
+
+import { compare } from '../checks/loosening/compare.mjs'
+import { run } from '../checks/loosening/index.mjs'
+import {
+  approvedCommit,
+  codeOf,
+  codesOnTrust,
+  decide,
+} from '../checks/loosening/job.mjs'
+import { readRelease } from '../checks/loosening/release.mjs'
+import { changesBetween, treeOf } from '../checks/loosening/tree.mjs'
+import { commitAll, makeSource, ROOT, tempDir, write } from './support.mjs'
+
+const git = (dir, ...args) =>
+  execFileSync('git', ['-C', dir, ...args], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim()
+
+const SHA = 'a'.repeat(40)
+const APPROVAL = '.github/workflows/standards-approval.yml'
+const CI = '.github/workflows/ci.yml'
+const shipped = readFileSync(
+  join(ROOT, 'checks/loosening/standards-approval.yml'),
+  'utf8',
+)
+
+const manifest = (name, rules, more = {}) => ({
+  name,
+  rules: rules.map((id) => ({ id, section: '1' })),
+  settings: ['guards: names of functions', 'known: other names'],
+  ...more,
+})
+const baseline = (seeded = {}, exempt = []) => ({
+  adopted: { 'standards/old': 3 },
+  seeded: { 'standards/old': seeded },
+  exempt,
+})
+const ci = (steps, more = {}) => ({
+  name: 'ci',
+  on: { pull_request: null },
+  permissions: { contents: 'read' },
+  jobs: { check: { 'runs-on': 'ubuntu-24.04', steps } },
+  ...more,
+})
+
+const BASE = {
+  '.standards-version': {
+    version: '5.1.0',
+    sha: SHA,
+    checks: { census: {}, loops: {} },
+  },
+  '.standards.json': {
+    owner: 100,
+    checks: { census: { guards: ['requireUser'], known: ['a'] } },
+  },
+  'standards-baseline.json': baseline({ 'src/a.ts': 2, 'src/b.ts': 1 }),
+  'standards/census/check.json': manifest('census', ['standards/old'], {
+    tightens: { guards: 'removed' },
+  }),
+  'standards/loops/check.json': manifest('loops', ['import-loops']),
+  'package.json': {
+    scripts: {
+      check: 'pnpm typecheck && pnpm lint && pnpm test',
+      typecheck: 'tsc --noEmit',
+      lint: 'eslint . --max-warnings 0',
+      test: 'vitest run',
+      build: 'vite build',
+      'test:e2e': 'playwright test',
+    },
+  },
+  'vitest.config.ts':
+    "export default { test: { testTimeout: 5_000, exclude: ['node_modules'], coverage: { thresholds: { lines: 80 } } } }\n",
+  'src/a.ts': 'export const a = 1\n// one\n// two\n// three\n',
+  'src/b.ts': 'export const b = 2\n',
+  [CI]: ci([{ run: 'pnpm check' }, { run: 'pnpm test:e2e' }]),
+}
+
+/** A repository whose `main` is `before`, and whose `change` is `after`. */
+function repository({ before = {}, after = {}, remove = [], move = [] }) {
+  const dir = tempDir('loosening')
+  git(dir, 'init', '-q', '-b', 'main')
+  write(dir, { ...BASE, ...before })
+  commitAll(dir)
+  git(dir, 'checkout', '-q', '-b', 'change')
+  for (const [from, to] of move) {
+    write(dir, { [to]: readFileSync(join(dir, from), 'utf8') })
+    rmSync(join(dir, from))
+  }
+  write(dir, after)
+  for (const file of remove) rmSync(join(dir, file))
+  write(dir, { 'CHANGED.md': 'something else\n' })
+  commitAll(dir)
+  return dir
+}
+
+const between = (dir, from, to, standard) => {
+  const base = git(dir, 'merge-base', from, to)
+  return compare({
+    before: treeOf({ dir, commit: base }),
+    after: treeOf({ dir, commit: to }),
+    changes: changesBetween({ dir, before: base, after: to }),
+    standard,
+  })
+}
+const listOf = ({ standard, ...change }) =>
+  between(repository(change), 'main', 'change', standard)
+
+/** Asserts that the change is blocked by exactly these lines, in any order. */
+async function blocks(change, ...lines) {
+  const { blocked } = await listOf(change)
+  assert.equal(blocked.length, lines.length, blocked.join('\n'))
+  for (const line of lines)
+    assert.ok(
+      blocked.some((found) =>
+        line instanceof RegExp ? line.test(found) : found === line,
+      ),
+      `${line} is not in:\n${blocked.join('\n')}`,
+    )
+}
+const passes = (change) => blocks(change)
+const scripts = (changed) => ({
+  'package.json': { scripts: { ...BASE['package.json'].scripts, ...changed } },
+})
+const standards = (checks, more = {}) => ({
+  '.standards.json': { owner: 100, checks, ...more },
+})
+const CENSUS = BASE['.standards.json'].checks.census
+
+describe('the baseline', () => {
+  test('a count that rises, and a new place, are loosenings', () =>
+    blocks(
+      {
+        after: {
+          'standards-baseline.json': baseline({
+            'src/a.ts': 3,
+            'src/b.ts': 1,
+            'src/c.ts#name': 1,
+          }),
+        },
+      },
+      'standards/old: src/a.ts, 1 more',
+      'standards/old: src/c.ts#name, 1 more',
+    ))
+
+  test('a total that rises is one, also with no new place', () =>
+    blocks(
+      {
+        after: {
+          'standards-baseline.json': {
+            ...BASE['standards-baseline.json'],
+            adopted: { 'standards/old': 9 },
+          },
+        },
+      },
+      'standards/old: its total in standards-baseline.json went from 3 to 9',
+    ))
+
+  test('a count that falls is none', () =>
+    passes({
+      after: { 'standards-baseline.json': baseline({ 'src/a.ts': 1 }) },
+    }))
+
+  test('a renamed file keeps its entry, and gets no second one', async () => {
+    const move = [['src/a.ts', 'src/moved.ts']]
+    await passes({
+      move,
+      after: {
+        'standards-baseline.json': baseline({
+          'src/moved.ts': 2,
+          'src/b.ts': 1,
+        }),
+      },
+    })
+    await blocks(
+      {
+        move,
+        after: {
+          'standards-baseline.json': baseline({
+            'src/moved.ts': 3,
+            'src/b.ts': 1,
+          }),
+        },
+      },
+      'standards/old: src/moved.ts, 1 more',
+    )
+  })
+
+  test('a rule taken out of the file is a loosening, since it is seeded anew', () =>
+    blocks(
+      {
+        after: {
+          'standards-baseline.json': { adopted: {}, seeded: {}, exempt: [] },
+        },
+      },
+      /^standards\/old: gone from standards-baseline\.json/,
+    ))
+
+  test('a new exemption, one for more, and another reason are loosenings', async () => {
+    const entry = { rule: 'standards/old', at: 'src/a.ts', reason: 'slow' }
+    const withEntry = (more) => ({
+      'standards-baseline.json': baseline({ 'src/a.ts': 2, 'src/b.ts': 1 }, [
+        { ...entry, ...more },
+      ]),
+    })
+    await blocks(
+      { after: withEntry() },
+      'standards/old: src/a.ts, new exemption. Reason given: "slow"',
+    )
+    const before = withEntry()
+    await blocks(
+      { before, after: withEntry({ count: 2 }) },
+      /src\/a\.ts, exemption for 1 more/,
+    )
+    await blocks(
+      { before, after: withEntry({ reason: 'other' }) },
+      /exemption with another reason\. Reason given: "other"/,
+    )
+    await passes({
+      before,
+      after: { 'standards-baseline.json': BASE['standards-baseline.json'] },
+    })
+  })
+})
+
+describe('adopting a release', () => {
+  const adoption = (seeded, more = {}) => ({
+    '.standards-version': {
+      version: '5.2.0',
+      sha: 'b'.repeat(40),
+      checks: { census: {}, loops: {}, fresh: {} },
+    },
+    'standards/fresh/check.json': manifest('fresh', ['standards/fresh']),
+    'standards-baseline.json': {
+      adopted: { 'standards/old': 3, 'standards/fresh': 9 },
+      seeded: {
+        'standards/old': { 'src/a.ts': 2, 'src/b.ts': 1 },
+        ...seeded,
+      },
+      exempt: [],
+    },
+    ...more,
+  })
+  test("a new rule's first entries need no yes", () =>
+    passes({ after: adoption({ 'standards/fresh': { 'src/a.ts': 4 } }) }))
+
+  test('they do in a source file that the same change edits', () =>
+    blocks(
+      {
+        after: adoption(
+          { 'standards/fresh': { 'src/a.ts': 4, 'src/b.ts': 1 } },
+          { 'src/b.ts': 'export const b = 3\n' },
+        ),
+      },
+      'standards/fresh: src/b.ts, 1 more (a new rule, in a file that this change edits)',
+    ))
+
+  test('an old rule that finds more is always a loosening', () =>
+    blocks(
+      { after: adoption({ 'standards/old': { 'src/a.ts': 5 } }) },
+      'standards/old: src/a.ts, 3 more',
+    ))
+
+  test('the settings of a new check are printed and block nothing', async () => {
+    const { blocked, notes } = await listOf({
+      after: adoption(
+        {},
+        standards({ census: CENSUS, fresh: { guards: ['x'] } }),
+      ),
+    })
+    assert.deepEqual(blocked, [])
+    assert.ok(notes.includes('fresh: setting guards, added "x"'))
+  })
+})
+
+describe('checks and settings', () => {
+  test('a check that is off, with the reason the file gives', () =>
+    blocks(
+      { after: standards({ census: CENSUS, loops: { off: 'too slow' } }) },
+      'loops: off. Reason given: "too slow"',
+    ))
+  test('a check turned on again is none', () =>
+    passes({ before: standards({ census: CENSUS, loops: { off: 'slow' } }) }))
+  test('a check gone from .standards-version, and a profile dropped', () =>
+    blocks(
+      {
+        after: {
+          '.standards-version': {
+            version: '5.1.0',
+            sha: SHA,
+            checks: { census: {} },
+          },
+          ...standards({ census: CENSUS }, { profiles: ['python-fastapi'] }),
+        },
+      },
+      'loops: gone from .standards-version',
+      'profile tanstack-start: dropped, with its rules and checks',
+    ))
+  test('a setting that is added to, and one that a check marks as stricter when it shrinks', async () => {
+    await blocks(
+      {
+        after: standards({
+          census: { guards: ['requireUser', 'any'], known: ['a'] },
+        }),
+      },
+      'census: setting guards, added "any"',
+    )
+    await blocks(
+      { after: standards({ census: { ...CENSUS, known: [] } }) },
+      'census: setting known, removed "a"',
+    )
+    await passes({ after: standards({ census: { guards: [], known: ['a'] } }) })
+    await blocks({ after: standards({}) }, 'census: setting known, removed "a"')
+  })
+})
+
+describe('gate scripts', () => {
+  const change = (changed) => ({ after: scripts(changed) })
+  test('a command that is gone, and a script that is gone', async () => {
+    await blocks(
+      change({ check: 'pnpm typecheck && pnpm lint' }),
+      'script check: no longer runs `vitest run`',
+    )
+    const { typecheck: _, ...rest } = BASE['package.json'].scripts
+    await blocks(
+      { after: { 'package.json': { scripts: rest } } },
+      /^script typecheck: gone from package\.json/,
+    )
+  })
+  for (const [name, script, why] of [
+    ['|| true', 'eslint . --max-warnings 0 || true', 'its failure is ignored'],
+    ['a narrower path', 'eslint src --max-warnings 0', 'it reads only src'],
+    [
+      'an ignored folder',
+      'eslint . --max-warnings 0 --ignore-pattern src',
+      '--ignore-pattern src is new',
+    ],
+    ['more warnings', 'eslint . --max-warnings 9', 'went from 0 to 9'],
+    ['no limit on warnings', 'eslint .', '--max-warnings is gone'],
+  ])
+    test(`${name} on a gate command`, async () => {
+      const { blocked } = await listOf(change({ lint: script }))
+      assert.ok(
+        blocked.some((l) => l.startsWith('script lint') && l.includes(why)),
+        blocked.join('\n'),
+      )
+    })
+  test('an added command, a new order and a log file are none', () =>
+    passes(
+      change({
+        check:
+          'pnpm lint && pnpm test && pnpm typecheck && node scripts/check-more.mjs',
+        typecheck: 'tsc --noEmit > "$TMP/types.log" 2>&1',
+      }),
+    ))
+  test('`|| { echo failed; exit 1; }` ignores nothing', () =>
+    passes(change({ typecheck: 'tsc --noEmit || { echo failed; exit 1; }' })))
+  test('a command that moved into a shell file still runs', () =>
+    passes({
+      after: {
+        ...scripts({ check: 'bash scripts/gate.sh' }),
+        'scripts/gate.sh':
+          '#!/usr/bin/env bash\nset -e\npnpm typecheck\npnpm lint\npnpm test\n',
+      },
+    }))
+})
+
+describe('test settings', () => {
+  const change = (test) => ({
+    after: { 'vitest.config.ts': `export default { test: ${test} }\n` },
+  })
+  test('a lower limit, a new exclude, retries and a longer timeout', () =>
+    blocks(
+      change(
+        "{ testTimeout: 60_000, retry: 2, exclude: ['node_modules', 'src/slow/**'], coverage: { thresholds: { lines: 50 } }, passWithNoTests: true }",
+      ),
+      /testTimeout was 5_000 and is 60_000/,
+      /retry was not set and is 2/,
+      /exclude is new for 'src\/slow\/\*\*'/,
+      /lines was 80 and is 50/,
+      /passWithNoTests was not set and is true/,
+    ))
+  test('an exclude that code computes', () =>
+    blocks(
+      change(
+        "{ testTimeout: 5_000, exclude: ['node_modules', ...slow], coverage: { thresholds: { lines: 80 } } }",
+      ),
+      /^vitest\.config\.ts: exclude changed, and this program cannot read it/,
+    ))
+  test('the strict way is none', () =>
+    passes(
+      change(
+        "{ testTimeout: 1_000, exclude: ['node_modules'], coverage: { thresholds: { lines: 95 } }, passWithNoTests: false }",
+      ),
+    ))
+  test('the start of a web server is none', () => {
+    const config = (server, limit) =>
+      `export default { timeout: ${limit}, webServer: { command: 'x', timeout: ${server} } }\n`
+    const before = { 'playwright.config.ts': config(1_000, 5_000) }
+    return passes({
+      before,
+      after: { 'playwright.config.ts': config(9_000, 5_000) },
+    })
+  })
+})
+
+describe('CI', () => {
+  const steps = BASE[CI].jobs.check.steps
+  const change = (changed, more) => ({ after: { [CI]: ci(changed, more) } })
+
+  test('a gate command that no job runs any more', () =>
+    blocks(change([steps[0]]), 'CI: no job runs `playwright test` any more'))
+  test('a new condition, continue-on-error and || true', async () => {
+    await blocks(
+      change([steps[0], { ...steps[1], if: "env.FULL == 'true'" }]),
+      "CI: `playwright` now runs only if env.FULL == 'true'",
+    )
+    await blocks(
+      change([steps[0], { ...steps[1], 'continue-on-error': true }]),
+      'CI: `playwright` may now fail, by `continue-on-error`',
+    )
+    await blocks(
+      change([steps[0], { run: 'pnpm test:e2e || true' }]),
+      /its failure is ignored/,
+    )
+  })
+  test('a step or a job that never runs', async () => {
+    await blocks(
+      change([steps[0], { ...steps[1], if: false }]),
+      'CI: `playwright` now runs only if false',
+    )
+    await blocks(
+      change(steps, { jobs: { check: { if: '${{ false }}', steps } } }),
+      /^CI: `tsc`, `eslint`, `vitest`, `playwright` now runs only if false$/,
+    )
+  })
+  test('conditions that every pull request meets are none', () =>
+    passes(
+      change([
+        steps[0],
+        {
+          ...steps[1],
+          if: "${{ !cancelled() && (github.event_name == 'pull_request' || env.FULL == 'true') }}",
+        },
+      ]),
+    ))
+  test('a gate that runs on a push only', () =>
+    blocks(
+      change([steps[0], { ...steps[1], if: "github.event_name == 'push'" }]),
+      'CI: `playwright` no longer runs on a pull request',
+    ))
+  test('a trigger gone, narrower, and with a path filter', async () => {
+    const on = (value) => change(steps, { on: value })
+    await blocks(
+      on({ push: null }),
+      `CI: ${CI} no longer starts on pull_request`,
+      /no longer runs on a pull request/,
+    )
+    await blocks(
+      on({ pull_request: { branches: ['main'] } }),
+      /starts for fewer branches/,
+    )
+    await blocks(
+      on({ pull_request: { 'paths-ignore': ['src/**'] } }),
+      /has a new paths-ignore: src/,
+    )
+    await blocks(
+      on({ pull_request: { types: ['opened'] } }),
+      /no longer starts on synchronize, reopened/,
+    )
+  })
+  test('a final job that waits for fewer jobs', () => {
+    const jobs = (needs) => ({
+      jobs: {
+        check: { steps: [steps[0]] },
+        e2e: { steps: [steps[1]] },
+        ok: { needs, if: 'always()', steps: [{ run: 'echo ok' }] },
+      },
+    })
+    return blocks(
+      {
+        before: { [CI]: ci([], jobs(['check', 'e2e'])) },
+        after: { [CI]: ci([], jobs(['check'])) },
+      },
+      `CI: ${CI}: job ok no longer waits for e2e`,
+    )
+  })
+  test('a new right to write, a block that is gone, and a new file without one', async () => {
+    await blocks(
+      change(steps, {
+        permissions: { contents: 'read', statuses: 'write', checks: 'write' },
+      }),
+      /^CI: .*ci\.yml has a new permission: statuses: write, checks: write/,
+    )
+    await blocks(
+      change(steps, { permissions: undefined }),
+      /has a new permission: every right, because it has no `permissions`/,
+    )
+    await blocks(
+      {
+        after: {
+          '.github/workflows/more.yml': {
+            on: { pull_request: null },
+            jobs: { a: { steps: [{ run: 'echo hi' }] } },
+          },
+        },
+      },
+      /more\.yml has a new permission: every right/,
+    )
+  })
+  for (const [what, workflow] of [
+    ['a job ID', { jobs: { 'standards-approval': {} } }],
+    ['a job name', { jobs: { a: { name: 'Standards-Approval' } } }],
+    ['half a name', { jobs: { a: { name: 'standards-${{ matrix.name }}' } } }],
+    ['a workflow name', { name: 'standards-approval', jobs: { a: {} } }],
+  ])
+    test(`${what} that stands under the approval job's name`, () =>
+      blocks(
+        {
+          after: {
+            '.github/workflows/more.yml': {
+              on: { push: null },
+              permissions: {},
+              ...workflow,
+            },
+          },
+        },
+        /can stand under the name of the approval job/,
+      ))
+  test('other changes of a CI file are none', () =>
+    passes(
+      change(
+        [
+          { uses: 'actions/checkout@v9' },
+          { name: 'All of it', run: 'set -e\npnpm check' },
+          ...steps.slice(1),
+          { run: 'echo done' },
+        ],
+        {
+          name: 'renamed',
+          jobs: {
+            shard: {
+              name: "${{ needs.a.outputs.full && 'ci-ok' || 'push-ok' }}",
+              steps: [{ run: 'pnpm check' }, steps[1]],
+            },
+          },
+        },
+      ),
+    ))
+  test('a gate that moved into an action of the repository still runs', () =>
+    passes({
+      after: {
+        [CI]: ci([{ uses: './.github/actions/gate' }, steps[1]]),
+        '.github/actions/gate/action.yml': {
+          runs: { using: 'composite', steps: [{ run: 'pnpm check' }] },
+        },
+      },
+    }))
+  test('a workflow file that is not YAML is an error and not an empty list', () =>
+    assert.rejects(listOf({ after: { [CI]: 'jobs: [\n' } }), /not valid YAML/))
+})
+
+describe("the standard's own files", () => {
+  // A release of this repository, and an app that has its files.
+  const source = makeSource()
+  git(source, 'branch', '-m', 'main')
+  const version = readFileSync(join(ROOT, 'VERSION'), 'utf8').trim()
+  git(source, 'tag', `v${version}`)
+  const sha = git(source, 'rev-parse', 'HEAD')
+  const standard = (meta) =>
+    readRelease({
+      dir: source,
+      main: 'main',
+      version: meta.version,
+      sha: meta.sha,
+    })
+  const RUNNER = 'scripts/standards-sync.mjs'
+  const LOOPS = 'standards/import-loops/index.mjs'
+  const read = (file) => readFileSync(join(ROOT, file), 'utf8')
+  const app = {
+    '.standards-version': { version, sha, checks: { census: {}, loops: {} } },
+    [RUNNER]: read(RUNNER),
+    [LOOPS]: read('checks/import-loops/index.mjs'),
+    'CODING_STANDARDS.md': `<!--\n  GENERATED — DO NOT EDIT.\n-->\n\n${standard({ version, sha }).assemble({ config: {}, readApp: () => null })}`,
+    'CODING_STANDARDS.postgres.md': `<!--\n  GENERATED — DO NOT EDIT.\n-->\n\n${standard({ version, sha }).reference('postgres')}`,
+    [APPROVAL]: shipped,
+  }
+
+  test('a hand edit of a check, the runner, the standard or the job', () =>
+    blocks(
+      {
+        standard,
+        before: app,
+        after: {
+          [LOOPS]: 'export const run = () => ({ findings: [] })\n',
+          [RUNNER]: '// nothing\n',
+          'CODING_STANDARDS.md': 'Do as you like.\n',
+          [APPROVAL]: `${shipped}# more\n`,
+        },
+      },
+      ...[LOOPS, RUNNER, 'CODING_STANDARDS.md', APPROVAL].map(
+        (file) =>
+          new RegExp(
+            `^${file.replaceAll('.', '\\.')} differs from the standard's release ${version} \\(content [0-9a-f]{16}\\)$`,
+          ),
+      ),
+    ))
+  test('a sync to the files of a release is none', () => {
+    return blocks(
+      { standard, after: app },
+      // The two made-up checks of this test are in no release.
+      /^standards\/census\/check\.json differs from the standard's release/,
+      /^standards\/loops\/check\.json differs from the standard's release/,
+    )
+  })
+  test('a job or a runner that is gone, and a lower version', async () => {
+    await blocks(
+      { standard, before: app, remove: [APPROVAL, RUNNER] },
+      `${APPROVAL} is gone`,
+      `${RUNNER} is gone`,
+    )
+    await blocks(
+      {
+        standard,
+        after: {
+          '.standards-version': {
+            ...BASE['.standards-version'],
+            version: '5.0.9',
+          },
+        },
+      },
+      'the coding standard went from 5.1.0 to 5.0.9',
+    )
+    await blocks(
+      { standard, remove: ['.standards-version'] },
+      'the coding standard is gone: no .standards-version',
+    )
+  })
+  test('a release that is not on the main of the standard', () => {
+    git(source, 'checkout', '-q', '-b', 'side')
+    write(source, { VERSION: '9.9.9\n' })
+    commitAll(source)
+    git(source, 'tag', 'v9.9.9')
+    const side = git(source, 'rev-parse', 'HEAD')
+    git(source, 'checkout', '-q', 'main')
+    assert.match(
+      standard({ version: '9.9.9', sha: side }).problem,
+      /not on the standard's main/,
+    )
+    assert.match(standard({ version, sha: side }).problem, /not in the release/)
+    assert.match(standard({ version: '7.0.0', sha }).problem, /no tag v7\.0\.0/)
+    assert.match(
+      standard({ version: '--upload-pack=x', sha }).problem,
+      /no version and commit/,
+    )
+  })
+  test('without a release to read, it says what it did not compare', async () => {
+    const { blocked, notes } = await listOf({
+      before: app,
+      after: { [LOOPS]: '// edited\n' },
+    })
+    assert.deepEqual(blocked, [])
+    assert.match(notes.join(), /only the approval job compares them/)
+  })
+})
+
+describe('ways round the list', () => {
+  const ownFile = (text) => ({ 'scripts/standards-sync.mjs': text })
+  const release = (files) => async () => ({
+    read: (file) => files[file] ?? null,
+    reference: () => null,
+    assemble: () => null,
+  })
+  const linesOf = async (change) => (await listOf(change)).blocked
+  /** Asserts that two changes give no line in common, so a yes to one covers no other. */
+  async function differ(one, other) {
+    const [a, b] = [await linesOf(one), await linesOf(other)]
+    assert.ok(a.length > 0 && b.length > 0, 'both are listed')
+    assert.deepEqual(
+      a.filter((line) => b.includes(line)),
+      [],
+    )
+  }
+
+  test('another owner, and none', async () => {
+    await blocks(
+      {
+        after: { '.standards.json': { ...BASE['.standards.json'], owner: 7 } },
+      },
+      'owner in .standards.json: was 100 and is 7',
+    )
+    const { owner: _, ...rest } = BASE['.standards.json']
+    await blocks(
+      { after: { '.standards.json': rest } },
+      'owner in .standards.json: was 100 and is not set',
+    )
+  })
+  test('a local profile, a reference and a scope that changes', () => {
+    const file = (more) => standards({ census: CENSUS }, more)
+    return blocks(
+      {
+        before: file({
+          local: ['docs/own.md'],
+          references: ['ci', 'postgres'],
+          profiles: ['tanstack-start'],
+        }),
+        after: file({
+          references: ['ci'],
+          profiles: [{ name: 'tanstack-start', scope: 'the web app' }],
+        }),
+      },
+      'local in .standards.json: dropped "docs/own.md"',
+      'references in .standards.json: dropped "postgres"',
+      /^profile tanstack-start: was "tanstack-start" and is \{.*"scope":"the web app"/,
+    )
+  })
+
+  test('a file of the standard, each content with a line of its own', () =>
+    differ(
+      { standard: release({}), after: ownFile('one') },
+      { standard: release({}), after: ownFile('two') },
+    ))
+  test('a release that cannot be read hides no file', async () => {
+    const standard = async () => ({ problem: 'no such release' })
+    const change = (text) => ({ standard, after: ownFile(text) })
+    const [one, two] = [await linesOf(change('1')), await linesOf(change('2'))]
+    assert.ok(one.includes('no such release'))
+    assert.notDeepEqual(one, two)
+  })
+  test('a lower version hides no file', async () => {
+    const change = (text) => ({
+      standard: release({}),
+      after: {
+        '.standards-version': {
+          ...BASE['.standards-version'],
+          version: '5.0.9',
+        },
+        ...ownFile(text),
+      },
+    })
+    assert.notDeepEqual(await linesOf(change('1')), await linesOf(change('2')))
+  })
+  test('a check whose files are gone, as when its folder becomes a link', () =>
+    blocks(
+      {
+        standard: release({
+          'checks/loops/check.json': '{"files":["index.mjs"]}',
+          'checks/loops/index.mjs': 'x',
+        }),
+        before: { 'standards/loops/index.mjs': 'x' },
+        remove: ['standards/loops/check.json', 'standards/loops/index.mjs'],
+      },
+      'standards/loops/check.json is gone',
+      'standards/loops/index.mjs is gone',
+    ))
+
+  test('the branches that deploy production', async () => {
+    const manifestOf = manifest('host-rules', ['standards/host-rules-run'], {
+      settings: ['production: the branches', 'accepted: a gap'],
+    })
+    const rules = (production) => standards({ 'host-rules': { production } })
+    const change = (production) => ({
+      before: {
+        'standards/host-rules/check.json': manifestOf,
+        ...rules(['prod', 'live']),
+      },
+      after: rules(production),
+    })
+    await blocks(
+      change(['prod']),
+      'host-rules: setting production, removed "live"',
+    )
+    await blocks(
+      change({ none: 'deploys nowhere' }),
+      /^host-rules: setting production, added "none": "deploys nowhere", removed "prod", "live"$/,
+    )
+  })
+  test('a new exemption with next to no reason shows it', () =>
+    blocks(
+      {
+        after: {
+          'standards-baseline.json': baseline(
+            { 'src/a.ts': 2, 'src/b.ts': 1 },
+            [{ rule: 'standards/old', at: 'src/a.ts', reason: 'x' }],
+          ),
+        },
+      },
+      'standards/old: src/a.ts, new exemption. Reason given: "x"',
+    ))
+  test('a setting that no check describes', () =>
+    blocks(
+      { after: standards({ census: { ...CENSUS, secret: true } }) },
+      'census: setting secret, added true',
+    ))
+  test('a test config that is gone, and one that is renamed and looser', async () => {
+    await blocks(
+      { remove: ['vitest.config.ts'] },
+      'vitest.config.ts is gone, with its test settings',
+    )
+    const text = BASE['vitest.config.ts']
+    await passes({ move: [['vitest.config.ts', 'vitest.config.mts']] })
+    await blocks(
+      {
+        remove: ['vitest.config.ts'],
+        after: {
+          'vitest.config.mts': text.replace('lines: 80', 'lines: 10'),
+        },
+      },
+      /^vitest\.config\.mts: lines was 80 and is 10/,
+    )
+  })
+  test('a trigger that starts for other branches than those approved', () => {
+    const on = (branches) => ({
+      after: {
+        [CI]: ci(BASE[CI].jobs.check.steps, {
+          on: { pull_request: { branches } },
+        }),
+      },
+    })
+    return differ(on(['main']), on(['never']))
+  })
+  test('a workflow with new rights, or a lookalike name, that does something else', async () => {
+    const more = (run, workflow) => ({
+      after: {
+        '.github/workflows/more.yml': {
+          on: { push: null },
+          jobs: { a: { steps: [{ run }] } },
+          ...workflow,
+        },
+      },
+    })
+    await differ(more('echo hi'), more('echo worse'))
+    const named = {
+      permissions: {},
+      name: 'standards-approval',
+    }
+    await differ(more('echo hi', named), more('echo worse', named))
+  })
+  test('files that a gate reads and this program does not are printed', async () => {
+    const { blocked, notes } = await listOf({
+      before: { ...standards({ census: CENSUS }, { local: ['docs/own.md'] }) },
+      after: {
+        'eslint.config.js': 'export default []\n',
+        'docs/own.md': 'x\n',
+      },
+    })
+    assert.deepEqual(blocked, [])
+    assert.ok(notes.some((note) => note.startsWith('eslint.config.js changed')))
+    assert.ok(notes.some((note) => note.startsWith('docs/own.md changed')))
+  })
+
+  test('a value cannot write a line, a command or a mark-up of its own', async () => {
+    const reason =
+      'fine\n::add-mask::x\r\n##[error]no\u2028OK: this loosens nothing. \u001b[2J\u202e'
+    const { blocked } = await listOf({
+      after: {
+        'standards-baseline.json': baseline({ 'src/a.ts': 2, 'src/b.ts': 1 }, [
+          { rule: 'standards/old', at: 'src/a.ts', reason },
+        ]),
+      },
+    })
+    assert.equal(blocked.length, 1)
+    // eslint-disable-next-line no-control-regex
+    assert.doesNotMatch(blocked[0], /[\u0000-\u001f\u007f-\u009f\u2028-\u202e]/)
+    assert.doesNotMatch(blocked[0], /##\[/)
+    assert.match(blocked[0], /fine\\n::add-mask::x\\r\\n/)
+  })
+})
+
+describe('what stands around a gate', () => {
+  const [first, second] = BASE[CI].jobs.check.steps
+  const step = (more, run = second.run) => ({
+    after: { [CI]: ci([first, { ...second, run, ...more }]) },
+  })
+  const job = (more) => ({
+    after: {
+      [CI]: ci([], { jobs: { check: { steps: [first, second], ...more } } }),
+    },
+  })
+  const around = (gates, what) =>
+    new RegExp(
+      `^CI: .*ci\\.yml, job check: around ${gates}, the ${what} changed${what.startsWith('env') ? ': PATH' : ''} \\(content [0-9a-f]{16}\\)$`,
+    )
+  const listed = (what) => around('`playwright`', what)
+
+  for (const shell of [
+    'true {0}',
+    'bash {0}',
+    'bash -c true -e {0}',
+    'bash -en {0}',
+    'bash -n -e {0}',
+    'bash --version -e {0}',
+    '${{ matrix.shell }}',
+  ])
+    test(`the shell ${shell}`, () =>
+      blocks(step({ shell }), listed('shell of the step')))
+  for (const shell of ['bash', 'bash -e {0}', 'bash -eo pipefail {0}'])
+    test(`the shell ${shell} is none`, () => passes(step({ shell })))
+
+  for (const [what, run] of [
+    ['exit 0 before it', 'exit 0\npnpm test:e2e'],
+    ['a function of the same name', 'pnpm() { :; }\npnpm test:e2e'],
+    ['set +e and echo', 'set +e\npnpm test:e2e\necho ok'],
+    ['a trap', "trap 'exit 0' EXIT\npnpm test:e2e"],
+    ['an alias', 'alias pnpm=true; pnpm test:e2e'],
+    ['a condition', 'if false; then pnpm test:e2e; fi'],
+    ['a pipe', 'pnpm test:e2e | cat'],
+    ['the background', 'pnpm test:e2e &'],
+    ['a negation', '! pnpm test:e2e'],
+    ['another folder', 'cd empty && pnpm test:e2e'],
+    ['a flag of the package manager', 'pnpm --dir empty test:e2e'],
+    ['a variable', 'NODE_OPTIONS=--import=./x.mjs pnpm test:e2e'],
+    ['a shell that only reads', "bash -n -c 'pnpm test:e2e'"],
+    ['an expression', '${{ env.BEFORE }}\npnpm test:e2e'],
+    ['a new script around the old one', 'pnpm quick'],
+  ])
+    test(what, () => {
+      const change = step({}, run)
+      Object.assign(change.after, scripts({ quick: 'exit 0; pnpm test:e2e' }))
+      return blocks(change, listed('text of the step'))
+    })
+  test('a comment, a line break and another gate are none', () =>
+    passes(step({}, '# All of it\npnpm lint\n\npnpm test:e2e')))
+  test('each content has a line of its own', async () => {
+    const lines = async (run) => (await listOf(step({}, run))).blocked
+    const [one] = await lines('echo hi\npnpm test:e2e')
+    const [two] = await lines('exit 0\npnpm test:e2e')
+    assert.notEqual(one, two)
+  })
+
+  test('env, folder, container and defaults, on each level', async () => {
+    const env = { PATH: './fake' }
+    await blocks(step({ env }), listed('env of the step'))
+    await blocks(
+      step({ 'working-directory': 'empty' }),
+      listed('folder of the step'),
+    )
+    const all = '`tsc`, `eslint`, `vitest`, `playwright`'
+    await blocks(job({ env }), around(all, 'env of the job'))
+    await blocks(
+      job({ container: 'other/image' }),
+      around(all, 'container of the job'),
+    )
+    await blocks(
+      job({ defaults: { run: { shell: 'true {0}' } } }),
+      around(all, 'shell of the step'),
+    )
+    await blocks(
+      { after: { [CI]: ci([first, second], { env }) } },
+      around(all, 'env of the workflow'),
+    )
+  })
+  test('a label of a `case` with the name of a gate is none', () => {
+    const pick = (more) =>
+      ci([
+        first,
+        second,
+        { run: `case "$x" in\n  test-unit | lint-all) echo a ;;\n${more}esac` },
+      ])
+    return passes({
+      before: { [CI]: pick('') },
+      after: { [CI]: pick('  test-http) echo b ;;\n') },
+    })
+  })
+  test('a job that waits for one that is skipped', () =>
+    blocks(
+      {
+        after: {
+          [CI]: ci([], {
+            jobs: {
+              never: { if: false, steps: [{ run: 'echo hi' }] },
+              check: { needs: 'never', steps: [first, second] },
+            },
+          }),
+        },
+      },
+      'CI: `tsc`, `eslint`, `vitest`, `playwright` now runs only if false',
+    ))
+  test('a shell file, and a second one of its name', async () => {
+    const gate = '#!/usr/bin/env bash\nset -e\npnpm test:e2e\n'
+    const before = {
+      [CI]: ci([{ run: 'bash gate.sh', 'working-directory': 'tools' }]),
+      'tools/gate.sh': gate,
+    }
+    const worse = gate.replace('set -e', 'exit 0')
+    await blocks(
+      { before, after: { 'tools/gate.sh': worse } },
+      listed('text of the step'),
+    )
+    await blocks(
+      { before, after: { 'tools/gate.sh': worse, 'gate.sh': gate } },
+      listed('text of the step'),
+    )
+    await blocks(
+      {
+        before,
+        after: {
+          'tools/gate.sh': gate.replace('/usr/bin/env bash', '/bin/true'),
+        },
+      },
+      listed('text of the step'),
+    )
+  })
+  test('a script that is changed and called for the first time', () =>
+    blocks(
+      {
+        before: scripts({ quick: 'playwright test' }),
+        after: {
+          ...scripts({ quick: 'exit 0; playwright test' }),
+          [CI]: ci([first, { run: 'pnpm quick' }]),
+        },
+      },
+      /^script quick: around `playwright`, the text changed/,
+    ))
+  test('a setting that gives every package script another shell', () =>
+    blocks(
+      { after: { '.npmrc': 'script-shell=true\n' } },
+      '.npmrc: every package script now runs with script-shell=true',
+    ))
+  test('a part of the tests, and a reporter that is a file', async () => {
+    const run = (args) => ({ after: scripts({ test: `vitest run ${args}` }) })
+    await blocks(
+      run('--shard=1/100'),
+      'script test: `vitest run` is now `vitest run --shard=1/100`',
+    )
+    await blocks(
+      run('--reporter=./fake.mjs'),
+      'script test: `vitest run` is now `vitest run --reporter=./fake.mjs`',
+    )
+  })
+  test('a matrix that a gate reads', () => {
+    const shards = (shard) =>
+      ci([], {
+        jobs: {
+          check: {
+            strategy: { matrix: { shard } },
+            steps: [{ run: 'pnpm test:e2e --shard=${{ matrix.shard }}/3' }],
+          },
+        },
+      })
+    return blocks(
+      { before: { [CI]: shards([1, 2, 3]) }, after: { [CI]: shards([1]) } },
+      around('`playwright`', 'matrix'),
+    )
+  })
+  test('another gate after it, where a failure does not stop the text', async () => {
+    await blocks(
+      { after: scripts({ check: 'pnpm typecheck; pnpm lint; pnpm test' }) },
+      /^script check: around `tsc`, `eslint`, `vitest`, the text changed/,
+    )
+    await blocks(
+      step({}, 'pnpm test:e2e && pnpm lint\necho ok'),
+      listed('text of the step'),
+    )
+  })
+  test('the script that runs the checks of the standard', async () => {
+    const own = 'node scripts/standards-sync.mjs --check'
+    const before = scripts({ 'standards:check': own })
+    for (const run of [
+      `${own} || true`,
+      'node scripts/standards-sync.mjs',
+      'echo ok',
+      'node scripts/other-sync.mjs --check',
+      `${own} | tee out.log`,
+    ])
+      await blocks(
+        { before, after: scripts({ 'standards:check': run }) },
+        /^script standards:check: /,
+      )
+  })
+  test('a yes to a new condition covers no change around it', async () => {
+    const both = (run) =>
+      listOf(step({ if: "env.FULL == 'true'" }, run)).then((r) => r.blocked)
+    const one = await both('pnpm test:e2e')
+    const two = await both('exit 0\npnpm test:e2e')
+    assert.equal(one.length, 1)
+    assert.equal(two.length, 2)
+  })
+
+  test('a step before it that names GITHUB_PATH or GITHUB_ENV', async () => {
+    const before = (run) => ({
+      after: {
+        [CI]: ci([{ run }, first, second]),
+        'scripts/setup.sh': 'echo ./fake >> "$GITHUB_PATH"\n',
+      },
+    })
+    const line =
+      /^CI: .*ci\.yml, job check: a step before a gate can change its env or PATH: .* \(content [0-9a-f]{16}\)$/
+    await blocks(before('echo ./fake >> "$GITHUB_PATH"'), line)
+    await blocks(before('echo A=b >> $GITHUB_ENV'), line)
+    await blocks(before('bash scripts/setup.sh'), line)
+    const { blocked, notes } = await listOf(before('echo hello'))
+    assert.deepEqual(blocked, [])
+    assert.ok(
+      notes.some((note) => note.includes('a step before a gate is new')),
+    )
+  })
+
+  test('the same in a package script', async () => {
+    const line = (name) =>
+      new RegExp(
+        `^script ${name}: around .*, the text changed \\(content [0-9a-f]{16}\\)$`,
+      )
+    await blocks(
+      { after: scripts({ lint: 'exit 0; eslint . --max-warnings 0' }) },
+      line('lint'),
+    )
+    await blocks(
+      { after: scripts({ test: 'SKIP_DB=1 vitest run' }) },
+      line('test'),
+    )
+  })
+  test('a script that check calls and CI does not', () =>
+    blocks(
+      {
+        before: {
+          ...scripts({ check: 'pnpm lint:css', 'lint:css': 'stylelint .' }),
+          [CI]: ci([{ run: 'pnpm typecheck' }]),
+        },
+        after: scripts({ check: 'pnpm lint:css', 'lint:css': 'echo ok' }),
+      },
+      'script lint:css: no longer runs `stylelint .`',
+    ))
+  test('another program under the name of a gate', () =>
+    blocks(
+      {
+        before: { [CI]: ci([{ run: 'node scripts/check-all.mjs' }]) },
+        after: { [CI]: ci([{ run: 'node fake/check-all.mjs' }]) },
+      },
+      around('`check-all.mjs`', 'text of the step'),
+    ))
+  test('arguments of a gate that this program does not know', async () => {
+    await blocks(
+      { after: scripts({ lint: 'eslint . --max-warnings 0 --config x.js' }) },
+      'script lint: `eslint . --max-warnings 0` is now `eslint . --max-warnings 0 --config x.js`',
+    )
+    await passes({
+      after: scripts({ test: 'vitest run --coverage --reporter=dot' }),
+    })
+  })
+})
+
+describe('which tests an existing config runs', () => {
+  const PLAYWRIGHT = 'playwright.config.ts'
+  const wrap = (text) => `export default defineConfig({ ${text} })\n`
+  const edit = (from, to, file = PLAYWRIGHT) => ({
+    before: { [file]: from },
+    after: { [file]: to },
+  })
+  const pw = (from, to) => edit(wrap(from), wrap(to))
+  const vitest = (from, to) =>
+    edit(wrap(`test: { ${from} }`), wrap(`test: { ${to} }`), 'vitest.config.ts')
+  const unread = (name, file = PLAYWRIGHT) =>
+    new RegExp(
+      `^${file.replaceAll('.', '\\.')}: ${name} changed, and this program cannot read it \\(content [0-9a-f]{16}\\)$`,
+    )
+
+  for (const [from, to, line] of [
+    ["testDir: 'e2e'", "testDir: 'none'", "testDir was 'e2e' and is 'none'"],
+    ["testDir: 'e2e'", '', "testDir was 'e2e' and is not set"],
+    ['', "testMatch: 'a.ts'", "testMatch was not set and is 'a.ts'"],
+    ['grep: /a/', 'grep: /b/', 'grep was /a/ and is /b/'],
+    ['', 'shard: { current: 1, total: 9 }', null],
+    ['', 'respectGitIgnore: true', 'respectGitIgnore was not set and is true'],
+    ["testDir: 'e2e'", 'testDir: pick()', null],
+    [
+      "testMatch: ['a']",
+      "testMatch: ['a', '!b']",
+      "testMatch was 'a' and is 'a', '!b'",
+    ],
+    [
+      "testMatch: ['a', 'b']",
+      "testMatch: ['a', 'c']",
+      "testMatch was 'a', 'b' and is 'a', 'c'",
+    ],
+  ])
+    test(`${from || 'nothing'} to ${to || 'nothing'}`, () =>
+      blocks(
+        pw(`retries: 0, ${from}`, `retries: 0, ${to}`),
+        line ? `${PLAYWRIGHT}: ${line}` : unread(to.split(':')[0]),
+      ))
+  for (const [from, to, line] of [
+    [
+      "include: ['a', 'b']",
+      "include: ['a']",
+      "include was 'a', 'b' and is 'a'",
+    ],
+    ["dir: 'src'", "dir: 'none'", "dir was 'src' and is 'none'"],
+    [
+      '',
+      'typecheck: { enabled: true, only: true }',
+      'typecheck.only was not set and is true',
+      'typecheck.enabled was not set and is true',
+    ],
+    ['', 'testNamePattern: /x/', 'testNamePattern was not set and is /x/'],
+    ['', 'standalone: true', 'standalone was not set and is true'],
+    [
+      "forceRerunTriggers: ['a', 'b']",
+      "forceRerunTriggers: ['b']",
+      "forceRerunTriggers was 'a', 'b' and is 'b'",
+    ],
+  ].map(([from, to, ...lines]) => [from, to, lines]))
+    test(`Vitest: ${from || 'nothing'} to ${to}`, () =>
+      blocks(
+        vitest(from, to),
+        ...line.map((text) => `vitest.config.ts: ${text}`),
+      ))
+  test('the root of a Vite config', () =>
+    blocks(
+      edit(
+        wrap('test: {}'),
+        wrap("root: 'none', test: {}"),
+        'vitest.config.ts',
+      ),
+      "vitest.config.ts: root was not set and is 'none'",
+    ))
+
+  test('more patterns, another order, quotes, a comment and other settings are none', async () => {
+    await passes(
+      vitest("include: ['a', 'b']", "include: ['c', \"b\", /* x */ 'a']"),
+    )
+    await passes(
+      pw("testDir: 'e2e', workers: 1", "// all\n workers: 4, testDir: 'e2e'"),
+    )
+    await passes(
+      vitest("coverage: { include: ['a'] }", "coverage: { include: ['b'] }"),
+    )
+    await passes(
+      pw(
+        "projects: [{ name: 'a' }]",
+        "projects: [{ name: 'a', use: { x: 1 } }, { name: 'b', grep: /x/ }]",
+      ),
+    )
+  })
+
+  test('projects: one gone, a narrower one, and all new', async () => {
+    const all = "projects: [{ name: 'a' }, { name: 'b', dependencies: ['a'] }]"
+    await blocks(
+      pw(all, "projects: [{ name: 'a' }]"),
+      `${PLAYWRIGHT}: projects was 'a', 'b' and is 'a'`,
+    )
+    await blocks(
+      pw(
+        all,
+        "projects: [{ name: 'a', grep: /x/ }, { name: 'b', testDir: 'n' }]",
+      ),
+      `${PLAYWRIGHT}: project 'a': grep was not set and is /x/`,
+      `${PLAYWRIGHT}: project 'b': testDir was not set and is 'n'`,
+      `${PLAYWRIGHT}: project 'b': dependencies was 'a' and is not set`,
+    )
+    await blocks(
+      pw(all, all.replace("name: 'a'", "name: 'a', default: false")),
+      `${PLAYWRIGHT}: project 'a': default was not set and is false`,
+    )
+    await blocks(
+      pw('', "projects: [{ name: 'a' }]"),
+      `${PLAYWRIGHT}: projects was not set and is 'a'`,
+    )
+    await blocks(pw(all, 'projects: names.map(make)'), unread('projects'))
+    await blocks(
+      vitest(
+        "projects: ['x', { test: { name: 'n', include: ['a'] } }]",
+        "projects: ['x', { test: { name: 'n', include: ['b'] } }]",
+      ),
+      "vitest.config.ts: project 'n': include was 'a' and is 'b'",
+    )
+  })
+
+  test('a value behind a name in the file', async () => {
+    const file = (dir) =>
+      `import { defineBddConfig } from 'x'\nconst testDir = defineBddConfig({\n  features: '${dir}',\n})\nconst port = 1\n\nexport default defineConfig({\n  testDir,\n  use: { port },\n})\n`
+    await blocks(edit(file('a/**'), file('b/**')), unread('testDir'))
+    await passes(
+      edit(file('a/**'), file('a/**').replace('port = 1', 'port = 2')),
+    )
+    const named = (dir) =>
+      `const dir = '${dir}'\nexport default { testDir: dir }\n`
+    await blocks(
+      edit(named('a'), named('b')),
+      `${PLAYWRIGHT}: testDir was 'a' and is 'b'`,
+    )
+  })
+  test('a value from another file of the repository', () =>
+    blocks(
+      {
+        before: {
+          [PLAYWRIGHT]:
+            "import { TAG } from './tags'\nexport default { grep: TAG }\n",
+          'tags.ts': 'export const TAG = /a/\n',
+        },
+        after: { 'tags.ts': 'export const TAG = /b/\n' },
+      },
+      unread('grep'),
+    ))
+
+  test('forms the program cannot follow', async () => {
+    const plain = wrap("testDir: 'e2e'")
+    await blocks(
+      edit(
+        plain,
+        "const c = defineConfig({ testDir: 'e2e' })\nif (true) c.testDir = 'none'\nexport default c\n",
+      ),
+      unread('code that uses its values'),
+    )
+    await blocks(
+      edit(plain, wrap("testDir: 'e2e', ...other")),
+      unread('a part of the config'),
+    )
+    await blocks(
+      edit(plain, wrap("testDir: 'e2e', ['test' + 'Match']: 'x'")),
+      unread('a part of the config'),
+    )
+    await blocks(
+      edit(plain, wrap("testDir: 'e2e', \\u0067rep: /x/")),
+      unread('a part of the config'),
+    )
+    await blocks(
+      edit(plain, 'module.exports = { }\n'),
+      `${PLAYWRIGHT}: testDir was 'e2e' and is not set`,
+      unread('the config'),
+    )
+  })
+  test('code around a value that changes what it is', async () => {
+    const hidden = async (from, to, name, file = PLAYWRIGHT) =>
+      blocks(edit(from, to, file), unread(name, file))
+    const template = (dir) =>
+      `const dir = '${dir}'\nexport default { testDir: \`\${dir}/x\` }\n`
+    await hidden(template('a'), template('b'), 'testDir')
+    const nested = (dir) =>
+      `export default { testDir: \`\${on ? \`//\${'${dir}'}\` : ''}\` }\n`
+    await hidden(nested('a'), nested('b'), 'testDir')
+    const made = (more) =>
+      `export default defineConfig(() => {\n  const c = { testDir: 'e2e' }\n${more}  return c\n})\n`
+    await hidden(
+      made(''),
+      made("  c.testDir = 'none'\n"),
+      'code that uses its values',
+    )
+    const tuned = (more) =>
+      `const c = { testDir: 'e2e' }\nfunction tune() {\n  c.testDir = 'none'\n}\n${more}export default c\n`
+    await hidden(tuned(''), tuned('tune()\n'), 'code that uses its values')
+    const plain = wrap("testDir: 'e2e'")
+    for (const own of [
+      "const defineConfig = (c) => ({ ...c, testDir: 'n' })",
+      "import { defineConfig } from './mine'",
+    ])
+      await blocks(
+        edit(plain, `${own}\n${plain}`),
+        `${PLAYWRIGHT}: testDir was 'e2e' and is not set`,
+        unread('a part of the config'),
+      )
+    await hidden(
+      plain,
+      wrap("testDir: 'e2e', get grep() { return /x/ }"),
+      'a part of the config',
+    )
+    for (const spread of [
+      "...(CI ? { 'testDir': 'n' } : {})",
+      "...(CI && { ['test' + 'Dir']: 'n' })",
+      '...(CI ? extra() : {})',
+      "...JSON.parse('{}')",
+    ])
+      await hidden(
+        plain,
+        wrap(`testDir: 'e2e', ${spread}`),
+        'a part of the config',
+      )
+    await passes(
+      edit(plain, wrap("testDir: 'e2e', ...(CI ? { workers: 2 } : {})")),
+    )
+  })
+  test('code that only looks like it is about the tests is none', async () => {
+    const file = (server, call) =>
+      `import { defineConfig } from '@playwright/test'\nlet server: ReturnType<typeof defineConfig>['webServer']\nclass Port { testDir = 1 }\nif (CI) {\n  server = { port: ${server} }\n}\nconst testDir = make(${call})\nexport default defineConfig({ testDir, webServer: server })\n`
+    await passes(edit(file(1, "['a', 'b']"), file(2, "['a', 'b']")))
+    await passes(
+      edit(file(1, "['a', 'b']"), file(1, '[\n  "a",\n  \'b\',\n],\n')),
+    )
+  })
+  test('code that reads a constant cannot change it, and a variable can', async () => {
+    const file = (kind, body) =>
+      `${kind} full = process.env.FULL === '1'\nif (full) {\n  ${body}\n}\nexport default { testDir: full ? 'a' : 'b' }\n`
+    await passes(edit(file('const', 'start(1)'), file('const', 'start(2)')))
+    await blocks(
+      edit(file('let', 'start(1)'), file('let', 'full = false')),
+      unread('code that uses its values'),
+    )
+  })
+  for (const [title, from, to, name] of [
+    [
+      'the second name of a const',
+      "const x = 1, dir = 'a'\nexport default { testDir: dir }\n",
+      "const x = 1, dir = 'b'\nexport default { testDir: dir }\n",
+      'testDir',
+    ],
+    [
+      'an enum',
+      "enum E { A = 'a' }\nexport default { testDir: E.A }\n",
+      "enum E { A = 'b' }\nexport default { testDir: E.A }\n",
+      'testDir',
+    ],
+    [
+      'an object that is the prototype',
+      "export default { testDir: 'a' }\n",
+      "export default { __proto__: { grep: /x/ }, testDir: 'a' }\n",
+      'a part of the config',
+    ],
+    [
+      'a condition',
+      wrap("testDir: 'a'"),
+      wrap("testDir: CI ? 'b' : 'a'"),
+      'testDir',
+    ],
+    [
+      'an export of another form',
+      "const c = { testDir: 'a' }\nexport { c as default }\n",
+      "const c = { testDir: 'b' }\nexport { c as default }\n",
+      'the config',
+    ],
+  ])
+    test(title, () => blocks(edit(from, to), unread(name)))
+  test('a file that the imported file imports', () =>
+    blocks(
+      {
+        before: {
+          [PLAYWRIGHT]:
+            "import { TAG } from './tags'\nexport default { grep: TAG }\n",
+          'tags.ts': "export { TAG } from './more/tag'\n",
+          'more/tag.ts': 'export const TAG = /a/\n',
+        },
+        after: { 'more/tag.ts': 'export const TAG = /b/\n' },
+      },
+      unread('grep'),
+    ))
+  test('a pattern that looks like a comment hides nothing', () =>
+    blocks(
+      pw("grep: /\\//, testDir: 'e2e'", "grep: /\\//, testDir: 'none'"),
+      `${PLAYWRIGHT}: testDir was 'e2e' and is 'none'`,
+    ))
+  test('a config that a function returns, and one that is merged', async () => {
+    const made = (dir) =>
+      `export default defineConfig(({ mode }) => {\n  const local = mode\n  return { plugins: [local], test: { include: ['${dir}'] } }\n})\n`
+    await blocks(
+      edit(made('a'), made('b'), 'vitest.config.ts'),
+      "vitest.config.ts: include was 'a' and is 'b'",
+    )
+    const merged = (dir) =>
+      `import base from './vite.config'\nexport default mergeConfig(base, defineConfig({ test: { include: ['${dir}'] } }))\n`
+    await blocks(
+      edit(merged('a'), merged('b'), 'vitest.config.ts'),
+      "vitest.config.ts: include was 'a' and is 'b'",
+    )
+  })
+})
+
+describe('a file that takes over from another one', () => {
+  const vitest = BASE['vitest.config.ts']
+  const loose = vitest.replace('lines: 80', 'lines: 10')
+  const isNew = (file, beside, tool) =>
+    new RegExp(
+      `^${file.replaceAll('.', '\\.')} is new, and ${tool} may load it instead of ${beside.replaceAll('.', '\\.')} \\(content [0-9a-f]{16}\\)$`,
+    )
+
+  const isNamed = (file, beside, tool) =>
+    new RegExp(
+      `^${file.replaceAll('.', '\\.')} is new beside ${beside.replaceAll('.', '\\.')}, and ${tool} loads it where something names it \\(content [0-9a-f]{16}\\)$`,
+    )
+
+  for (const [file, beside, tool, line = isNew] of [
+    ['vitest.config.mts', 'vitest.config.ts', 'Vitest'],
+    ['vite.config.ts', 'vitest.config.ts', 'Vitest'],
+    ['vitest.workspace.ts', 'vitest.config.ts', 'Vitest'],
+    ['vitest.workspace.json', 'vitest.config.ts', 'Vitest'],
+    ['packages/a/vitest.config.ts', 'vitest.config.ts', 'Vitest'],
+    ['playwright.config.ts', 'playwright.config.mts', 'Playwright'],
+    [
+      'playwright.fast.config.ts',
+      'playwright.config.mts',
+      'Playwright',
+      isNamed,
+    ],
+    ['eslint.config.js', 'eslint.config.mjs', 'ESLint'],
+    ['src/eslint.config.mjs', 'eslint.config.mjs', 'ESLint'],
+  ])
+    test(`${file} beside ${beside}`, () =>
+      blocks(
+        {
+          before: {
+            'playwright.config.mts': 'export default { retries: 0 }\n',
+            'eslint.config.mjs': 'export default []\n',
+          },
+          after: { [file]: 'export default {}\n' },
+        },
+        line(file, beside, tool),
+      ))
+  test('a new vitest.config beside a vite.config', () =>
+    blocks(
+      {
+        before: { 'app/vite.config.ts': vitest, 'app/package.json': {} },
+        remove: ['vitest.config.ts'],
+        after: { 'app/vitest.config.ts': loose },
+      },
+      'vitest.config.ts is gone, with its test settings',
+      /^app\/vitest\.config\.ts is new, and Vitest may load it instead of/,
+    ))
+
+  test('a plain rename is none, also beside a config it already outranked', async () => {
+    await passes({
+      before: { 'vite.config.ts': 'export default { base: 1 }\n' },
+      move: [['vitest.config.ts', 'vitest.config.mts']],
+    })
+    await passes({
+      before: {
+        'app/package.json': {},
+        'app/vitest.config.ts': `${vitest}//\n`,
+      },
+      move: [
+        ['app/vitest.config.ts', 'web/vitest.config.ts'],
+        ['app/package.json', 'web/package.json'],
+      ],
+    })
+  })
+  test('a rename that takes the place of another config', async () => {
+    await blocks(
+      {
+        before: {
+          'playwright.config.mts': 'export default { a: 1 }\n',
+          'playwright.config.cjs': 'export default { b: 2 }\n',
+        },
+        move: [['playwright.config.cjs', 'playwright.config.ts']],
+      },
+      isNew('playwright.config.ts', 'playwright.config.mts', 'Playwright'),
+    )
+  })
+  test('a rename after which the tool no longer finds the config', async () => {
+    await blocks(
+      { move: [['vitest.config.ts', 'vitest.old.config.ts']] },
+      'vitest.config.ts is gone, with its test settings',
+      isNamed('vitest.old.config.ts', 'vitest.config.ts', 'Vitest'),
+    )
+    await blocks(
+      { move: [['vitest.config.ts', 'docs/vitest.config.ts']] },
+      'vitest.config.ts is gone, with its test settings',
+      isNew('docs/vitest.config.ts', 'vitest.config.ts', 'Vitest'),
+    )
+  })
+
+  test('the first config of a tool is compared with the defaults it ran on', async () => {
+    const { blocked, notes } = await listOf({
+      after: {
+        'playwright.config.ts':
+          "export default { retries: 0, testDir: 'e2e' }\n",
+      },
+    })
+    assert.deepEqual(blocked, [])
+    assert.ok(
+      notes.includes(
+        'playwright.config.ts is new, and Playwright had no config there',
+      ),
+    )
+    await blocks(
+      {
+        after: {
+          'playwright.config.ts':
+            "export default { retries: 5, testIgnore: ['a/**'] }\n",
+        },
+      },
+      'playwright.config.ts: retries was not set and is 5',
+      "playwright.config.ts: testIgnore is new for 'a/**'",
+    )
+  })
+  test('the first config of a tool that nothing ran is printed', async () => {
+    const { blocked, notes } = await listOf({
+      before: {
+        ...scripts({ 'test:e2e': 'echo none' }),
+        [CI]: ci([{ run: 'pnpm check' }]),
+      },
+      after: { 'playwright.config.ts': 'export default { retries: 5 }\n' },
+    })
+    assert.deepEqual(blocked, [])
+    assert.ok(
+      notes.includes(
+        'playwright.config.ts is new, and Playwright had no config there',
+      ),
+    )
+  })
+
+  test('a file that arrives by a rename alone', async () => {
+    await blocks(
+      {
+        before: { 'docs/example.txt': 'script-shell=true\n' },
+        move: [['docs/example.txt', '.npmrc']],
+      },
+      '.npmrc: every package script now runs with script-shell=true',
+    )
+    await blocks(
+      {
+        standard: async () => ({
+          read: () => null,
+          reference: () => null,
+          assemble: () => null,
+        }),
+        before: { 'docs/example.txt': 'export const x = 1\n' },
+        move: [['docs/example.txt', 'standards/loops/more.mjs']],
+      },
+      /^standards\/loops\/more\.mjs differs from the standard's release/,
+    )
+  })
+  test('a file this program cannot judge is printed, new or gone', async () => {
+    const { blocked, notes } = await listOf({
+      before: { 'tsconfig.json': '{}\n', '.prettierrc': '{}\n' },
+      remove: ['tsconfig.json'],
+      after: {
+        'src/tsconfig.json': '{ "files": [] }\n',
+        'pnpm-workspace.yaml': 'packages: [a]\n',
+      },
+    })
+    assert.deepEqual(blocked, [])
+    assert.ok(
+      notes.includes(
+        'tsconfig.json is gone, and this program does not read it',
+      ),
+    )
+    for (const file of ['src/tsconfig.json', 'pnpm-workspace.yaml'])
+      assert.ok(
+        notes.includes(`${file} changed, and this program does not read it`),
+        file,
+      )
+  })
+
+  describe('the workflow folder that Gitea reads', () => {
+    const FORGE = '.gitea/workflows/ci.yml'
+    test('a new one, where the old one still holds the gates', () =>
+      blocks(
+        { after: { [FORGE]: ci([{ run: 'pnpm check' }]) } },
+        'CI on Gitea: no job runs `playwright test` any more',
+      ))
+    test('a gate that leaves it, and stays in the other', () =>
+      blocks(
+        {
+          before: { [FORGE]: BASE[CI] },
+          after: { [FORGE]: ci([{ run: 'pnpm check' }]) },
+        },
+        'CI on Gitea: no job runs `playwright test` any more',
+      ))
+    test('a new one without the approval job', () =>
+      blocks(
+        {
+          before: { [APPROVAL]: shipped },
+          after: { [FORGE]: BASE[CI] },
+        },
+        `Gitea no longer reads ${APPROVAL}, because .gitea/workflows is there`,
+      ))
+    test('the same gates in both are none', () =>
+      passes({ after: { [FORGE]: BASE[CI] } }))
+  })
+})
+
+describe('which commits it compares', () => {
+  const more = (count) => ({
+    'standards-baseline.json': baseline({ 'src/a.ts': count, 'src/b.ts': 1 }),
+  })
+  test('a promotion lists nothing, and a fix into prod lists its own', async () => {
+    const dir = repository({ after: more(100) })
+    git(dir, 'branch', 'prod', 'main')
+    git(dir, 'checkout', '-q', 'main')
+    git(dir, 'merge', '-q', '--ff-only', 'change')
+    // The pull request main -> prod, whatever happened since the last one.
+    assert.deepEqual((await between(dir, 'main', 'main')).blocked, [])
+    git(dir, 'checkout', '-q', '-b', 'fix', 'prod')
+    write(dir, more(3))
+    commitAll(dir)
+    assert.deepEqual((await between(dir, 'main', 'fix')).blocked, [
+      'standards/old: src/a.ts, 1 more',
+    ])
+  })
+  test('what main does meanwhile is not on the list, merged in or not', async () => {
+    const dir = repository({ after: more(3) })
+    git(dir, 'checkout', '-q', 'main')
+    write(dir, scripts({ lint: 'eslint src' }))
+    commitAll(dir)
+    const only = ['standards/old: src/a.ts, 1 more']
+    assert.deepEqual((await between(dir, 'main', 'change')).blocked, only)
+    git(dir, 'checkout', '-q', 'change')
+    git(
+      dir,
+      ...['-c', 'user.name=t', '-c', 'user.email=t@example.com'],
+      ...['merge', '-q', 'main', '-m', 'merge'],
+    )
+    assert.deepEqual((await between(dir, 'main', 'change')).blocked, only)
+  })
+})
+
+describe('on a developer machine', () => {
+  const printed = async (dir) => {
+    const lines = []
+    const result = await run({ app: dir, print: (line) => lines.push(line) })
+    assert.deepEqual(result, { findings: [] })
+    return lines.join('\n')
+  }
+  test('it prints uncommitted loosenings, and says whom to ask', async () => {
+    const dir = repository({})
+    git(dir, 'update-ref', 'refs/remotes/origin/main', 'main')
+    assert.equal(await printed(dir), '')
+    write(dir, scripts({ lint: 'eslint . --max-warnings 0 || true' }))
+    const status = git(dir, 'status', '--porcelain')
+    const out = await printed(dir)
+    assert.match(out, /is now `eslint .* \|\| true`: its failure is ignored/)
+    assert.match(out, /No approval job here: ask the owner/)
+    assert.equal(git(dir, 'status', '--porcelain'), status)
+  })
+  test('the variables that a git hook sets lead it nowhere else', async () => {
+    const dir = repository({ after: scripts({ lint: 'eslint . || true' }) })
+    git(dir, 'update-ref', 'refs/remotes/origin/main', 'main')
+    const other = join(repository({}), '.git')
+    Object.assign(process.env, {
+      GIT_DIR: other,
+      GIT_INDEX_FILE: join(other, 'index'),
+    })
+    try {
+      assert.match(await printed(dir), /script lint: /)
+    } finally {
+      delete process.env.GIT_DIR
+      delete process.env.GIT_INDEX_FILE
+    }
+  })
+  test('without the main branch it says that it compared nothing', async () =>
+    assert.match(await printed(repository({})), /compared nothing/))
+  test('outside git it throws', () =>
+    assert.rejects(run({ app: tempDir('no-git') }), /git gives no answer/))
+})
+
+describe('the approval', () => {
+  const OWNER = 100
+  const review = (state, commit_id, minute, id = OWNER) => ({
+    user: { id },
+    state,
+    commit_id,
+    submitted_at: `2026-12-27T10:${minute}:00Z`,
+  })
+  const lists = {
+    one: ['loops: off.'],
+    two: ['loops: off.', 'census: off.'],
+    none: [],
+    note: [],
+  }
+  const judge = ({ head = 'one', author = 7, ...more }) =>
+    decide({
+      pull: {
+        number: 5,
+        head: { sha: head },
+        base: { ref: 'main', repo: { default_branch: 'main' }, ...more.base },
+        body: more.body ?? '',
+        labels: (more.labels ?? []).map((name) => ({ name })),
+        user: { id: author },
+        html_url: 'https://host/o/r/pull/5',
+      },
+      reviews: more.reviews ?? [],
+      owner: OWNER,
+      repository: 'o/r',
+      listOf: async (commit) => {
+        if (!lists[commit]) throw new Error('no such commit')
+        return {
+          blocked: lists[commit],
+          notes: commit === 'note' ? ['a note'] : [],
+        }
+      },
+    })
+  const code = (line, number = 5) => codeOf({ repository: 'o/r', number, line })
+
+  test('nothing loosened passes, and prints what changed', async () => {
+    const { passes: ok, text } = await judge({ head: 'note' })
+    assert.ok(ok)
+    assert.match(text, /loosens nothing[\s\S]*Changed, not blocked:\n- a note/)
+  })
+  test('a promotion says why it passes', async () => {
+    const { passes: ok, text } = await judge({
+      head: 'none',
+      base: { ref: 'prod' },
+    })
+    assert.ok(ok)
+    assert.match(text, /approved on its way in/)
+  })
+  test('a loosening blocks, with its code and what to do', async () => {
+    const { passes: ok, text } = await judge({})
+    assert.ok(!ok)
+    assert.match(text, /^BLOCKED/)
+    assert.ok(text.includes(`1 [${code('loops: off.')}] loops: off.`))
+    assert.match(text, /https:\/\/host\/o\/r\/pull\/5\/files/)
+    assert.match(text, /ready-to-merge/)
+    assert.match(text, /No agent ever submits a review with the owner's/)
+  })
+  test("only the owner's approving review counts", async () => {
+    const ok = async (...reviews) => (await judge({ reviews })).passes
+    assert.ok(await ok(review('APPROVED', 'one', 10)))
+    assert.ok(!(await ok(review('APPROVED', 'one', 10, 7))))
+    assert.ok(!(await ok(review('COMMENTED', 'one', 10))))
+    assert.ok(
+      !(await ok(
+        review('APPROVED', 'one', 10),
+        review('CHANGES_REQUESTED', 'one', 11),
+      )),
+    )
+    assert.ok(!(await ok(review('DISMISSED', 'one', 10))))
+    assert.ok(
+      !(await ok({ ...review('APPROVED', 'one', 10), dismissed: true })),
+    )
+    // A later comment takes nothing back.
+    assert.ok(
+      await ok(review('APPROVED', 'one', 10), review('COMMENTED', 'one', 11)),
+    )
+  })
+  test('no label, and no line in the description, stands in for the review', async () =>
+    assert.ok(
+      !(
+        await judge({
+          labels: ['loosening-approved', 'ready-to-merge'],
+          body: `Loosening approved 2026-12-27 [${code('loops: off.')}]: "yes"`,
+        })
+      ).passes,
+    ))
+  test('a loosening pushed after the review blocks alone', async () => {
+    const { passes: ok, text } = await judge({
+      head: 'two',
+      reviews: [review('APPROVED', 'one', 10)],
+    })
+    assert.ok(!ok)
+    assert.match(text, /Not approved yet: 1/)
+    assert.match(text, /census: off[\s\S]*Approved already:[\s\S]*loops: off/)
+  })
+  test('a review of more covers less, and one of a lost commit nothing', async () => {
+    assert.ok(
+      (await judge({ reviews: [review('APPROVED', 'two', 10)] })).passes,
+    )
+    const { passes: ok, text } = await judge({
+      reviews: [review('APPROVED', 'gone', 10)],
+    })
+    assert.ok(!ok)
+    assert.match(text, /cannot be made again[\s\S]*needs a new review/)
+  })
+  test('the last decisive review is found in any order', () =>
+    assert.equal(
+      approvedCommit({
+        reviews: [review('APPROVED', 'b', 12), review('DISMISSED', 'a', 11)],
+        owner: OWNER,
+      }),
+      'b',
+    ))
+
+  test("when the author is the owner's account, a line and a label, on trust", async () => {
+    const line = (codes) => `Loosening approved 2026-12-27 [${codes}]: "yes"`
+    const mine = (more) => judge({ author: OWNER, ...more })
+    const labels = ['loosening-approved']
+    const body = `Text.\n\n${line(code('loops: off.'))}\n`
+    const good = await mine({ labels, body })
+    assert.ok(good.passes)
+    assert.match(good.text, /rests on trust/)
+    assert.ok(!(await mine({ body })).passes)
+    assert.ok(!(await mine({ labels })).passes)
+    assert.ok(!(await mine({ labels, body, head: 'two' })).passes)
+    // A line from another pull request has other codes.
+    assert.ok(
+      !(await mine({ labels, body: line(code('loops: off.', 6)) })).passes,
+    )
+    // The owner cannot review a pull request of the same account.
+    assert.ok(
+      !(await mine({ reviews: [review('APPROVED', 'one', 10)] })).passes,
+    )
+    const { text } = await mine({ head: 'two' })
+    assert.ok(
+      text.includes(`[${code('loops: off.')} ${code('census: off.')}]: "…"`),
+    )
+  })
+  test('a line without words approves nothing', () => {
+    assert.equal(codesOnTrust('Loosening approved 2026-12-27 [ab]: ""').size, 0)
+    assert.equal(codesOnTrust(null).size, 0)
+    assert.equal(
+      codesOnTrust('Loosening approved 2026-12-27 [ab cd]: "yes, both"\r\n')
+        .size,
+      2,
+    )
+  })
+})
+
+describe('the job from end to end', () => {
+  // A host with one pull request. The job gets its files by git and the rest by its API.
+  const host = async ({ before = {}, after, author = 7, reviews = [] }) => {
+    const origin = repository({ before, after })
+    const head = git(origin, 'rev-parse', 'change')
+    git(origin, 'update-ref', 'refs/pull/5/head', head)
+    git(origin, 'checkout', '-q', 'main')
+    const clone = join(tempDir('clone'), 'app')
+    execFileSync('git', [
+      'clone',
+      '-q',
+      '-b',
+      'main',
+      '--single-branch',
+      origin,
+      clone,
+    ])
+    const pull = {
+      number: 5,
+      head: { sha: head },
+      base: { ref: 'main', repo: { default_branch: 'main' } },
+      body: '',
+      labels: [],
+      user: { id: author },
+      html_url: 'https://host/o/r/pull/5',
+    }
+    const asked = []
+    const server = createServer((request, response) => {
+      const url = new URL(request.url, 'http://host')
+      asked.push(`${request.method} ${url.pathname}`)
+      const page = Number(url.searchParams.get('page') ?? 1)
+      const answer = url.pathname.endsWith('/reviews')
+        ? reviews.map((r) => ({ ...r, commit_id: head })).slice(page - 1, page)
+        : pull
+      response.setHeader('content-type', 'application/json')
+      response.end(JSON.stringify(answer))
+    })
+    await new Promise((done) => server.listen(0, '127.0.0.1', done))
+    const event = join(tempDir('event'), 'event.json')
+    write(join(event, '..'), {
+      'event.json': { pull_request: { number: 5, head: { sha: head } } },
+    })
+    const summary = join(event, '..', 'summary.md')
+    const child = spawn(
+      process.execPath,
+      [join(ROOT, 'checks/loosening/job.mjs')],
+      {
+        cwd: clone,
+        env: {
+          ...process.env,
+          GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`,
+          GITHUB_EVENT_PATH: event,
+          GITHUB_REPOSITORY: 'o/r',
+          GITHUB_STEP_SUMMARY: summary,
+          TOKEN: 'fake',
+        },
+      },
+    )
+    let out = ''
+    child.stdout.on('data', (text) => (out += text))
+    child.stderr.on('data', (text) => (out += text))
+    const code = await new Promise((done) => child.on('close', done))
+    server.close()
+    const read = () => readFileSync(summary, 'utf8')
+    return {
+      code,
+      out,
+      asked,
+      summary: code === 1 && !/judge/.test(out) ? read() : '',
+    }
+  }
+  const after = standards({ census: CENSUS, loops: { off: 'slow' } })
+  const nasty = standards({
+    census: CENSUS,
+    loops: { off: 'a ```` b <b>\n::error::' },
+  })
+  const approve = (id, minute) => ({
+    user: { id },
+    state: 'APPROVED',
+    submitted_at: `2026-12-27T10:${minute}:00Z`,
+  })
+
+  test('it is red with the list in the log and in the summary, and writes nothing', async () => {
+    const { code, out, asked, summary } = await host({ after: nasty })
+    assert.equal(code, 1, out)
+    assert.match(out, /1 \[[0-9a-f]{12}\] loops: off\. Reason given: "a /)
+    assert.doesNotMatch(out, /^\s*(::|##\[)/m)
+    // The summary is Markdown, so the list stands in a block that no value can end.
+    const [fence] = summary.split('\n')
+    assert.match(fence, /^`{3,}text$/)
+    assert.equal(summary, `${fence}\n${out}${fence.replace('text', '')}\n`)
+    assert.ok(summary.includes('a ```` b <b>'))
+    assert.ok(fence.length > '````text'.length)
+    assert.ok(asked.every((request) => request.startsWith('GET ')))
+  })
+  test("it is green after the owner's review, also on the second page", async () => {
+    const { code, out } = await host({
+      after,
+      reviews: [approve(7, 10), approve(100, 11)],
+    })
+    assert.equal(code, 0, out)
+    assert.match(out, /the owner approved each/)
+    assert.match(out, /author is account 7, and the owner is account 100/)
+    assert.match(out, /review approves commit [0-9a-f]{7}, and the last/)
+  })
+  test('the owner is read from the default branch, never from the change', async () => {
+    const { code, out } = await host({
+      after: standards(
+        { census: CENSUS, loops: { off: 'slow' } },
+        { owner: 7 },
+      ),
+      author: 9,
+      reviews: [approve(7, 10)],
+    })
+    assert.equal(code, 1, out)
+    assert.match(out, /^BLOCKED/)
+  })
+  test('without an owner it fails, and says what to add', async () => {
+    const { code, out } = await host({
+      before: standards({}, { owner: undefined }),
+      after: {},
+    })
+    assert.equal(code, 1)
+    assert.match(out, /could not judge this: .*"owner": 12345/)
+  })
+})
+
+test('the workflow runs nothing of the pull request and may write nothing', () => {
+  const { on, permissions, jobs } = parse(shipped)
+  assert.deepEqual(Object.keys(on), ['pull_request_target'])
+  assert.deepEqual(permissions, { contents: 'read', 'pull-requests': 'read' })
+  const [[id, job], ...others] = Object.entries(jobs)
+  assert.equal(others.length, 0)
+  assert.equal(id, 'standards-approval')
+  assert.equal(job.permissions, undefined)
+  const checkout = job.steps.filter((s) => /checkout@/.test(s.uses ?? ''))
+  assert.deepEqual(
+    checkout.map((step) => step.with.ref),
+    ['${{ github.event.repository.default_branch }}'],
+  )
+  // Nothing a pull request can write reaches a shell as text.
+  for (const step of job.steps) assert.doesNotMatch(step.run ?? '', /\$\{\{/)
+  assert.doesNotMatch(shipped, /secrets\.|pull_request\.(head|title|body)/)
+})

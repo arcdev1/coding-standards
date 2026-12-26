@@ -309,7 +309,7 @@ export const examples = {
       ['src/clock/use-now.ts', 'export const at = () => new Date()\n'],
       ['src/db/auth-schema.ts', 'export const at = () => new Date()\n'],
       ['src/clock/a.test.ts', 'export const at = () => new Date()\n'],
-      ['src/server/test-support/a.ts', 'export const at = () => Date.now()\n'],
+      ['src/test-support/a.ts', 'export const at = () => Date.now()\n'],
       // The framework calls a task, so the task hands its service the time.
       [
         'src/clock/digest-task.ts',
@@ -868,6 +868,568 @@ export const examples = {
       [
         'src/refine/c.ts',
         'export const s = z.object({}).superRefine(async function (v) {})\n',
+      ],
+    ],
+  },
+  'floating-promise': {
+    pass: [
+      // A folder beside src/ can be a project of its own, with other types.
+      [
+        'plugin/promise.ts',
+        'export const f = (work: () => Promise<void>) => {\n  work()\n}\n',
+      ],
+      [
+        'src/promise/a.ts',
+        "import { save } from './save'\nexport async function f() {\n  await save()\n}\n",
+      ],
+      [
+        'src/promise/b.ts',
+        "import { save } from './save'\nexport function f(show: () => void) {\n  save().catch(show)\n}\n",
+      ],
+      [
+        'src/promise/c.ts',
+        "import { save } from './save'\nexport function f() {\n  void save()\n}\n",
+      ],
+      // The router and the query cache handle these failures themselves.
+      [
+        'src/promise/d.ts',
+        "import type { NavigateFn } from '@tanstack/router-core'\nexport const f = (navigate: NavigateFn) => {\n  navigate({ to: '/' })\n}\n",
+      ],
+      [
+        'src/promise/e.ts',
+        "import type { QueryClient } from '@tanstack/query-core'\nexport const f = (client: QueryClient) => {\n  client.invalidateQueries()\n}\n",
+      ],
+    ],
+    fail: [
+      [
+        'src/promise/g.ts',
+        "import { save } from './save'\nexport function f() {\n  save()\n}\n",
+      ],
+      [
+        'features/steps/promise.ts',
+        'export const f = (work: () => Promise<void>) => {\n  work()\n}\n',
+      ],
+      [
+        'src/promise/h.ts',
+        "import type { QueryClient } from '@tanstack/query-core'\nexport const f = (client: QueryClient) => {\n  client.resetQueries()\n}\n",
+      ],
+    ],
+  },
+  'misused-promise': {
+    pass: [
+      [
+        'src/promise/m.tsx',
+        "import type { NavigateFn } from '@tanstack/router-core'\ntype On = (h: () => void) => void\nexport const f = (navigate: NavigateFn, on: On) => on(() => navigate({ to: '/' }))\n",
+      ],
+      [
+        'src/promise/n.tsx',
+        "import type { NavigateFn } from '@tanstack/router-core'\ntype Props = { onClick: () => void }\nconst Button = (_: Props) => null\nexport const F = (p: { navigate: NavigateFn }) => <Button onClick={() => p.navigate({ to: '/' })} />\n",
+      ],
+      [
+        'src/promise/i.ts',
+        "import { save } from './save'\nexport const f = (on: (h: () => void) => void) => on(() => void save())\n",
+      ],
+      [
+        'src/promise/j.ts',
+        "import { save } from './save'\nexport const f = async () => ((await save()) ? 1 : 2)\n",
+      ],
+    ],
+    fail: [
+      [
+        'src/promise/k.ts',
+        "import { save } from './save'\nexport const f = (on: (h: () => void) => void) => on(async () => { await save() })\n",
+      ],
+      [
+        'src/promise/l.ts',
+        "import { save } from './save'\nexport const f = () => (save() ? 1 : 2)\n",
+      ],
+    ],
+  },
+  'query-other-handle': {
+    pass: [
+      // standards/query-outside-repo reports this one.
+      [
+        'src/handle/a.ts',
+        "import type { DbOrTx } from '#/db'\nexport const f = (tx: DbOrTx) => tx.select().from(t)\n",
+      ],
+      // Another kind of client, with methods of the same names.
+      [
+        'src/handle/b.ts',
+        "import type { HttpClient } from '#/lib/http'\nexport const f = (client: HttpClient) => client.delete('/order')\n",
+      ],
+      [
+        'src/handle/c.ts',
+        'export const f = (cache: Map<string, string>) => cache.delete(key)\n',
+      ],
+      [
+        'src/handle/d-repo.ts',
+        "import type { DbOrTx } from '#/db'\nexport const f = (client: DbOrTx) => client.select().from(t)\n",
+      ],
+      [
+        'src/handle/e.ts',
+        "import type { Order } from '#/db/schema'\nexport const f = (order: Order) => order.delete()\n",
+      ],
+      [
+        'src/handle/f.ts',
+        "import type { DbOrTx } from '#/db'\nexport const f = (client: DbOrTx) => client.execute(sql`select 1`)\n",
+      ],
+      [
+        'src/handle/f2.ts',
+        'export const f = (o) => o.queue.transaction((job) => job.delete(o.id))\n',
+      ],
+    ],
+    fail: [
+      [
+        'src/handle/g.ts',
+        "import type { DbOrTx } from '@/db'\nexport const f = (client: DbOrTx) => client.select().from(t)\n",
+      ],
+      [
+        'src/handle/h.ts',
+        "import { db as database } from '#/db'\nexport const f = () => database.insert(t).values(v)\n",
+      ],
+      [
+        'src/handle/i.ts',
+        'export const f = () => db.transaction((t) => t.insert(order).values(v))\n',
+      ],
+      [
+        'src/handle/j.ts',
+        'export const f = (o) => inTransaction(o.context, async (t) => t.delete(order))\n',
+      ],
+      [
+        'src/handle/k.ts',
+        'export function f(o) {\n  const client = o.context.tx ?? db\n  return client.delete(order)\n}\n',
+      ],
+      [
+        'src/handle/l.ts',
+        "import type { DbOrTx } from '../db'\nexport const f = ({ client = db }: { client?: DbOrTx }) => client.$count(order)\n",
+      ],
+      [
+        'src/handle/m.ts',
+        'export const f = (client: typeof db) => client.update(order).set(v)\n',
+      ],
+      [
+        'src/handle/n.ts',
+        "import type { NodePgDatabase } from 'drizzle-orm/node-postgres'\nexport const f = (client: NodePgDatabase | undefined) => client?.selectDistinct().from(t)\n",
+      ],
+      [
+        'src/handle/o.ts',
+        'type Handle = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0]\nexport const f = (client: Handle) => client.select().from(t)\n',
+      ],
+    ],
+  },
+  'list-limit': {
+    pass: [
+      [
+        'src/list/a-repo.ts',
+        'export const listOrders = ({ query }) => db.select().from(t).limit(query.limit)\n',
+      ],
+      [
+        'src/list/b-repo.ts',
+        'export function searchOrders({ query }) {\n  return db.query.order.findMany({ where: w, limit: query.limit })\n}\n',
+      ],
+      [
+        'src/list/c-repo.ts',
+        'export const listOrders = () => db.execute(sql`select * from t limit 50`)\n',
+      ],
+      // The helper that both lists use holds the limit.
+      [
+        'src/list/d-repo.ts',
+        'export const listOrders = () => page(db.select().from(t))\nfunction page(q) {\n  return q.limit(50)\n}\n',
+      ],
+      [
+        'src/list/e-repo.ts',
+        'export const findByEmail = () => db.select().from(t)\n',
+      ],
+      [
+        'src/list/f-repo.ts',
+        'export const listenForOrders = () => db.select().from(t)\n',
+      ],
+      ['src/list/g-repo.ts', 'export const listKinds = () => [...KINDS]\n'],
+      [
+        'src/list/h.ts',
+        'export const listOrders = () => db.select().from(t)\n',
+      ],
+    ],
+    fail: [
+      [
+        'src/list/i-repo.ts',
+        'export const listOrders = () => db.select().from(t)\n',
+      ],
+      [
+        'src/list/j-repo.ts',
+        'export async function searchOrders({ query: { limit } }) {\n  return conn(c).query.order.findMany()\n}\n',
+      ],
+      [
+        'src/list/k-repo.ts',
+        'export const pageOrders = () => read()\nfunction read() {\n  return db.select().from(t)\n}\n',
+      ],
+    ],
+  },
+  'list-offset': {
+    pass: [
+      [
+        'src/offset/a-repo.ts',
+        'export const f = () => db.select().from(t).limit(5)\n',
+      ],
+      [
+        'src/offset/b.ts',
+        'export const s = z.iso.datetime({ offset: true })\n',
+      ],
+      ['src/offset/c.ts', 'export const s = shape().offset(10)\n'],
+    ],
+    fail: [
+      [
+        'src/offset/d-repo.ts',
+        'export const f = (q) => q.limit(5).offset(10)\n',
+      ],
+      [
+        'src/offset/e-repo.ts',
+        'export const f = (o) => db.query.order.findMany({ limit: 5, offset: o.at })\n',
+      ],
+      [
+        'src/offset/f.ts',
+        'export const f = (n) => db.select().from(t).limit(5).offset(n)\n',
+      ],
+      [
+        'src/offset/g-repo.ts',
+        'export const f = (n) => db.execute(sql`select * from t limit 5 offset ${n}`)\n',
+      ],
+    ],
+  },
+  'positional-parameters': {
+    pass: [
+      ['src/args/a.ts', 'export const f = (a: string, b: string) => g(a, b)\n'],
+      ['src/args/b.ts', 'export function f({ a, b, c }: Input) {}\n'],
+      ['src/args/c.ts', 'export const f = (on: boolean) => g(on)\n'],
+      [
+        'src/args/d.ts',
+        'export const useOrder = (a: string, b: string, c: string) => g(a)\n',
+      ],
+      [
+        'src/args/a2.ts',
+        'export function f(a: string, b: string, { on = false }: Extra = {}) {}\n',
+      ],
+      [
+        'src/args/a3.ts',
+        'export const f = (a: string, b: string, options?: Extra) => a\n',
+      ],
+      // The type names the parameters, and the framework calls the function.
+      ['src/args/e.ts', 'export const retry: RetryDelay = (a, b, c) => a\n'],
+      [
+        'src/args/f.ts',
+        'const f = (a, b, c) => a\nexport const g = f(1, 2, 3)\n',
+      ],
+      [
+        'src/args/g.ts',
+        'export function f(this: Order, a: string, b: string) {}\n',
+      ],
+      ['src/args/h.test.ts', 'export const f = (a, b, c) => a\n'],
+    ],
+    fail: [
+      [
+        'src/args/i.ts',
+        'export const f = (a: string, b: string, c: string) => a\n',
+      ],
+      ['src/args/j.ts', 'export async function f(a: string, on: boolean) {}\n'],
+      ['src/args/k.ts', 'export function f(a: string, on = false) {}\n'],
+      [
+        'src/args/l.ts',
+        'export function f(a: string, on?: boolean | null) {}\n',
+      ],
+    ],
+  },
+  'server-fn-file': {
+    pass: [
+      [
+        'src/edge/a-fns.ts',
+        "import { createServerFn } from '@tanstack/react-start'\nexport const f = createServerFn()\n",
+      ],
+      [
+        'src/edge/b.ts',
+        "// createServerFn is for the transport edge.\nimport { createMiddleware } from '@tanstack/react-start'\nexport const m = createMiddleware()\n",
+      ],
+      [
+        'src/edge/c.test.ts',
+        "import { createServerFn } from '@tanstack/react-start'\n",
+      ],
+    ],
+    fail: [
+      [
+        'src/edge/d-queries.ts',
+        "import { createServerFn } from '@tanstack/react-start'\nexport const f = createServerFn()\n",
+      ],
+      [
+        'src/edge/e.ts',
+        "import { createServerFn as fn } from '@tanstack/react-start'\nexport const f = fn()\n",
+      ],
+      [
+        'src/edge/f.ts',
+        "import * as start from '@tanstack/react-start'\nexport const f = start.createServerFn()\n",
+      ],
+    ],
+  },
+  'pool-outside-db': {
+    pass: [
+      [
+        'src/db/pool.ts',
+        "import { Pool } from 'pg'\nexport const p = new Pool({ max: 5 })\n",
+      ],
+      [
+        'src/test/pool.ts',
+        "import { Pool } from 'pg'\nexport const p = new Pool({ max: 5 })\n",
+      ],
+      [
+        'src/pool/a.ts',
+        "import { Pool } from 'undici'\nexport const p = new Pool(url)\n",
+      ],
+      [
+        'src/pool/b.ts',
+        "import type { Pool } from 'pg'\nexport const f = (p: Pool) => p.end()\n",
+      ],
+    ],
+    fail: [
+      [
+        'src/pool/c.ts',
+        "import { Pool } from 'pg'\nexport const f = () => new Pool({ max: 5 })\n",
+      ],
+      [
+        'src/pool/d.ts',
+        "import pg from 'pg'\nexport const f = () => new pg.Client(url)\n",
+      ],
+      [
+        'src/pool/e.ts',
+        "import { Pool as P } from 'pg'\nexport const f = () => new P(url)\n",
+      ],
+    ],
+  },
+  'repo-delete-throws': {
+    pass: [
+      [
+        'src/gone/a-repo.ts',
+        "export function updateOrder() { throw new AppError('CONFLICT') }\n",
+      ],
+      [
+        'src/gone/b-repo.ts',
+        'export const deleteOrder = (o) => db.delete(t)\n',
+      ],
+      [
+        'src/gone/c.ts',
+        "export function deleteOrder() { throw new AppError('FORBIDDEN') }\n",
+      ],
+    ],
+    fail: [
+      [
+        'src/gone/d-repo.ts',
+        "export async function deleteOrder(o) {\n  if (!o) throw new AppError('NOT_FOUND')\n}\n",
+      ],
+      [
+        'src/gone/e-repo.ts',
+        "export const removeLine = async () => {\n  throw new AppError('CONFLICT')\n}\n",
+      ],
+    ],
+  },
+  'repo-error-code': {
+    pass: [
+      [
+        'src/code/a-repo.ts',
+        "export const f = (o) => { throw new AppError(o ? 'CONFLICT' : 'NOT_FOUND', 'taken') }\n",
+      ],
+      [
+        'src/code/b-repo.ts',
+        "export const f = () => { throw new Error('the insert returned no row') }\n",
+      ],
+      [
+        'src/code/c.ts',
+        "export const f = () => { throw new AppError('FORBIDDEN') }\n",
+      ],
+    ],
+    fail: [
+      [
+        'src/code/d-repo.ts',
+        "export const f = () => { throw new AppError('FORBIDDEN') }\n",
+      ],
+      [
+        'src/code/e-repo.ts',
+        "export const f = (o) => { throw new AppError(o ? 'CONFLICT' : 'VALIDATION', 'x') }\n",
+      ],
+    ],
+  },
+  'sql-raw': {
+    pass: [
+      ['src/raw/a.ts', "export const f = () => sql.raw('now()')\n"],
+      [
+        'src/raw/b.ts',
+        "export const f = (up) => sql.raw(up ? 'asc' : 'desc')\n",
+      ],
+      [
+        'src/raw/c.ts',
+        "const ORDER = { up: 'asc', down: 'desc' } as const\nexport const f = (o) => sql.raw(ORDER[o.direction])\n",
+      ],
+      [
+        'src/raw/d.ts',
+        "const ZONE = 'UTC'\nexport const f = () => sql.raw(`at time zone '${ZONE}'`)\n",
+      ],
+      [
+        'src/raw/d2.ts',
+        "import { IS_OPEN, TRIES } from './raw-constants'\nexport const f = () => sql.raw(`${IS_OPEN} and tries < ${String(TRIES)}`)\n",
+      ],
+      ['src/raw/e.ts', 'export const f = String.raw`a`\n'],
+    ],
+    fail: [
+      [
+        'src/raw/i.ts',
+        "import { order } from './order-constants'\nexport const f = () => sql.raw(order)\n",
+      ],
+      ['src/raw/f.ts', 'export const f = (o) => sql.raw(o.direction)\n'],
+      [
+        'src/raw/g.ts',
+        'export const f = (name) => sql.raw(`set role ${name}`)\n',
+      ],
+      [
+        'src/raw/h.ts',
+        "let order = 'asc'\nexport const f = () => sql.raw(order)\n",
+      ],
+    ],
+  },
+  'source-file': {
+    pass: [
+      ['src/file/a.ts', 'export const a = 1\n'],
+      ['src/routeTree.gen.ts', 'export const a = 1\n'],
+      ['src/file/types.d.mts', 'export declare const a: number\n'],
+      ['src/test/fixtures/bin.mjs', 'export const a = 1\n'],
+      ['src/build-order/a.ts', 'export const a = 1\n'],
+      ['scripts/file.mjs', 'export const a = 1\n'],
+    ],
+    fail: [
+      ['src/file/b.mjs', 'export const a = 1\n'],
+      ['src/file/c.js', 'export const a = 1\n'],
+      ['src/file/d.jsx', 'export const A = () => <p />\n'],
+      ['src/file/e.cjs', 'module.exports = 1\n'],
+      ['src/file/f.mts', 'export const a: number = 1\n'],
+      ['src/file/g.cts', 'export const a: number = 1\n'],
+      ['src/file/h.gen.ts', 'export const a = 1\n'],
+      ['src/build/a.ts', 'export const a = 1\n'],
+      ['src/file/dist/a.tsx', 'export const A = () => <p />\n'],
+      ['src/coverage/a.ts', 'export const a = 1\n'],
+      ['src/file/snap/a.ts', 'export const a = 1\n'],
+    ],
+  },
+  'ui-app-code': {
+    pass: [
+      [
+        'src/components/ui/a.tsx',
+        "import { cn } from '#/lib/utils'\nimport { Button } from './button'\nimport { useIsMobile } from '@/hooks/use-mobile'\n",
+      ],
+      ['src/components/order.tsx', "import { a } from '#/order/order'\n"],
+    ],
+    fail: [
+      ['src/components/ui/b.tsx', "import { a } from '#/order/order-fns'\n"],
+      [
+        'src/components/ui/c.tsx',
+        "import { useQuery } from '@tanstack/react-query'\n",
+      ],
+      ['src/components/ui/d.tsx', "import { a } from '../../order/order'\n"],
+    ],
+  },
+  'step-database-import': {
+    pass: [
+      [
+        'features/steps/db-a.ts',
+        "import type { Order } from '../../src/db/schema'\n",
+      ],
+      [
+        'features/steps/db-b.ts',
+        "import { seedOrder } from './support/seed-order'\n",
+      ],
+      ['playwright/db-c.ts', "import { Pool } from 'pg'\n"],
+      [
+        'features/steps/db-c2.ts',
+        "import { orderCopy } from '#/order/order-copy'\n",
+      ],
+    ],
+    fail: [
+      ['features/steps/db-d.ts', "import { eq } from 'drizzle-orm'\n"],
+      [
+        'features/steps/db-e.ts',
+        "import { order } from '../../src/db/schema'\n",
+      ],
+      ['features/steps/db-f.ts', "import { db } from '#/db'\n"],
+      ['features/support/db-g.ts', "import { Pool } from 'pg'\n"],
+      [
+        'features/steps/db-h.ts',
+        "import { findOrder } from '#/order/order-repo'\n",
+      ],
+      [
+        'features/steps/db-i.ts',
+        "export const f = async () => (await import('#/db')).db\n",
+      ],
+    ],
+  },
+  'test-sleep': {
+    pass: [
+      ['src/sleep/a.test.ts', 'await new Promise((r) => setTimeout(r, 0))\n'],
+      ['src/sleep/b.test.ts', 'await sleep(300, { clock })\n'],
+      ['src/sleep/c.test.ts', 'await vi.waitFor(() => expect(sent).toBe(1))\n'],
+      [
+        'src/sleep/d.test.ts',
+        "await Promise.race([work, new Promise((r) => setTimeout(() => r('still running'), 500))])\n",
+      ],
+      [
+        'src/sleep/e.ts',
+        'export const f = () => new Promise((r) => setTimeout(r, 50))\n',
+      ],
+      [
+        'features/steps/no-sleep.ts',
+        'await page.evaluate(() => new Promise((resolve) => setTimeout(resolve)))\n',
+      ],
+      // The code under test is given a slow transport.
+      [
+        'src/sleep/f.test.ts',
+        'const send = () => new Promise((r) => setTimeout(() => { sent = true; r() }, 5))\n',
+      ],
+    ],
+    fail: [
+      ['src/sleep/g.test.ts', 'await new Promise((r) => setTimeout(r, 50))\n'],
+      [
+        'src/sleep/h.test.tsx',
+        'await new Promise<void>((resolve) => { setTimeout(() => resolve(), WAIT + 100) })\n',
+      ],
+      [
+        'src/sleep/i.test.ts',
+        "import { delay } from './delay'\nawait delay(40)\n",
+      ],
+      [
+        'src/sleep/__tests__/j.ts',
+        "import { setTimeout } from 'node:timers/promises'\nawait setTimeout(40)\n",
+      ],
+      ['src/sleep/k.test.ts', 'await scheduler.wait(40)\n'],
+      [
+        'features/steps/sleep.ts',
+        'await new Promise((r) => setTimeout(r, 250))\n',
+      ],
+    ],
+  },
+  'test-elapsed-time': {
+    pass: [
+      [
+        'src/elapsed/a.test.ts',
+        'expect(row.at).toBeGreaterThan(Date.now() - 1000)\n',
+      ],
+      ['src/elapsed/b.test.ts', 'expect(Date.now() - DAY).toBe(at)\n'],
+      ['src/elapsed/c.test.ts', 'expect(end - start).toBe(2)\n'],
+    ],
+    fail: [
+      [
+        'src/elapsed/d.test.ts',
+        'expect(Date.now() - started).toBeLessThan(1000)\n',
+      ],
+      [
+        'src/elapsed/e.test.ts',
+        'const took = performance.now() - started\nexpect(took).toBeLessThan(1000)\n',
+      ],
+      [
+        'src/elapsed/f.test.ts',
+        'expect(Math.round((Date.now() - started) / 1000)).toBe(2)\n',
       ],
     ],
   },

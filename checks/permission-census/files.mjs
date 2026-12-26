@@ -1,6 +1,6 @@
 // Which files of the app the census reads.
 
-import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, posix, relative, sep } from 'node:path'
 import { gitIgnored } from './git-ignored.mjs'
 
@@ -59,7 +59,9 @@ function filesIn({ app, dir, plain = true }) {
  * only when another file imports it.
  *
  * `fileOf(from, importer)` is the path that an import leads to, or undefined for a
- * package and for a name that leads nowhere. `silence` is why git gave no answer, if so.
+ * package and for a name that leads nowhere. `entries` are the files
+ * that are a way into the server by their place alone. `silence` is why git gave no
+ * answer, if so.
  */
 export function sourceFiles({ ts, app, dirs }) {
   const { ignores, silence } = gitIgnored(app)
@@ -86,12 +88,22 @@ export function sourceFiles({ ts, app, dirs }) {
   }
   for (const [path, plain] of found)
     if (!plain && !ignores(path)) reached.add(path)
+  // Start's own entry, and the folder that Nitro serves files from.
+  const entries = [
+    ...[...found.keys()].filter((path) =>
+      dirs.some((dir) => /^server\.[^/]+$/.test(posix.relative(dir, path))),
+    ),
+    ...(existsSync(join(app, 'server'))
+      ? filesIn({ app, dir: 'server' })
+      : []
+    ).map(({ path }) => path),
+  ].filter((path) => !ignores(path))
   const files = [...reached].sort().map((path) => ({
     path,
     text: texts.get(path) ?? read(app, path),
     plain: found.get(path) === true,
   }))
-  return { files, fileOf, silence }
+  return { files, fileOf, entries: [...new Set(entries)], silence }
 }
 
 /** Resolves an import by the paths and aliases of the app's tsconfig.json. */

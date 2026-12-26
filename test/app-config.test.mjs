@@ -1230,7 +1230,8 @@ test('literal-port', async () => {
     'features/steps/open.ts':
       "// http://localhost:3000\nconst origin = `http://localhost:${port}`\nconst mail = 'http://localhost:8025'\n",
     'src/config/origins.ts': "export const LOCAL = 'http://localhost:3000'\n",
-    'scripts/serve.ts': 'run(`vite preview --port ${port}`)\n',
+    'scripts/serve.ts':
+      "run(`vite preview --port ${port}`)\nconsole.error('set PORT, such as PORT=3000')\nthrow new Error('no PORT=3000')\n",
     'scripts/db.sh': 'PORT=5432 # not --port 3000\n',
   })
   const at = (file) => `literal-port ${file}`

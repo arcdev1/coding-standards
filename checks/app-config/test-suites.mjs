@@ -180,6 +180,13 @@ function read(ts, source) {
   const texts = []
   const ports = []
   const visit = (node) => {
+    // A message to a person names a port as an example.
+    if (
+      (ts.isCallExpression(node) &&
+        /^console\./.test(node.expression.getText())) ||
+      (ts.isNewExpression(node) && /Error$/.test(node.expression.getText()))
+    )
+      return
     if (ts.isStringLiteralLike(node)) texts.push(node.text)
     if (ts.isTemplateExpression(node))
       texts.push(

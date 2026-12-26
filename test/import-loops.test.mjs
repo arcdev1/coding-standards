@@ -948,29 +948,29 @@ test('a composition root is still held to the other two rules', () => {
 test('a shared home that the app names, as a folder or one file, is held to the rule', () => {
   const files = {
     ...ORDER,
-    'src/copy/locale.ts': 'export const locale = 1\n',
-    'src/lib/date.ts': `import { locale } from '#/copy/locale'\nexport const d = locale\n`,
+    'src/i18n/locale.ts': 'export const locale = 1\n',
+    'src/lib/date.ts': `import { locale } from '#/i18n/locale'\nexport const d = locale\n`,
   }
   assertFails(appWith(files), `${HOME} (§4): src/lib/date.ts:1`)
-  for (const home of ['src/copy', 'src/copy/locale.ts']) {
+  for (const home of ['src/i18n', 'src/i18n/locale.ts']) {
     const settings = { sharedHomes: [home] }
     assertPasses(appWith(files, { settings }))
     assertFails(
       appWith(
         {
           ...files,
-          'src/copy/locale.ts': `import { order } from '#/order/order'\nexport const locale = order\n`,
+          'src/i18n/locale.ts': `import { order } from '#/order/order'\nexport const locale = order\n`,
         },
         { settings },
       ),
-      `${HOME} (§4): src/copy/locale.ts:1`,
+      `${HOME} (§4): src/i18n/locale.ts:1`,
     )
   }
 })
 
 test('a setting that names nothing real is refused', () => {
   for (const [settings, text] of [
-    [{ sharedHomes: 'src/copy' }, '"sharedHomes" is a list of paths'],
+    [{ sharedHomes: 'src/i18n' }, '"sharedHomes" is a list of paths'],
     [{ sharedHomes: ['src/gone'] }, '"sharedHomes" names "src/gone"'],
     [{ sharedHomes: ['src'] }, '"sharedHomes" names "src"'],
     [{ sharedHomes: ['src/order/deep'] }, '"sharedHomes" names'],

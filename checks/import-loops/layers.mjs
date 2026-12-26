@@ -66,7 +66,7 @@ function pathsFrom({ app, settings, name, example, isKind }) {
 /** The imports that point up the layers: [{ rule, at, why, ...import }]. */
 export function upwardImports({ app, imports, settings }) {
   const homes = pathsFrom({
-    ...{ app, settings, name: 'sharedHomes', example: 'src/copy' },
+    ...{ app, settings, name: 'sharedHomes', example: 'src/i18n' },
     // A folder directly under src/, or one file of a slice.
     isKind: ({ path, stat }) =>
       stat.isFile() || /^(.+\/)?src\/[^/]+$/.test(path),

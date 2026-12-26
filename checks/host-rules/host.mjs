@@ -57,7 +57,8 @@ const FIX = {
     'deploys production, and any account that can merge can merge into it. Reserve it for the owner',
 }
 
-/** What GitHub says of a branch: { gaps, notes, contexts }. */
+/** What GitHub says of a branch: { gaps, notes, contexts, unseen }. `unseen` names the rules
+    that this token cannot judge. */
 async function askGitHub({ get, repo, branch, isProduction, owner }) {
   const rules = []
   // Rules of several rulesets add up, and one page holds a hundred.
@@ -82,6 +83,7 @@ async function askGitHub({ get, repo, branch, isProduction, owner }) {
     .filter(Boolean)
     .map((rule) => ({ rule, say: FIX[rule] }))
   const notes = []
+  const unseen = []
   if (rules.length === 0)
     notes.push(
       'has no ruleset. This program does not read the older branch protection, so move it to a ruleset',
@@ -93,6 +95,7 @@ async function askGitHub({ get, repo, branch, isProduction, owner }) {
       without: [403, 404],
     })
     if (!Array.isArray(ruleset?.bypass_actors)) {
+      unseen.push('bypass')
       notes.push(
         `ruleset ${id}: this token cannot see who may pass it by. An administrator can run this program by hand`,
       )
@@ -115,12 +118,13 @@ async function askGitHub({ get, repo, branch, isProduction, owner }) {
   }
   const contexts = []
   for (const { context, integration_id: app } of required)
-    if (app && app !== GITHUB_ACTIONS)
+    if (app && app !== GITHUB_ACTIONS) {
+      unseen.push('check-never-runs')
       notes.push(
         `the check ${context} comes from another service, so this cannot tell whether it runs`,
       )
-    else contexts.push(context)
-  return { gaps, notes, contexts }
+    } else contexts.push(context)
+  return { gaps, notes, contexts, unseen }
 }
 
 /** What Gitea says of a branch, in the same form. */
@@ -134,6 +138,7 @@ async function askGitea({ get, repo, branch, isProduction, owner, about }) {
       })),
       notes: ['has no branch protection at all'],
       contexts: [],
+      unseen: [],
     }
   }
   // An administrator sees the whole rule. A protected branch cannot be deleted.
@@ -167,9 +172,13 @@ async function askGitea({ get, repo, branch, isProduction, owner, about }) {
     notes: rule
       ? []
       : [
-          'this token sees no force-push setting and no list of who may merge. An administrator can run this program by hand',
+          'this token sees no force-push setting and no list of who may push or merge. An administrator can run this program by hand',
         ],
     contexts,
+    // Without the rule itself, all that shows is what this token may do.
+    unseen: rule
+      ? []
+      : ['pull-request', 'force-push', ...(isProduction ? ['reserved'] : [])],
   }
 }
 
@@ -196,6 +205,7 @@ export async function judge({ app, api, repo, token, settings, owner }) {
   const branches = [...new Set([trunk, ...production])]
   const gaps = []
   const notes = []
+  const unseen = []
   for (const branch of branches) {
     const about = await get(
       `/repos/${repo}/branches/${encodeURIComponent(branch)}`,
@@ -214,10 +224,12 @@ export async function judge({ app, api, repo, token, settings, owner }) {
       owner,
       about,
     })
-    if (isProduction && owner === undefined)
+    if (isProduction && owner === undefined) {
+      found.unseen.push(gitea ? 'reserved' : 'bypass')
       found.notes.push(
         'may let another account by than the owner, and this cannot tell. Write "owner": 12345, the number of that account, at the top level of .standards.json',
       )
+    }
     for (const context of found.contexts) {
       const answer = canReport({ workflows, branch, context, gitea })
       if (answer === false)
@@ -225,22 +237,31 @@ export async function judge({ app, api, repo, token, settings, owner }) {
           rule: 'check-never-runs',
           say: `requires the check ${context}, and no workflow reports it for a pull request into ${branch}, so nothing can merge. Add ${branch} to on.pull_request.branches of the workflow that reports it`,
         })
-      if (answer === null)
+      if (answer === null) {
+        found.unseen.push('check-never-runs')
         found.notes.push(
           `the name of the check ${context} is worked out in a run, so this cannot tell whether it is reported`,
         )
+      }
     }
     gaps.push(...found.gaps.map((gap) => ({ branch, ...gap })))
     notes.push(...found.notes.map((say) => ({ branch, say })))
+    unseen.push(...found.unseen.map((rule) => ({ branch, rule })))
   }
   const covers = (entry) => (gap) =>
     gap.branch === entry.branch && gap.rule === entry.rule
+  // An accepted gap that is not there. One left in the list would hide the next of its name.
+  const absent = accepted.filter((entry) => !gaps.some(covers(entry)))
+  for (const entry of absent.filter((e) => unseen.some(covers(e))))
+    notes.push({
+      branch: entry.branch,
+      say: `.standards.json accepts ${entry.rule}, and this token cannot see whether that gap is still there`,
+    })
   return {
     branches,
     notes,
     gaps: gaps.filter((gap) => !accepted.some((entry) => covers(entry)(gap))),
-    // One that covers nothing would hide the next gap of its name.
-    stale: accepted.filter((entry) => !gaps.some(covers(entry))),
+    stale: absent.filter((entry) => !unseen.some(covers(entry))),
   }
 }
 
@@ -272,7 +293,10 @@ async function main() {
       `::error::${branch}: "accepted" in .standards.json lists ${rule}, and the host has no such gap. Delete the entry.`,
     )
   if (gaps.length + stale.length > 0) process.exitCode = 1
-  else console.log(`The host holds the rules of ${branches.join(', ')}.`)
+  else
+    console.log(
+      `The host holds the rules of ${branches.join(', ')}${notes.length > 0 ? ', as far as the notes above allow' : ''}.`,
+    )
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url))

@@ -339,6 +339,54 @@ test('an accepted gap passes, and an entry for no gap does not', async () => {
   assert.match(stale.out, /has no such gap. Delete the entry/)
 })
 
+test('an accepted gap that this token cannot see is a note, not stale', async () => {
+  const accepting = (rule, branch = 'prod') =>
+    config({
+      production: ['prod'],
+      accepted: [{ branch, rule, reason: 'agreed' }],
+    })
+  const unnamed = {
+    [CI]: CI_YML.replace(/name: "\$.*/, 'name: "${{ needs.x.outputs.y }}"'),
+  }
+  const hidden = { rule: 403 }
+  for (const [rule, unseen, seen] of [
+    ['bypass', { answers: github({ all: 403 }) }, { answers: github() }],
+    ['bypass', { answers: github({ reserve: null }) }, { answers: github() }],
+    [
+      'check-never-runs',
+      { answers: github(), files: unnamed },
+      { answers: github() },
+    ],
+    ...['pull-request', 'force-push', 'reserved'].map((name) => [
+      name,
+      { answers: gitea(hidden), api: '/api/v1' },
+      { answers: gitea(), api: '/api/v1' },
+    ]),
+  ]) {
+    const kept = await ask({ ...unseen, config: accepting(rule) })
+    assert.equal(kept.code, 0, `${rule}\n${kept.out}`)
+    assert.match(
+      kept.notes.join('\n'),
+      new RegExp(`prod: .*accepts ${rule}, and this token cannot see`),
+    )
+    const stale = await ask({ ...seen, config: accepting(rule) })
+    assert.equal(stale.code, 1, `${rule}\n${stale.out}`)
+    assert.match(stale.out, /has no such gap. Delete the entry/)
+  }
+  // It could judge these with the same token, so the entry is stale all the same.
+  for (const [rule, branch, parts] of [
+    ['delete', 'prod', { answers: github({ all: 403 }) }],
+    ['reserved', 'main', { answers: gitea(hidden), api: '/api/v1' }],
+    ['required-check', 'prod', { answers: gitea(hidden), api: '/api/v1' }],
+  ]) {
+    const { code, out } = await ask({
+      ...parts,
+      config: accepting(rule, branch),
+    })
+    assert.equal(code, 1, `${rule}\n${out}`)
+  }
+})
+
 test('it fails when it cannot judge', async () => {
   const answers = github()
   for (const [parts, expected] of [

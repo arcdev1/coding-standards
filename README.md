@@ -368,8 +368,16 @@ that takes settings:
     `GITHUB_REPOSITORY=owner/name GITHUB_TOKEN=$(gh auth token) node standards/host-rules/host.mjs`.
 - **`client-canary`** needs its wrapper in CI. Put it in front of the build command, as in
   `run: node standards/client-canary/build.mjs pnpm build`. The wrapper runs only in CI, and its build
-  must never be deployed. `keep` names each variable that the build needs as it is, with the reason. A
-  `*` stands for any part of a name. `dir` names another client folder.
+  must never be deployed.
+  - It wraps `pnpm build` or `pnpm run build` and nothing else. What the build needs goes into the app's
+    build script.
+  - Every variable gets a marker: each one that CI sets, that a file of the app names, or that the app's
+    code asks for during the build. The exceptions are `VITE_` variables, those that the machine and the
+    tools need, such as `PATH`, and those under `keep`.
+  - `keep` names each variable that the build needs as it is, with the reason. A `*` stands for any part
+    of a name. `dir` names another client folder.
+  - A build script that sets `NODE_OPTIONS` keeps what is there: `NODE_OPTIONS="$NODE_OPTIONS …"`. If it
+    does not, the wrapper stops.
 - **`ci-workflows`** has no settings of its own. An app whose full run starts by a label needs `owner`,
   and a first job that runs `standards/ci-workflows/ready-mark.mjs`. That step takes the label off at a
   new commit, and refuses a label that the pull request's author gave.
@@ -500,6 +508,11 @@ app we measured. `--baseline` also runs the two promise rules with types, which 
 **An app that has `no-floating-promises` and `no-misused-promises` in its own config can drop them** once
 `standards/floating-promise` and `standards/misused-promise` run, unless its own options are stricter.
 The shipped rules let `invalidateQueries` and a plain page change pass.
+
+**From then on, the owner reviews each merge that loosens a guard, such as a new exemption, a changed
+setting, or a change around a gate in CI, and no other.** Over seven apps together, from October to
+December 2026, that was a median of 2 merges a week, and 16 in the busiest week. The adoption itself is
+one long list, which the owner reads once.
 
 **A green check is not the end of the adoption.** Some work needs pull requests of its own and stands in
 the baseline until then. The 5.2.0 entry of the [changelog](CHANGELOG.md) lists it under "Still to do

@@ -13,7 +13,7 @@ app records what it already has with `--baseline`, so none of its existing code 
 code is held to the check. `standards:check` still fails between the sync and that first
 `--baseline`, so both go in one pull request.
 
-## 5.2.0 — unreleased
+## 5.2.0 — 2026-12-28
 
 `standards:check` now sees the ways round it that 5.1 left open, and checks more of the standard.
 Every old rule keeps its ID and finds what it found. What a check finds beyond that has a new ID, so the
@@ -43,8 +43,8 @@ Added:
 - `.standards.json` takes `"owner"`, the number of the owner's account on the git host.
 - `loosening`, for `tanstack-start`, `capacitor-pwa` and `python-fastapi`: `standards:check` prints what a
   change loosens in the standard's guards. The job `standards-approval` fails until the owner has approved
-  each line. No app may switch the check off. `kotlin-spring` and `rust-cli` do not have it in this version, because it needs the
-  npm package `yaml`.
+  each line. No app may switch the check off. `kotlin-spring` and `rust-cli` do not have it in this
+  version, because it needs the npm package `yaml`.
 - `text-entries`, for `tanstack-start`: legal text is quoted in the step, no text of the app is empty,
   and every legal text is listed in `.standards.json`. Its rules are `legal-text-quoted`,
   `text-entry-empty`, `text-entry-unnamed` and `legal-text-unlisted`.
@@ -56,9 +56,9 @@ Added:
 - `host-rules`, for `tanstack-start`: a weekly workflow asks GitHub or Gitea whether the default branch and
   each production branch still require a pull request and a check that runs, refuse a force-push, and
   are reserved for the owner.
-- `client-canary`, for `tanstack-start`: CI builds the app with a random marker in each server variable
-  and looks for the markers in the client files. `standards:check` reports an app whose CI does not do
-  that, and a deploy job that could take such a build.
+- `client-canary`, for `tanstack-start`: CI builds the app with a random marker in each variable that is
+  not public, and looks for the markers in the client files. `standards:check` reports an app whose CI
+  does not do that, and a deploy job that could take such a build.
 - `tanstack-lint` has thirteen new rules: `floating-promise`, `misused-promise`, `query-other-handle`,
   `list-limit`, `list-offset`, `positional-parameters`, `server-fn-file`, `pool-outside-db`,
   `repo-delete-throws`, `repo-error-code`, `sql-raw`, `source-file` and `ui-app-code`. The two promise

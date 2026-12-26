@@ -922,6 +922,10 @@ export const examples = {
         "import type { NavigateFn } from '@tanstack/router-core'\ntype On = (h: () => void) => void\nexport const f = (navigate: NavigateFn, on: On) => on(() => navigate({ to: '/' }))\n",
       ],
       [
+        'src/promise/n.tsx',
+        "import type { NavigateFn } from '@tanstack/router-core'\ntype Props = { onClick: () => void }\nconst Button = (_: Props) => null\nexport const F = (p: { navigate: NavigateFn }) => <Button onClick={() => p.navigate({ to: '/' })} />\n",
+      ],
+      [
         'src/promise/i.ts',
         "import { save } from './save'\nexport const f = (on: (h: () => void) => void) => on(() => void save())\n",
       ],

@@ -1,0 +1,20 @@
+{
+  "name": "loosening",
+  "title": "What a change loosens, which only the owner approves",
+  "required": true,
+  "files": [
+    "ci.mjs",
+    "commands.mjs",
+    "compare.mjs",
+    "index.mjs",
+    "job.mjs",
+    "release.mjs",
+    "standards-approval.yml",
+    "test-settings.mjs",
+    "tree.mjs"
+  ],
+  "packages": ["yaml@2.9.1"],
+  "wiring": { "kind": "run" },
+  "settings": [],
+  "rules": []
+}

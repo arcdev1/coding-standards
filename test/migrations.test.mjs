@@ -12,6 +12,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
+import { devNull } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
@@ -473,6 +474,30 @@ test("a git hook's variables do not point the check at another repository", () =
     assert.deepEqual(found(app), [])
   } finally {
     delete process.env.GIT_DIR
+  }
+})
+
+test('the safe.directory of a CI container reaches git', () => {
+  const { app } = makeApp()
+  const container = {
+    // Another user owns the checkout, and no file of settings says that it is safe.
+    GIT_TEST_ASSUME_DIFFERENT_OWNER: '1',
+    GIT_CONFIG_GLOBAL: devNull,
+    GIT_CONFIG_NOSYSTEM: '1',
+  }
+  const safe = {
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: 'safe.directory',
+    GIT_CONFIG_VALUE_0: '*',
+  }
+  const before = { ...process.env }
+  try {
+    Object.assign(process.env, container)
+    assert.throws(() => found(app), /dubious ownership/)
+    Object.assign(process.env, safe)
+    assert.deepEqual(found(app), [])
+  } finally {
+    process.env = before
   }
 })
 

@@ -29,8 +29,10 @@ import {
   parseCheck,
   parseProfile,
   parseReference,
+  PROFILE_CHECKS,
   referenceFile,
   referenceNames,
+  REQUIRED_CHECKS,
 } from './standards-sync.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -133,6 +135,26 @@ for (const file of readdirSync(profileDir).filter((f) => f.endsWith('.md'))) {
     `  ${name.padEnd(16)} ${String(lines).padStart(5)} lines${over}${refs}`,
   )
 }
+// The runner holds which checks an app must have, so that --check needs no network.
+const required = readdirSync(checkDir).filter(
+  (name) => loadCheck(name).required,
+)
+const named = Object.fromEntries(
+  readdirSync(profileDir)
+    .filter((f) => f.endsWith('.md'))
+    .sort()
+    .map((f) => f.replace(/\.md$/, ''))
+    .map((name) => [name, loadProfile(name).checks]),
+)
+for (const [list, held, real] of [
+  ['PROFILE_CHECKS', PROFILE_CHECKS, named],
+  ['REQUIRED_CHECKS', REQUIRED_CHECKS, required],
+])
+  if (JSON.stringify(held) !== JSON.stringify(real))
+    throw new Error(
+      `${list} in scripts/standards-sync.mjs is not what standard/ and checks/ say. Set it to ${JSON.stringify(real)}`,
+    )
+
 // Every reference parses, including one no profile names yet.
 for (const file of readdirSync(referenceDir).filter((f) => f.endsWith('.md')))
   loadReference(file.replace(/\.md$/, ''))

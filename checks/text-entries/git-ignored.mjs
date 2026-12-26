@@ -22,6 +22,14 @@ const OTHER_REPOSITORY = [
   'GIT_PREFIX',
 ]
 
+/** The environment for a git command about the folder it runs in. */
+export const gitEnv = () =>
+  Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([name]) => !OTHER_REPOSITORY.includes(name),
+    ),
+  )
+
 /**
  * What git ignores: `ignores(path)` for a path from `app` with forward slashes, and
  * `silence`, why git gave no answer. A tracked file is never ignored, whatever
@@ -29,11 +37,6 @@ const OTHER_REPOSITORY = [
  * own folder.
  */
 export function gitIgnored(app) {
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(
-      ([name]) => !OTHER_REPOSITORY.includes(name),
-    ),
-  )
   let listed
   try {
     listed = execFileSync(
@@ -45,7 +48,7 @@ export function gitIgnored(app) {
       {
         cwd: app,
         encoding: 'utf8',
-        env,
+        env: gitEnv(),
         maxBuffer: 1024 ** 3,
         stdio: ['ignore', 'pipe', 'pipe'],
       },

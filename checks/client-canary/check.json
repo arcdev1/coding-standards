@@ -1,7 +1,14 @@
 {
   "name": "client-canary",
   "title": "Server values in the client build",
-  "files": ["index.mjs", "build.mjs", "commands.mjs", "read.mjs"],
+  "files": [
+    "index.mjs",
+    "build.mjs",
+    "marks.mjs",
+    "watch.mjs",
+    "commands.mjs",
+    "read.mjs"
+  ],
   "packages": ["yaml@2.9.1"],
   "wiring": { "kind": "run" },
   "settings": [

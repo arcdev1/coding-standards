@@ -71,6 +71,7 @@ export function run({ app, settings }) {
       ]
     }),
   )
+  stopAtUnknownKinds({ tags, kinds, surfaces })
   const covered = new Set()
   const idle = new Map()
   for (const { kind, id, scenario } of tags)
@@ -129,24 +130,35 @@ function explain({ fresh, idle, tagged }) {
   })
 }
 
-/** The tags that name no route, no listed ID, or a kind that nothing lists. */
+/**
+ * Tags of a kind that "surfaces" does not name. They may all be right, so none of them is a
+ * finding that a baseline could record as wrong: the app has a setting to write.
+ */
+function stopAtUnknownKinds({ tags, kinds, surfaces }) {
+  const first = new Map()
+  for (const { kind, line, scenario } of tags)
+    if (!kinds.has(kind) && !first.has(kind))
+      first.set(kind, `@${kind}: (${scenario.path}:${line})`)
+  if (first.size === 0) return
+  const commands = [
+    ...surfaces,
+    ...[...first.keys()].map((kind) => [kind, '<command>']),
+  ].map((entry) => entry.map((text) => JSON.stringify(text)).join(': '))
+  throw new Error(
+    `the scenarios have tags of a kind that it does not know: ${[...first.values()].join(', ')}. For each kind, name the command that lists them under "surfaces" in .standards.json, one ID on each line: "bdd-coverage": { "surfaces": { ${commands.join(', ')} } }. If such a tag names nothing in the app, write it without the colon`,
+  )
+}
+
+/** The tags that name no route, or no ID that the app lists. */
 function strayTags({ tags, kinds }) {
   const found = new Map()
   for (const { kind, id, tag, line, scenario } of tags) {
     const at = `${scenario.path}#${tag}`
-    const place = `${scenario.path}:${line} has the tag ${tag}`
-    const known = [...kinds.keys()].map((name) => `@${name}:`).join(', ')
-    if (!kinds.has(kind))
+    if (!kinds.get(kind).includes(id))
       found.set(at, {
         rule: TAG,
         at,
-        why: `${place}, and "surfaces" lists nothing of the kind "${kind}", only ${known}`,
-      })
-    else if (!kinds.get(kind).includes(id))
-      found.set(at, {
-        rule: TAG,
-        at,
-        why: `${place}, and the app has no such ${kind}`,
+        why: `${scenario.path}:${line} has the tag ${tag}, and the app has no such ${kind}`,
       })
   }
   return [...found.values()]

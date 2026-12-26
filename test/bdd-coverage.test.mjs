@@ -1,11 +1,19 @@
 // Each example is an app of a few pages and feature files.
 import assert from 'node:assert/strict'
-import { mkdirSync, symlinkSync } from 'node:fs'
+import { mkdirSync, readFileSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { run } from '../checks/bdd-coverage/index.mjs'
-import { ROOT, tempDir, write } from './support.mjs'
+import {
+  ROOT,
+  makeApp as makeSyncedApp,
+  makeSource,
+  only,
+  runner,
+  tempDir,
+  write,
+} from './support.mjs'
 
 const PAGE = 'standards/page-scenario'
 const SURFACE = 'standards/surface-scenario'
@@ -59,22 +67,21 @@ const BASE = `Feature: Pages
   Scenario: The others
 ${SCENARIO}`
 
+const APP_FILES = {
+  'src/routeTree.gen.ts': treeOf(ROUTES),
+  'src/routes/index.tsx': page('/'),
+  'src/routes/clips.new.tsx': page('/clips/new'),
+  'src/routes/clips.$id.tsx': page('/clips/$id'),
+  'src/routes/docs.$.tsx': page('/docs/$'),
+  'src/routes/api.health.ts': page(
+    '/api/health',
+    'server: { handlers: { GET: () => new Response() } }',
+  ),
+  'features/base.feature': BASE,
+}
 function makeApp(files) {
   const app = tempDir('bdd')
-  write(app, {
-    'package.json': {},
-    'src/routeTree.gen.ts': treeOf(ROUTES),
-    'src/routes/index.tsx': page('/'),
-    'src/routes/clips.new.tsx': page('/clips/new'),
-    'src/routes/clips.$id.tsx': page('/clips/$id'),
-    'src/routes/docs.$.tsx': page('/docs/$'),
-    'src/routes/api.health.ts': page(
-      '/api/health',
-      'server: { handlers: { GET: () => new Response() } }',
-    ),
-    'features/base.feature': BASE,
-    ...files,
-  })
+  write(app, { 'package.json': {}, ...APP_FILES, ...files })
   mkdirSync(join(app, 'node_modules'))
   symlinkSync(
     join(ROOT, 'node_modules/typescript'),
@@ -89,6 +96,9 @@ const missing = (...addresses) => addresses.map((a) => [PAGE, `@route:${a}`])
 const BOTH = missing('/clips/new', '/clips/$id')
 const feature = (text) => ({ 'features/more.feature': text })
 const steps = (body) => ({ 'features/steps/more.steps.ts': body })
+const RULES = (...ids) => ({
+  'rules.mjs': `console.log(${JSON.stringify(ids.join('\n'))})`,
+})
 
 test('a page that nothing names is found, and an endpoint is no page', () => {
   const found = judge()
@@ -226,23 +236,69 @@ test('with "tagged", an address is not enough', () => {
 test('a tag that names nothing is found', () => {
   const text = `Feature: F
   @route:/clips/new @route:/clips/$id @route:/clips/old @route:/api/health
-  @fn:saveClip @mode:serial @retries:2 @timeout:5_000 @smoke
+  @mode:serial @retries:2 @timeout:5_000 @smoke
   Scenario: S
     When I write "@route:/nowhere" to "me@shop.test"
 `
   const found = judge(feature(text))
   assert.deepEqual(listed(found), [
     [TAG, 'features/more.feature#@route:/clips/old'],
-    [TAG, 'features/more.feature#@fn:saveClip'],
   ])
-  const [old, fn] = found.explain(found.findings)
-  assert.match(old, /more\.feature:2 has the tag .*the app has no such route/)
-  assert.match(fn, /more\.feature:3 .*nothing of the kind "fn", only @route:/)
+  assert.match(
+    found.explain(found.findings)[0],
+    /more\.feature:2 has the tag .*the app has no such route/,
+  )
 })
 
-const RULES = (...ids) => ({
-  'rules.mjs': `console.log(${JSON.stringify(ids.join('\n'))})`,
+// The tags may be right, so it asks for the setting and records none of them.
+test('tags of a kind that "surfaces" does not name stop it, with the line to add', () => {
+  const text = `Feature: F
+  @fn:saveClip @fn:readClip
+  Scenario: S
+${SCENARIO}
+  @rule:clip.read @api:/clips @route:/clips/old
+  Scenario: T
+${SCENARIO}`
+  const files = { ...feature(text), ...RULES('clip.read') }
+  assert.throws(
+    () => judge(files, { surfaces: { rule: 'node rules.mjs' } }),
+    ({ message }) => {
+      assert.match(message, /@fn: \(features\/more\.feature:2\)/)
+      assert.match(message, /@api: \(features\/more\.feature:7\)/)
+      assert.match(message, /name the command that lists them under "surfaces"/)
+      assert.ok(
+        message.includes(
+          `"bdd-coverage": { "surfaces": { "rule": "node rules.mjs", "fn": "<command>", "api": "<command>" } }`,
+        ),
+        message,
+      )
+      assert.doesNotMatch(message, /take it out/)
+      return true
+    },
+  )
 })
+
+test('--init prints that line, and --baseline records no tag as wrong', () => {
+  const app = makeSyncedApp({
+    files: {
+      '.standards.json': { checks: only({ 'bdd-coverage': {} }) },
+      ...APP_FILES,
+      ...feature(`Feature: F\n  @rule:clip.read\n  Scenario: S\n${SCENARIO}`),
+    },
+  })
+  const line = /"bdd-coverage": \{ "surfaces": \{ "rule": "<command>" \} \}/
+  runner(app, ['--source', makeSource()])
+  assert.match(runner(app, ['--init']).out, line)
+  assert.match(runner(app, ['--baseline']).out, line)
+  assert.doesNotMatch(
+    readFileSync(join(app, 'standards-baseline.json'), 'utf8'),
+    /clip\.read/,
+  )
+  const { code, out } = runner(app, ['--check'])
+  assert.equal(code, 1)
+  assert.match(out, line)
+})
+
 test('"surfaces" asks a scenario of each ID that a command prints', () => {
   const surfaces = { rule: 'node rules.mjs' }
   const text = `Feature: F

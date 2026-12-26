@@ -1,6 +1,6 @@
 // The import-loop check as an app runs it: through standards:check.
 import assert from 'node:assert/strict'
-import { mkdirSync, rmSync } from 'node:fs'
+import { mkdirSync, rmSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
@@ -9,13 +9,17 @@ import { makeApp, makeSource, readJson, runner, write } from './support.mjs'
 const RULE = 'standards/import-loop'
 const source = makeSource()
 
-/** An app with the loop check alone, synced, and seeded from `files` unless told not to. */
-function appWith(files, { seed = false } = {}) {
+/** An app with the loop check alone, synced, and seeded from `files` when told to. */
+function appWith(files, { seed = false, settings = {} } = {}) {
   const off = { off: 'not under test' }
   const app = makeApp({
     files: {
       '.standards.json': {
-        checks: { 'tanstack-lint': off, 'postgres-schema': off },
+        checks: {
+          'tanstack-lint': off,
+          'postgres-schema': off,
+          'import-loops': settings,
+        },
       },
       'eslint.config.js': 'export default []\n',
       'src/db/schema-standard.test.ts': 'export {}\n',
@@ -293,6 +297,125 @@ test('the check fails when dependency-cruiser is missing or another major', () =
   assertFails(app, 'needs dependency-cruiser@18.9.1, and 19.0.0 is installed')
   rmSync(join(app, 'node_modules/dependency-cruiser'), { recursive: true })
   assertFails(app, 'needs dependency-cruiser@18.9.1, and none is installed')
+})
+
+const TSCONFIG = {
+  compilerOptions: { module: 'ESNext', moduleResolution: 'bundler' },
+}
+
+/** Two packages whose `#lib` alias means a different folder in each. */
+const WORKSPACE = Object.fromEntries(
+  ['apps/web', 'apps/api'].flatMap((folder) => [
+    [
+      `${folder}/package.json`,
+      {
+        name: `@work/${folder.slice(5)}`,
+        type: 'module',
+        imports: { '#lib/*': './src/lib/*.ts' },
+        exports: { './main': './src/main.ts' },
+      },
+    ],
+    [`${folder}/tsconfig.json`, TSCONFIG],
+    [
+      `${folder}/src/main.ts`,
+      `import { x } from '#lib/x'\nexport const main = () => x\n`,
+    ],
+    [`${folder}/src/lib/x.ts`, 'export const x = 1\n'],
+  ]),
+)
+const PACKAGES = { packages: ['.', 'apps/web', 'apps/api'] }
+
+test('a workspace passes, and a loop is named from the root', () => {
+  const app = appWith(WORKSPACE, { settings: PACKAGES })
+  assertPasses(app)
+  write(app, {
+    'apps/api/src/lib/x.ts': `import type { main } from '../main'\nexport const x = (m: typeof main) => m\n`,
+  })
+  assertFails(
+    app,
+    `a loop of 2 files:
+    apps/api/src/lib/x.ts:1 imports apps/api/src/main.ts (types only)
+    apps/api/src/main.ts:1 imports apps/api/src/lib/x.ts`,
+  )
+})
+
+test('a loop between packages fails, by path and by package name', () => {
+  const byPath = appWith(
+    {
+      ...WORKSPACE,
+      'apps/web/src/lib/x.ts': `export { main as x } from '../../../api/src/main'\n`,
+      'apps/api/src/lib/x.ts': `export { x } from '../../../../tools/seed'\n`,
+      'tools/seed.ts': `export { main as x } from '../apps/web/src/main'\n`,
+    },
+    { settings: PACKAGES },
+  )
+  assertFails(byPath, 'a loop of 5 files')
+
+  const byName = appWith(
+    {
+      ...WORKSPACE,
+      'apps/web/src/lib/x.ts': `export { main as x } from '@work/api/main'\n`,
+      'apps/api/src/lib/x.ts': `import type { main } from '@work/web/main'\nexport const x = (m: typeof main) => m\n`,
+    },
+    { settings: PACKAGES },
+  )
+  mkdirSync(join(byName, 'node_modules/@work'))
+  for (const name of ['web', 'api'])
+    symlinkSync(
+      join(byName, 'apps', name),
+      join(byName, 'node_modules/@work', name),
+    )
+  assertFails(byName, 'a loop of 4 files')
+})
+
+test('every package folder is listed, or left out with a reason', () => {
+  for (const [settings, expected] of [
+    [
+      { packages: ['.', 'apps/web'] },
+      'does not name the package apps/api: add it',
+    ],
+    [{ packages: ['apps/web', 'apps/api'] }, 'does not name the package .: '],
+    [
+      { packages: [...PACKAGES.packages, 'apps/gone'] },
+      'names apps/gone, and there is no such folder',
+    ],
+    [
+      { packages: [...PACKAGES.packages, 'apps'] },
+      'names apps, and it holds no package.json',
+    ],
+    [{ packages: ['.', 'apps/web', 'apps/api', 'apps/api'] }, 'twice'],
+    [
+      { packages: ['.', 'apps/web'], leftOut: [{ folders: ['apps/api'] }] },
+      'a "leftOut" entry has no reason',
+    ],
+    [{ leftOut: [{ folders: ['.'], reason: 'x' }] }, 'lists no folder'],
+    [{ packages: [] }, 'lists no folder'],
+    [{ package: ['.'] }, '"package" is no setting'],
+  ])
+    assertFails(appWith(WORKSPACE, { settings }), expected)
+
+  assertPasses(
+    appWith(
+      {
+        ...WORKSPACE,
+        'apps/api/src/lib/x.ts': `import '../main'\nimport '#gone/x'\nexport const x = 1\n`,
+      },
+      {
+        settings: {
+          packages: ['.', 'apps/web'],
+          leftOut: [{ folders: ['apps/api'], reason: 'replaced next month' }],
+        },
+      },
+    ),
+  )
+})
+
+test('each package is checked for what could not be read', () => {
+  const app = appWith(WORKSPACE, { settings: PACKAGES })
+  write(app, { 'apps/api/src/lib/x.ts': `export { y as x } from '#lib/y'\n` })
+  assertFails(app, 'in apps/api: 1 imports lead to no file', '#lib/y')
+  rmSync(join(app, 'apps/api/tsconfig.json'))
+  assertFails(app, 'in apps/api: there is no tsconfig.json')
 })
 
 /** Replaces dependency-cruiser by a program that prints a fixed answer. */

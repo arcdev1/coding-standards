@@ -147,7 +147,7 @@ to `standards/<name>/`. You import it, and never edit it.
 | `text-entries`      | Reads the app's own texts: legal text is quoted in a step, no text is empty                  | `typescript`                                            |
 | `statement-counts`  | A statement counter for tests, and a test for each representative request                    | `pg`, `typescript`                                      |
 | `bdd-coverage`      | Refuses a page that no scenario that runs, and no step, names                                | `typescript`                                            |
-| `host-rules`        | Asks GitHub or Gitea, on a schedule, whether the branch rules still hold                     | none                                                    |
+| `host-rules`        | Asks GitHub or Gitea, on a schedule, whether the branch rules still hold                     | `yaml`                                                  |
 | `client-canary`     | Looks for server values in the client build, in CI                                           | `yaml`                                                  |
 | `loosening`         | Lists what a change loosens in the guards of the standard, for the owner's approval         | `yaml`                                                  |
 

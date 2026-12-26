@@ -781,6 +781,8 @@ for (const [profile, names] of Object.entries({
     'text-entries',
     'bdd-coverage',
     'statement-counts',
+    'host-rules',
+    'client-canary',
   ],
   'capacitor-pwa': ['import-loops', 'ci-workflows', 'migrations'],
   'python-fastapi': ['ci-workflows'],

@@ -130,6 +130,8 @@ export const PROFILE_CHECKS = {
     'text-entries',
     'bdd-coverage',
     'statement-counts',
+    'host-rules',
+    'client-canary',
   ],
 }
 export const REQUIRED_CHECKS = ['import-loops']

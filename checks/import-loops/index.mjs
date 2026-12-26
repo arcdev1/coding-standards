@@ -11,38 +11,94 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { join, relative, sep } from 'node:path'
+import { dirname, join, posix, relative, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
+const HERE = dirname(fileURLToPath(import.meta.url))
 const RULE = 'standards/import-loop'
 const SCRIPT = /\.[cm]?[jt]sx?$/
 const GENERATED = /\.gen\.[cm]?[jt]sx?$/
 const NOT_SOURCE =
   /(^|\/)(\.[^./][^/]*|node_modules|dist|build|coverage)(\/|$)|^standards\//
 
-/** Every script of the app, as paths relative to it with forward slashes. */
-function scripts(app) {
+/**
+ * The files of `app` that `wanted` accepts, as paths relative to it with forward
+ * slashes. Leaves out the folders in `skip`.
+ */
+function filesIn({ app, wanted, skip = [] }) {
   const walk = (folder) =>
     readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
       const path = join(folder, entry.name)
       const at = relative(app, path).split(sep).join('/')
       if (NOT_SOURCE.test(entry.isDirectory() ? `${at}/` : at)) return []
-      if (entry.isDirectory()) return walk(path)
-      return entry.isFile() && SCRIPT.test(at) ? [at] : []
+      if (entry.isDirectory()) return skip.includes(at) ? [] : walk(path)
+      return entry.isFile() && wanted.test(at) ? [at] : []
     })
   return walk(app)
 }
 
-/** What dependency-cruiser reads: [{ source, dependencies }]. */
-function cruise(app) {
+/**
+ * The package folders the settings list, or null when they list none and the app is
+ * one package. Throws on a package folder the settings do not account for, so a new
+ * package cannot go unread.
+ */
+function packageFolders({ app, settings }) {
+  const unknown = Object.keys(settings).find(
+    (key) => !['packages', 'leftOut'].includes(key),
+  )
+  if (unknown) throw new Error(`.standards.json: "${unknown}" is no setting`)
+  const { packages, leftOut = [] } = settings
+  if (packages === undefined && leftOut.length === 0) return null
+  if (!Array.isArray(packages) || packages.length === 0)
+    throw new Error('.standards.json: "packages" lists no folder')
+  if (
+    leftOut.some(({ reason }) => typeof reason !== 'string' || !reason.trim())
+  )
+    throw new Error('.standards.json: a "leftOut" entry has no reason')
+  const present = filesIn({ app, wanted: /(^|\/)package\.json$/ }).map((file) =>
+    posix.dirname(file),
+  )
+  const named = [...packages, ...leftOut.flatMap(({ folders }) => folders)]
+  for (const folder of named) {
+    if (named.indexOf(folder) !== named.lastIndexOf(folder))
+      throw new Error(`.standards.json names the folder ${folder} twice`)
+    if (!present.includes(folder))
+      throw new Error(
+        `.standards.json names ${folder}, and ${existsSync(join(app, folder)) ? 'it holds no package.json, or is not written as a plain path from the root' : 'there is no such folder'}`,
+      )
+  }
+  const missed = present.filter((folder) => !named.includes(folder))
+  if (missed.length > 0)
+    throw new Error(
+      `.standards.json does not name the package ${missed.join(', ')}: add it to "packages", or to "leftOut" with a reason`,
+    )
+  return { packages, present }
+}
+
+const inFolder = (folder) =>
+  `^${folder.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/`
+
+/**
+ * What dependency-cruiser reads in `folder`: [{ source, dependencies }]. In a
+ * workspace, it names a file of another package and does not open it.
+ */
+function cruise({ app, folder = '.', others }) {
   const home = join(app, 'node_modules/dependency-cruiser')
-  if (!existsSync(join(app, 'tsconfig.json')))
+  const cwd = join(app, folder)
+  if (!existsSync(join(cwd, 'tsconfig.json')))
     throw new Error('there is no tsconfig.json, so no alias can be followed')
   const { bin } = JSON.parse(readFileSync(join(home, 'package.json'), 'utf8'))
   const out = execFileSync(
     process.execPath,
     [
       join(home, bin.depcruise),
-      '--no-config',
+      ...(others
+        ? [
+            ...['--config', join(HERE, 'workspace.json')],
+            '--do-not-follow',
+            ['^\\.\\./', ...others.map(inFolder)].join('|'),
+          ]
+        : ['--no-config']),
       ...['--ts-config', 'tsconfig.json'],
       // Type-only imports count too.
       '--ts-pre-compilation-deps',
@@ -51,7 +107,7 @@ function cruise(app) {
       '.',
     ],
     {
-      cwd: app,
+      cwd,
       encoding: 'utf8',
       maxBuffer: 1024 ** 3,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -85,8 +141,11 @@ function mustResolve({ app, specifier }) {
 const LOCAL_IMPORT =
   /^(?:import|export)\b[^'"`;]*?\bfrom\s*['"]((?:\.{1,2}|#[\w-]*|[@~])\/[^'"]+)['"]/gm
 
-/** Throws when dependency-cruiser missed files or imports, naming some of them. */
-function assertComplete({ app, modules }) {
+/**
+ * Throws when dependency-cruiser missed files or imports of the package in `app`,
+ * naming some of them. `skip` holds the packages inside it.
+ */
+function assertComplete({ app, modules, skip }) {
   const read = new Map(modules.map((m) => [m.source, m.dependencies]))
   const some = (list) =>
     list
@@ -94,7 +153,7 @@ function assertComplete({ app, modules }) {
       .map((line) => `\n      ${line}`)
       .join('') + (list.length > 5 ? `\n      and ${list.length - 5} more` : '')
 
-  const files = scripts(app)
+  const files = filesIn({ app, wanted: SCRIPT, skip })
   const unread = files.filter((file) => !read.has(file))
   if (files.length === 0) throw new Error('the app has no source file')
   if (unread.length > 0)
@@ -130,6 +189,34 @@ function assertComplete({ app, modules }) {
     throw new Error(
       `dependency-cruiser missed ${unseen.length} of ${written} imports:${some(unseen)}`,
     )
+}
+
+/** What was read in each package, as one list with paths from the app's root. */
+function readPackages({ app, packages, present }) {
+  return packages.flatMap((folder) => {
+    const others = present
+      .filter((other) => other !== folder)
+      .map((other) => posix.relative(folder, other))
+      .filter((other) => other && !other.startsWith('..'))
+    try {
+      const read = cruise({ app, folder, others }).filter(
+        ({ source }) =>
+          !source.startsWith('../') &&
+          !others.some((other) => source.startsWith(`${other}/`)),
+      )
+      assertComplete({ app: join(app, folder), modules: read, skip: others })
+      const fromRoot = (path) => posix.join(folder, path)
+      return read.map(({ source, dependencies }) => ({
+        source: fromRoot(source),
+        dependencies: dependencies.map((d) => ({
+          ...d,
+          resolved: fromRoot(d.resolved),
+        })),
+      }))
+    } catch (err) {
+      throw new Error(`in ${folder}: ${err.message}`)
+    }
+  })
 }
 
 /** The app's imports of its own files: [{ at, from, to, specifier, typeOnly }]. */
@@ -256,7 +343,7 @@ function describe({ app, loop, cut, isNew }) {
       : '  Move what it needs to a file that both can import, or pass it in as an argument.',
     ...(old > 0
       ? [
-          `  It adds to an old tangle of ${files} files. The baseline allows the ${old} imports already there, and no other.`,
+          `  It adds to an old loop. The baseline allows the ${old} imports already there, and no other. With the new ones, ${files} files are in the loop.`,
         ]
       : []),
   ].join('\n')
@@ -267,9 +354,12 @@ function describe({ app, loop, cut, isNew }) {
  * a loop, as { rule, at }, and `explain(fresh)`: the messages for the ones the
  * baseline does not allow. Throws when it cannot vouch for what it read.
  */
-export function run({ app }) {
-  const modules = cruise(app)
-  assertComplete({ app, modules })
+export function run({ app, settings = {} }) {
+  const workspace = packageFolders({ app, settings })
+  const modules = workspace
+    ? readPackages({ app, ...workspace })
+    : cruise({ app })
+  if (!workspace) assertComplete({ app, modules })
   const imports = importsOf(modules)
   return {
     findings: loopsIn(imports)

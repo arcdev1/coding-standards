@@ -3,6 +3,7 @@ name: capacitor-pwa
 title: Offline-first PWA with Capacitor
 summary: The client of an offline-first app: a Vite React SPA on TanStack Router, installable as a PWA, wrapped by Capacitor, with domain data on the device in Dexie and an optional small server API.
 references: ci, test-harness, visual-directions
+checks: import-loops
 ---
 
 <!-- slot: stack -->
@@ -88,6 +89,11 @@ Node-side configs, and any server package. Every `tsconfig` declares `strict`,
 | `test`      | `vitest run`                                                      |
 | `test:e2e`  | `pnpm build && bddgen && playwright test`, against `vite preview` |
 
+**The sync copies one check into `standards/`, beside this file.** `import-loops` reads every import
+and refuses a loop between files ([§4](#4-project-structure)). `standards:check` runs it. It needs
+the `dependency-cruiser` package, and in a workspace it needs the list of package folders in
+`.standards.json`. `node scripts/standards-sync.mjs --init` prints what is still to do.
+
 `test:e2e` builds first because `vite preview` serves whatever `dist/` holds. An out-of-date build
 passes scenarios against old code.
 <!-- /slot -->
@@ -121,6 +127,12 @@ its concept in each ring it touches (`src/domain/project.ts`).
 
 - **Import only toward the pure core.** `domain` ← `db` ← `lib` ← `hooks` ← `components` ← `routes` ←
   `main`. `db` may import the analytics module, which imports nothing from `db`.
+- **No file imports itself back, directly or through other files.** `standards/import-loop` checks it,
+  inside one ring as well as between rings. `import type`, `import()`, and `export … from` count. The
+  failure names the import that is cheapest to cut: move what it brings in to a file that both can
+  import. Old loops stay in `standards-baseline.json`, import by import, and a new import in one
+  fails. In review, look at `import.meta.glob` and at an `import()` whose path is built at run time,
+  because the check cannot follow them.
 - **Never import `db` in a component.** Every write then goes through the repository.
 - **Add no barrels** (an `index.ts` that re-exports other modules).
 - **The client and a server package never import each other.** The wire contract is JSON at `/api/*`.

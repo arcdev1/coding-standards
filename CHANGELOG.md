@@ -20,10 +20,11 @@ Before you take this version:
 
 Added:
 
-- `import-loops`, for the `tanstack-start` profile: it reads every import and refuses a loop
-  between files. It fails when it cannot follow the app's imports. The failure lists the loop file
-  by file and names the import that is cheapest to cut. The baseline records each import inside an
-  old loop, so a new one fails.
+- `import-loops`, for the `tanstack-start` and `capacitor-pwa` profiles: it reads every import and
+  refuses a loop between files. It fails when it cannot follow the app's imports. The failure lists
+  the loop file by file and names the import that is cheapest to cut. The baseline records each
+  import inside an old loop, so a new one fails. In a workspace, `packages` in `.standards.json`
+  lists the folders to read.
 - `standards:check` can run a check itself, so the app wires in nothing.
 
 Rules whose meaning changes:
@@ -32,7 +33,7 @@ Rules whose meaning changes:
   imports at runtime. The slices a composition root wires never import it back.
 - Core §2: `standards:check` passes on every commit, on a developer's machine and in CI.
   Before, only the README named it, and only for CI.
-- Profile `tanstack-start` §4: the rule covers files as well as slices.
+- Profiles `tanstack-start` and `capacitor-pwa` §4: the rule covers files as well as slices.
 
 ## 5.0.0 — 2026-12-25
 

@@ -2068,47 +2068,54 @@ rules that no check holds.
    ([§2](#2-formatting-lint-and-types-automated)). Read the reason of every exemption,
    suppression and setting that the change adds. Each one is unavoidable or links the
    owner's decision ([§5.3](#53-comments)).
-2. **Stack-first?** No hand-written version of a framework primitive
-   ([§0](#0-first-principle-idiomatic-stack-first)).
+2. **Stack-first?** No hand-written version of a framework primitive, and no edited
+   generated code ([§0](#0-first-principle-idiomatic-stack-first)).
 3. **Right permission?** A check sees that a guard is there. You see whether it asks for
-   the right permission, and whether its test shows a refusal
+   the right permission. A new navigation entry names its permission, and no code compares
+   a role's name
    ([§8.1](#81-permissions-and-navigation)).
 4. **No secret in the wrong place?** None reaches a client
-   ([§6](#6-server--client-boundary)), a log, or pull-request CI. A new deploy secret
-   opens only for the branch that deploys
+   ([§6](#6-server--client-boundary)) or pull-request CI. A new deploy secret opens only for the branch that deploys
    ([§12.1](#121-continuous-integration-and-deploys)).
 5. **States and moves?** No invalid state or move that you can name, and the write guards
    a stored move ([§8.2](#82-state-machines)).
 6. **Data access?** Every query that could cross owners has the owner's scope. Writes that
-   belong together share a transaction
+   belong together share a transaction. A duplicate value comes out as `CONFLICT`
    ([§7.2](#72-data-access-modules-repositories)). A stale version is refused
    ([§7.3](#73-optimistic-locking)).
-7. **Migration safe on the data that is there?** It says what happens to old rows, how
-   long it locks a table, and how to go back ([§7.4](#74-migrations)).
+7. **Migration generated?** Hand-written SQL is only in a tracked custom migration, for
+   what the schema definition cannot say ([§7.4](#74-migrations)).
 8. **Round trips?** One level of server calls, no awaits in sequence that could run
-   together, no query in a loop, and no outside call inside a transaction
+   together, no query in a loop, and no outside call inside a transaction. A new filter,
+   join or sort on a table that grows has an index. A feature's main read and main write
+   are on the list of counted requests
    ([§7.5](#75-round-trips-and-connections)).
-9. **Failures?** A `Result` only where the direct caller branches on it, and never to
-   abort a transaction ([§5.2](#52-return-values)). The user sees each failure that
-   matters to them ([§9](#9-errors-and-middleware)).
+9. **Failures?** An app error code for a failure that ends the request
+   ([§9](#9-errors-and-middleware)). A `Result` only where the direct caller branches on
+   it, and never to abort a transaction ([§5.2](#52-return-values)).
 10. **Input?** One lenient shared schema, cleaning in the service, owner from context
     ([§8](#8-domain--service-layer-and-validation)).
-11. **Names and comments?** Names say what a thing is. A comment says only what the code
-    cannot ([§5.3](#53-comments)). An instruction file restates nothing
+11. **Order and comments?** A module reads from the top down
+    ([§5](#5-module-organization)). A comment says only what the code cannot
+    ([§5.3](#53-comments)). An instruction file restates nothing
     ([§5.4](#54-agent-instructions)).
 12. **Would each new test fail?** Break the behavior in your mind, or in the code. A test
-    that still passes proves nothing. None repeats another ([§11](#11-testing)).
+    that still passes proves nothing. Each one tests through the exported API, repeats no
+    other, and gives the same result on a slow machine ([§11](#11-testing)).
 13. **Behavior covered end to end?** A check sees that a scenario opens a page. You see
     whether a scenario shows each distinct behavior that the diff adds, changes, fixes, or
-    removes, and whether its `Then` steps fail with the feature removed
+    removes, and whether its `Then` steps fail with the feature removed. None repeats
+    another or a faster test, and only unbuilt behavior is `@pending`
     ([§11.1](#111-end-to-end-coverage)).
 14. **Looked at?** The author checked four views and went through the page with the
     keyboard. `DESIGN.md` and `/design-system` show what is new, and the owner picked a
     new direction ([§10.1](#101-visual-design), [§10.2](#102-accessibility)).
-15. **CI still proves it?** No lane lost a check
+15. **CI still proves it?** No lane lost a check. A push lane split in two is a recorded
+    trial, and its last job fails closed
     ([§12.1](#121-continuous-integration-and-deploys)).
 16. **TanStack specifics?** A module that holds a secret is the leaf with the `server-only` marker
    ([§6](#6-server--client-boundary)). No screen fetches on mount what its route could load
-   ([§7.5](#75-round-trips-and-connections)).
+   ([§7.5](#75-round-trips-and-connections)). A new error code has its status
+   ([§9](#9-errors-and-middleware)).
 17. **Code smells?** Go through [§13](#13-code-smell-baseline) and flag findings as
     judgment calls, not hard violations.

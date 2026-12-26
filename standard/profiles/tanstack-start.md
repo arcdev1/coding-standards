@@ -626,7 +626,8 @@ tag `@route:/clips/$id`.
 <!-- slot: 14 -->
 1. **TanStack specifics?** A module that holds a secret is the leaf with the `server-only` marker
    ([§6](#6-server--client-boundary)). No screen fetches on mount what its route could load
-   ([§7.5](#75-round-trips-and-connections)).
+   ([§7.5](#75-round-trips-and-connections)). A new error code has its status
+   ([§9](#9-errors-and-middleware)).
 <!-- /slot -->
 
 <!-- slot: 12 -->

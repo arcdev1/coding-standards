@@ -41,7 +41,8 @@ Added:
 - `standards:check` fails when a check of the app's profiles is missing. `--init` runs the checks, and
   finds a package in a workspace package.
 - `.standards.json` takes `"owner"`, the number of the owner's account on the git host.
-- `loosening`, for `tanstack-start`, `capacitor-pwa` and `python-fastapi`: `standards:check` prints what a change loosens in the standard's guards.
+- `loosening`, for `tanstack-start`, `capacitor-pwa` and `python-fastapi`: `standards:check` prints what a
+  change loosens in the standard's guards.
   The job `standards-approval` fails until the owner has approved each line with a review. No app may
   switch the check off. `kotlin-spring` and `rust-cli` do not have it in this version, because it needs the
   npm package `yaml`.

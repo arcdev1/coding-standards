@@ -31,13 +31,21 @@ for (const vitest of ['vitest4', 'vitest5']) {
     const app = makeApp({
       files: {
         [wiring.file]: wiring.lines.join('\n') + '\n',
-        'src/db/index.ts': `import pg from 'pg'
+        'src/db/index.ts': `import '@tanstack/react-start/server-only'
+import pg from 'pg'
 export const db = { $client: new pg.Pool(${JSON.stringify({ host, port, user, database })}) }
 `,
         'vitest.config.ts': `export default {
   resolve: { alias: { '#': new URL('./src', import.meta.url).pathname } },
 }
 `,
+        // Stands in for the package, of which the app uses the marker only.
+        'node_modules/@tanstack/react-start/package.json': {
+          name: '@tanstack/react-start',
+          type: 'module',
+          exports: { './server-only': './server-only.js' },
+        },
+        'node_modules/@tanstack/react-start/server-only.js': 'export {}\n',
       },
     })
     const modules = join(app, 'node_modules')

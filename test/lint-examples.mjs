@@ -293,4 +293,585 @@ export const examples = {
       ],
     ],
   },
+  'service-clock': {
+    pass: [
+      [
+        'src/context/clock.ts',
+        'export const systemClock = { now: () => new Date() }\n',
+      ],
+      // Named in the clockModules setting.
+      ['src/lib/clock.ts', 'export const now = () => Date.now()\n'],
+      ['src/clock/a.ts', 'export const at = (ms) => new Date(ms)\n'],
+      ['src/clock/a-fns.ts', 'export const at = () => new Date()\n'],
+      ['src/clock/a-middleware.ts', 'export const at = () => new Date()\n'],
+      ['src/routes/api/clock.ts', 'export const at = () => new Date()\n'],
+      ['src/hooks/use-now.ts', 'export const at = () => new Date()\n'],
+      ['src/clock/use-now.ts', 'export const at = () => new Date()\n'],
+      ['src/db/auth-schema.ts', 'export const at = () => new Date()\n'],
+      ['src/clock/a.test.ts', 'export const at = () => new Date()\n'],
+      ['src/server/test-support/a.ts', 'export const at = () => Date.now()\n'],
+      // The framework calls a task, so the task hands its service the time.
+      [
+        'src/clock/digest-task.ts',
+        'export const task = defineTask({ run: () => digest({ now: new Date() }) })\n',
+      ],
+    ],
+    fail: [
+      ['src/clock/b.ts', 'export const at = () => Date.now()\n'],
+      ['src/clock/c.ts', 'export const at = () => new Date()\n'],
+      ['src/clock/d.ts', 'export const due = (now = new Date()) => now\n'],
+      ['src/clock/e.ts', 'export const f = (o) => o.clock ?? Date.now\n'],
+      ['src/clock/f.ts', 'export const at = () => performance.now()\n'],
+      ['src/clock/g.ts', 'export const at = () => dayjs()\n'],
+      [
+        'src/clock/h-repo.ts',
+        'export const f = () => ({ updatedAt: new Date() })\n',
+      ],
+    ],
+  },
+  'service-random': {
+    pass: [
+      ['src/random/a.ts', 'export const id = () => crypto.randomUUID()\n'],
+      ['src/random/b.ts', 'export const most = Math.max(1, 2)\n'],
+      [
+        'src/components/ui/sidebar.tsx',
+        'export const width = () => Math.random()\n',
+      ],
+    ],
+    fail: [
+      ['src/random/c.ts', 'export const code = () => Math.random()\n'],
+      ['src/random/d.ts', 'export const source = { next: Math.random }\n'],
+      ['src/hooks/use-id.ts', 'export const id = () => `a_${Math.random()}`\n'],
+    ],
+  },
+  'query-outside-repo': {
+    pass: [
+      [
+        'src/query/o.ts',
+        "export const f = () => pool.query('select 1')\nexport const g = (c) => c.query(options)\n",
+      ],
+      [
+        'src/query/a-repo.ts',
+        'export const f = ({ context }) => conn(context).select().from(t)\n',
+      ],
+      ['src/db/seed.ts', 'export const f = () => db.insert(t).values(v)\n'],
+      [
+        'src/query/b.ts',
+        'export const f = (o) => db.transaction((tx) => insertOrder({ context: { tx } }))\n',
+      ],
+      ['src/query/c.ts', 'export const f = (m, key) => m.delete(key)\n'],
+      ['src/query/d.ts', 'export const f = (list) => list.query.findMany()\n'],
+      ['src/devsupport/a.ts', 'export const f = () => db.insert(t)\n'],
+      // A health check reads no table.
+      ['src/query/e.ts', 'export const f = () => db.execute(sql`select 1`)\n'],
+    ],
+    fail: [
+      [
+        'src/query/n.ts',
+        "export const f = (o) => o.pool.query('select * from t')\n",
+      ],
+      [
+        'src/query/m.ts',
+        "export const f = () => pool.query('select * from t')\n",
+      ],
+      ['src/query/f.ts', 'export const f = () => db.select().from(t)\n'],
+      [
+        'src/query/g.ts',
+        'export const f = ({ context }) => context.tx.insert(t).values(v)\n',
+      ],
+      [
+        'src/query/h.ts',
+        'export const f = (c) => conn(c).update(t).set({ a: 1 })\n',
+      ],
+      ['src/query/i.ts', 'export const f = (c) => (c?.tx ?? db).delete(t)\n'],
+      [
+        'src/query/j.ts',
+        'export const f = (o) => db.query.order.findMany(o)\n',
+      ],
+      [
+        'src/routes/api/query.ts',
+        'export const f = () => db.execute(sql`select * from t`)\n',
+      ],
+      [
+        'src/query/k.ts',
+        'export const f = (cte) => db.with(cte).select().from(cte)\n',
+      ],
+      ['src/query/l-fns.ts', 'export const f = () => db.$count(t)\n'],
+    ],
+  },
+  'repo-read-throws': {
+    pass: [
+      [
+        'src/read/a-repo.ts',
+        "export function updateOrder() { throw new AppError('CONFLICT') }\n",
+      ],
+      // Counts a use, so it writes.
+      [
+        'src/read/b-repo.ts',
+        "export function countSignIn() { throw new AppError('CONFLICT') }\n",
+      ],
+      [
+        'src/read/c.ts',
+        "export function loadOrder() { throw new AppError('NOT_FOUND') }\n",
+      ],
+      [
+        'src/read/d-repo.ts',
+        'export function settle() { throw new Error() }\n',
+      ],
+      [
+        'src/read/e-repo.ts',
+        'export function findOrder() { try { throw new Error() } catch { return [] } }\n',
+      ],
+    ],
+    fail: [
+      [
+        'src/read/f-repo.ts',
+        "export async function loadOrder() { if (!row) throw new AppError('NOT_FOUND') }\n",
+      ],
+      [
+        'src/read/g-repo.ts',
+        'export const findOrder = async () => { throw new Error() }\n',
+      ],
+      [
+        'src/read/h-repo.ts',
+        'export function listOrders() { const rows = all.map((r) => { throw new Error() }); return rows }\n',
+      ],
+    ],
+  },
+  'repo-permission': {
+    pass: [
+      [
+        'src/grant/a-repo.ts',
+        "import type { Role } from '#/authz/permissions'\n",
+      ],
+      ['src/grant/b.ts', "import { can } from '#/authz/permissions'\n"],
+      [
+        'src/grant/c-repo.ts',
+        "import { permissions } from '#/db/schema/permissions'\n",
+      ],
+      ['src/authz/role-repo.ts', "import { ROLES } from '#/authz/roles'\n"],
+      ['src/grant/d-repo.ts', "import { a } from './authorized-people'\n"],
+    ],
+    fail: [
+      ['src/grant/e-repo.ts', "import { can } from '#/authz/permissions'\n"],
+      ['src/grant/f-repo.ts', "import { can } from '../authorization/can'\n"],
+      ['src/grant/g-repo.ts', "import { ROLES } from './permissions'\n"],
+    ],
+  },
+  'error-message-branch': {
+    pass: [
+      [
+        'src/fault/s.ts',
+        "switch (error.code) {\n  case 'CONFLICT':\n    f()\n}\n",
+      ],
+      [
+        'src/fault/a.ts',
+        "export const f = (error) => error.code === 'CONFLICT'\n",
+      ],
+      ['src/fault/b.ts', "export const f = (error) => error.message !== ''\n"],
+      // A prefix that a wire format defines.
+      [
+        'src/fault/c.ts',
+        "export const f = (error) => error.message.startsWith('[')\n",
+      ],
+      ['src/fault/d.ts', "export const f = (chat) => chat.message === 'hi'\n"],
+      [
+        'src/fault/e.ts',
+        'export const f = (error) => error.message === error.code\n',
+      ],
+    ],
+    fail: [
+      [
+        'src/fault/r.ts',
+        "switch (error.message) {\n  case 'Taken':\n    f()\n    break\n  case 'Gone':\n    g()\n}\n",
+      ],
+      [
+        'src/fault/f.ts',
+        "export const f = (err) => err.message === 'Not found'\n",
+      ],
+      [
+        'src/fault/g.ts',
+        "export const f = (error) => error.message.includes('in use')\n",
+      ],
+      [
+        'src/fault/h.ts',
+        "export const f = (e) => 'Taken' !== (e as Error).message\n",
+      ],
+      [
+        'src/fault/i.ts',
+        "export const f = (error) => error?.message?.includes('in use')\n",
+      ],
+    ],
+  },
+  'error-cause': {
+    pass: [
+      [
+        'src/fault/w.ts',
+        "try { f() } catch (cause) { throw new AppError('CONFLICT', 'Taken', { cause }) }\n",
+      ],
+      [
+        'src/fault/v.ts',
+        "try { f() } catch (error) { throw new AppError('CONFLICT', 'Taken', { ...options, status: 4 }) }\n",
+      ],
+      [
+        'src/fault/j.ts',
+        "try { f() } catch (error) { throw new AppError('CONFLICT', 'Taken', { cause: error }) }\n",
+      ],
+      [
+        'src/fault/k.ts',
+        "try { f() } catch (error) { throw new AppError('CONFLICT', { cause: error }) }\n",
+      ],
+      [
+        'src/fault/l.ts',
+        "try { f() } catch { throw new AppError('CONFLICT', 'Taken') }\n",
+      ],
+      [
+        'src/fault/m.ts',
+        "try { f() } catch (error) { later(() => { throw new AppError('CONFLICT') }) }\n",
+      ],
+      [
+        'src/fault/n.ts',
+        "try { throw new AppError('CONFLICT') } catch (error) { log(error) }\n",
+      ],
+      [
+        'src/fault/o.ts',
+        "try { f() } catch (error) { try { g() } catch { throw new AppError('CONFLICT') } }\n",
+      ],
+    ],
+    fail: [
+      [
+        'src/fault/u.ts',
+        "try { f() } catch (error) { throw new AppError('CONFLICT', { status: 4 }) }\n",
+      ],
+      [
+        'src/fault/t.ts',
+        "try { f() } catch (error) { throw new AppError('CONFLICT', 'Taken', { status: 4 }) }\n",
+      ],
+      [
+        'src/fault/p.ts',
+        "try { f() } catch (error) { throw new AppError('CONFLICT', 'Taken') }\n",
+      ],
+      [
+        'src/fault/q.ts',
+        "try { f() } catch (error) { if (isTaken(error)) { throw new AppError('CONFLICT') } throw error }\n",
+      ],
+    ],
+  },
+  'env-in-function': {
+    pass: [
+      ['src/env/h.ts', 'export const { APP_URL } = process.env\n'],
+      ['src/env/a.ts', 'export const url = process.env.APP_URL\n'],
+      ['src/config/a.ts', 'export const f = () => process.env.APP_URL\n'],
+      // Named in the configModules setting.
+      ['src/lib/config.ts', 'export const f = () => process.env.APP_URL\n'],
+      ['src/env/b.ts', 'export const url = (() => process.env.APP_URL)()\n'],
+      ['src/env/c.ts', 'export const f = (env = process.env) => env.APP_URL\n'],
+      ['src/env/d.ts', "export const f = () => { process.env.TZ = 'UTC' }\n"],
+    ],
+    fail: [
+      [
+        'src/env/g.ts',
+        'export const f = () => {\n  const { APP_URL } = process.env\n  return APP_URL\n}\n',
+      ],
+      ['src/env/e.ts', 'export const f = () => process.env.APP_URL\n'],
+      ['src/env/f.ts', "export const f = () => process.env['APP_URL']\n"],
+      [
+        'src/routes/api/env.ts',
+        'export function f() { return process.env.APP_URL }\n',
+      ],
+    ],
+  },
+  'db-mock': {
+    pass: [
+      [
+        'src/mock/n.test.ts',
+        "vi.mock('#/db/auth-schema')\nvi.mock('#/db/schema/order')\n",
+      ],
+      ['src/mock/a.test.ts', "vi.mock('#/mail/mailer')\n"],
+      ['src/mock/b.test.ts', "vi.mock('#/order/order-db-names')\n"],
+      [
+        'src/mock/c.test.ts',
+        "import type { PGlite } from '@electric-sql/pglite'\n",
+      ],
+      // Runs the real transaction, after a hook.
+      [
+        'src/mock/d.test.ts',
+        "vi.mock('#/db', async (original) => {\n  const actual = await original()\n  return { ...actual, inTransaction: (...a) => { hook(); return actual.inTransaction(...a) } }\n})\n",
+      ],
+    ],
+    fail: [
+      ['src/db/m.test.ts', "vi.mock('./client')\n"],
+      ['src/mock/l.test.ts', "vi.mock('#/db/client')\n"],
+      ['src/mock/e.test.ts', "vi.mock('#/db', () => ({ db: {} }))\n"],
+      ['src/mock/f.test.ts', "vi.doMock('../db/index.ts')\n"],
+      ['src/mock/g.test.ts', "vi.mock(import('@/db'))\n"],
+      ['src/mock/h.test.ts', "vi.mock('pg')\n"],
+      ['src/mock/i.test.ts', "vi.mock('drizzle-orm/node-postgres')\n"],
+      [
+        'src/mock/j.test.ts',
+        "vi.mock('#/db', async (original) => ({ ...(await original()), inTransaction: (c, work) => work({}) }))\n",
+      ],
+      [
+        'src/test/database.ts',
+        "import { PGlite } from '@electric-sql/pglite'\n",
+      ],
+      ['src/mock/k.test.ts', "const lite = await import('node:sqlite')\n"],
+    ],
+  },
+  'test-random': {
+    pass: [
+      [
+        'src/test/run-seed.ts',
+        'export const seed = Number(process.env.TEST_SEED ?? Math.floor(Math.random() * 9))\n',
+      ],
+      [
+        'src/test/other-seed.ts',
+        'export const seed = process.env.SEED ? 1 : Math.random()\n',
+      ],
+      ['src/test/spy.ts', "vi.spyOn(Math, 'random')\nMath.random = seeded\n"],
+    ],
+    fail: [
+      ['src/random/e.test.ts', 'const n = Math.random()\n'],
+      ['features/steps/users.ts', 'export const n = () => Math.random()\n'],
+      [
+        'src/test/port.ts',
+        'export const port = process.env.PORT ?? Math.random()\n',
+      ],
+    ],
+  },
+  'test-support-import': {
+    pass: [
+      [
+        'src/support/a.ts',
+        "import type { Guard } from '#/test-support/guard'\n",
+      ],
+      [
+        'src/support/a-fns.ts',
+        "import { clock } from '#/test-support/clock'\n",
+      ],
+      [
+        'src/context/server-clock.ts',
+        "import { clock } from '#/test-support/clock'\n",
+      ],
+      [
+        'src/support/a.test.ts',
+        "import { clock } from '#/test-support/clock'\n",
+      ],
+      ['src/support/b.ts', "import { a } from 'some-lib/test-support/a'\n"],
+    ],
+    fail: [
+      ['src/support/c.ts', "import { hold } from '#/test-support/hold'\n"],
+      [
+        'src/support/d.ts',
+        "export const f = async () => import('../testsupport/hold')\n",
+      ],
+      ['src/components/e.tsx', "import { hold } from '#/test-support/hold'\n"],
+    ],
+  },
+  'color-literal': {
+    pass: [
+      [
+        'src/color/a.tsx',
+        'export const A = () => <p className="bg-primary/50 text-white border-black" />\n',
+      ],
+      [
+        'src/color/b.tsx',
+        'export const B = () => <p className="bg-[var(--x,#fff)] text-[hsl(var(--x))] fill-[oklch(from_var(--x)_l_c_h)] shadow-[0_1px_#000]" />\n',
+      ],
+      [
+        'src/color/c.tsx',
+        "export const C = () => <p style={{ color: 'var(--x, #fff)', width: '3px' }} />\n",
+      ],
+      [
+        'src/color/d.ts',
+        "export const size = 'text-500 grid-red-50 bg-gray-5000 my-text-red-500'\n",
+      ],
+      ['src/components/ui/badge.tsx', "export const badge = 'bg-red-500'\n"],
+      // A mail client has no stylesheet to read a token from.
+      [
+        'src/color/e.tsx',
+        "import { Text } from '@react-email/components'\nexport const E = () => <Text style={{ color: '#333' }} />\n",
+      ],
+      ['src/color/f.ts', "export const pixel = { background: '#ffffff' }\n"],
+    ],
+    fail: [
+      [
+        'src/color/g.tsx',
+        'export const G = () => <p className="p-2 text-stone-500" />\n',
+      ],
+      ['src/color/h.ts', "export const warn = 'dark:hover:bg-amber-950/40'\n"],
+      [
+        'src/color/i.tsx',
+        'export const I = () => <p className={`border-b-red-500! ${x}`} />\n',
+      ],
+      ['src/color/j.ts', "export const brand = 'bg-[#1f6feb]'\n"],
+      ['src/color/k.ts', "export const brand = 'bg-[oklch(0.3_0.1_150)]'\n"],
+      [
+        'src/color/l.tsx',
+        "export const L = () => <p style={{ color: '#1f6feb' }} />\n",
+      ],
+      [
+        'src/color/m.tsx',
+        "export const M = () => <p style={{ backgroundColor: on ? 'hsl(0, 70%, 20%)' : 'var(--x)' }} />\n",
+      ],
+    ],
+  },
+  'ensure-query-data': {
+    pass: [
+      [
+        'src/routes/a.tsx',
+        "export const f = (c) => c.query({ ...options, staleTime: 'static' })\n",
+      ],
+    ],
+    fail: [
+      [
+        'src/routes/b.tsx',
+        'export const f = ({ context }) => context.queryClient.ensureQueryData(options)\n',
+      ],
+    ],
+  },
+  'use-session': {
+    pass: [
+      ['src/routes/c.tsx', 'export const f = () => Route.useRouteContext()\n'],
+      ['src/routes/d.tsx', 'export const f = () => authClient.signOut()\n'],
+    ],
+    fail: [
+      ['src/routes/e.tsx', 'export const f = () => authClient.useSession()\n'],
+    ],
+  },
+  'server-only-marker': {
+    pass: [
+      [
+        'src/marker/k.ts',
+        "import { neon } from './colors'\nexport const pink = neon('pink')\n",
+      ],
+      [
+        'src/marker/j.ts',
+        "import { neon } from '@neondatabase/serverless'\nexport const open = (url) => neon(url)\n",
+      ],
+      [
+        'src/marker/a.ts',
+        "// The client.\nimport '@tanstack/react-start/server-only'\nimport { Pool } from 'pg'\nexport const pool = new Pool({ max: 5 })\n",
+      ],
+      [
+        'src/marker/b.ts',
+        "import { Pool } from 'pg'\nexport const open = () => new Pool({ max: 5 })\n",
+      ],
+      [
+        'src/marker/c.ts',
+        "import { Pool } from 'undici'\nexport const pool = new Pool('http://x')\n",
+      ],
+      [
+        'src/marker/d.ts',
+        'export const isServer = import.meta.env.SSR\nif (import.meta.env.SSR) start()\n',
+      ],
+    ],
+    fail: [
+      [
+        'src/marker/i.ts',
+        "import { neon } from '@neondatabase/serverless'\nexport const sql = neon(url)\n",
+      ],
+      [
+        'src/marker/e.ts',
+        "import { Pool } from 'pg'\nexport const pool = new Pool({ max: 5 })\n",
+      ],
+      [
+        'src/marker/f.ts',
+        "import { betterAuth } from 'better-auth'\nimport '@tanstack/react-start/server-only'\nexport const auth = betterAuth({})\n",
+      ],
+      ['src/marker/g.ts', 'export const db = drizzle({ client })\n'],
+      [
+        'src/marker/h.ts',
+        "if (!import.meta.env.SSR) {\n  throw new Error('server only')\n}\n",
+      ],
+    ],
+  },
+  'slice-barrel': {
+    pass: [
+      ['src/barrel/h/index.tsx', 'export const A = () => <p />\n'],
+      ['src/barrel/a/index.ts', 'export const a = 1\n'],
+      ['src/barrel/b/index.ts', "export type { A } from './a'\n"],
+      ['src/barrel/c.ts', "export * from './a'\n"],
+      ['src/db/index.ts', "export * from './schema'\n"],
+      ['src/routes/api/barrel/index.ts', "export { a } from './-a'\n"],
+    ],
+    fail: [
+      ['src/barrel/g/index.tsx', "export { A } from './a'\n"],
+      ['src/barrel/d/index.ts', "export * from './a'\nexport * from './b'\n"],
+      ['src/barrel/e/index.ts', "export { a } from './a'\n"],
+      ['src/barrel/f/index.ts', "import { a } from './a'\nexport { a }\n"],
+    ],
+  },
+  'slice-import': {
+    pass: [
+      ['src/slice/lines/a.ts', "import { a } from '../order'\n"],
+      ['src/slice/b.ts', "import '../styles.css'\n"],
+      ['src/slice/c.ts', "import { a } from '#/lib/a'\n"],
+      ['src/routes/slice.tsx', "import { a } from '../lib/a'\n"],
+      ['src/db/slice.ts', "import { a } from '../lib/a'\n"],
+    ],
+    fail: [
+      ['src/slice/d.ts', "import { a } from '../lib/a'\n"],
+      ['src/slice/e.ts', "import { router } from '../router'\n"],
+    ],
+  },
+  'tuple-return': {
+    pass: [
+      [
+        'src/tuple/a.ts',
+        'export function f(): [string, ...string[]] { return g() }\n',
+      ],
+      ['src/tuple/b.ts', 'export const f = (): string[] => g()\n'],
+      [
+        'src/tuple/c.ts',
+        'export const m = new Map(rows.map((r): [string, number] => [r.id, 1]))\n',
+      ],
+      [
+        'src/tuple/d.ts',
+        'const toEntry = (r): [string, number] => [r.id, 1]\nexport const m = new Map(rows.map(toEntry))\n',
+      ],
+    ],
+    fail: [
+      [
+        'src/tuple/e.ts',
+        'export function f(): [string, number] { return g() }\n',
+      ],
+      [
+        'src/tuple/f.ts',
+        'export const f = async (): Promise<readonly [a: string, b: number]> => g()\n',
+      ],
+    ],
+  },
+  'foundation-import': {
+    pass: [
+      ['src/base/a.tsx', "import { Dialog } from 'radix-ui'\n"],
+      ['src/base/b.ts', "import { effect } from './effect'\n"],
+    ],
+    fail: [
+      [
+        'src/components/ui/combobox.tsx',
+        "import { Combobox } from '@base-ui/react'\n",
+      ],
+      ['src/base/c.ts', "import { ok } from 'neverthrow'\n"],
+      ['src/base/d.ts', "import { pipe } from 'fp-ts/function'\n"],
+    ],
+  },
+  'async-refine': {
+    pass: [
+      [
+        'src/refine/a.ts',
+        'export const s = z.string().refine((v) => v.length > 2)\n',
+      ],
+    ],
+    fail: [
+      [
+        'src/refine/b.ts',
+        'export const s = z.string().refine(async (v) => isFree(v))\n',
+      ],
+      [
+        'src/refine/c.ts',
+        'export const s = z.object({}).superRefine(async function (v) {})\n',
+      ],
+    ],
+  },
 }

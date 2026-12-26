@@ -14,7 +14,9 @@
     ]
   },
   "settings": [
-    "submitHelpers: functions of the app that call form.handleSubmit() for a <form>, such as [\"submitForm\"]."
+    "submitHelpers: functions of the app that call form.handleSubmit() for a <form>, such as [\"submitForm\"].",
+    "clockModules: the files that read the real clock, when they are not src/context/clock.ts, such as [\"src/lib/clock.ts\"].",
+    "configModules: the files outside src/config/ that read the environment, such as [\"src/lib/config.ts\"]."
   ],
   "rules": [
     {
@@ -101,6 +103,106 @@
       "id": "standards/status-setter",
       "section": "9",
       "probe": "src/order/order.ts"
+    },
+    {
+      "id": "standards/service-clock",
+      "section": "8",
+      "probe": "src/order/order.ts"
+    },
+    {
+      "id": "standards/service-random",
+      "section": "8",
+      "probe": "src/order/order.ts"
+    },
+    {
+      "id": "standards/query-outside-repo",
+      "section": "7.2",
+      "probe": "src/order/order.ts"
+    },
+    {
+      "id": "standards/repo-read-throws",
+      "section": "7.2",
+      "probe": "src/order/order-repo.ts"
+    },
+    {
+      "id": "standards/repo-permission",
+      "section": "7.2",
+      "probe": "src/order/order-repo.ts"
+    },
+    {
+      "id": "standards/error-message-branch",
+      "section": "9",
+      "probe": "src/order/order.ts"
+    },
+    {
+      "id": "standards/error-cause",
+      "section": "9",
+      "probe": "src/order/order.ts"
+    },
+    {
+      "id": "standards/env-in-function",
+      "section": "8",
+      "probe": "src/order/order.ts"
+    },
+    {
+      "id": "standards/db-mock",
+      "section": "11",
+      "probe": "src/order/order.integration.test.ts"
+    },
+    {
+      "id": "standards/test-random",
+      "section": "11",
+      "probe": "features/steps/order.steps.ts"
+    },
+    {
+      "id": "standards/test-support-import",
+      "section": "4",
+      "probe": "src/order/order.ts"
+    },
+    {
+      "id": "standards/color-literal",
+      "section": "10.1",
+      "probe": "src/order/order-form.tsx"
+    },
+    {
+      "id": "standards/ensure-query-data",
+      "section": "7.5",
+      "probe": "src/routes/order.tsx"
+    },
+    {
+      "id": "standards/use-session",
+      "section": "7.5",
+      "probe": "src/routes/order.tsx"
+    },
+    {
+      "id": "standards/server-only-marker",
+      "section": "6",
+      "probe": "src/db/index.ts"
+    },
+    {
+      "id": "standards/slice-barrel",
+      "section": "4",
+      "probe": "src/order/index.ts"
+    },
+    {
+      "id": "standards/slice-import",
+      "section": "1",
+      "probe": "src/order/order.ts"
+    },
+    {
+      "id": "standards/tuple-return",
+      "section": "5.2",
+      "probe": "src/order/order.ts"
+    },
+    {
+      "id": "standards/foundation-import",
+      "section": "0",
+      "probe": "src/components/ui/combobox.tsx"
+    },
+    {
+      "id": "standards/async-refine",
+      "section": "8",
+      "probe": "src/order/order-validators.ts"
     }
   ]
 }

@@ -1,5 +1,5 @@
 // The import-loop check of the Arcnovus coding standard: no file imports itself back
-// through other files (§4).
+// through other files, and no import points up the layers (§4).
 //
 // Vendored from arcdev1/coding-standards. Do not edit: `standards:check` fails on a
 // hand edit. `standards:check` runs it, so the app wires in nothing.
@@ -14,16 +14,25 @@ import { createRequire } from 'node:module'
 import { dirname, join, posix, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gitIgnored } from './git-ignored.mjs'
+import { addLateImports } from './late-imports.mjs'
+import { TEST, upwardImports } from './layers.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const RULE = 'standards/import-loop'
+// A loop that the first releases of this check did not see, under an ID of its own, so
+// that a baseline made with them stays true.
+const INDIRECT = 'standards/indirect-loop'
+const COMPUTED = 'standards/computed-import'
 const SCRIPT = /\.[cm]?[jt]sx?$/
 const GENERATED = /\.gen\.[cm]?[jt]sx?$/
 const NOT_SOURCE = new RegExp(
   [
-    /(^|\/)(\.[^./][^/]*|node_modules|dist|build|coverage)(\/|$)/,
+    /(^|\/)node_modules(\/|$)/,
+    // Under src/ such a name is the app's own. dependency-cruiser refuses a repetition
+    // inside another, so this is two conditions.
+    /(?<!(?:^|\/)src)(?<!(?:^|\/)src\/.*)(?:^|\/)(\.[^./][^/]*|dist|build|coverage)(\/|$)/,
     /^standards\//,
-    // What a test run or a build leaves behind. Under src/ such a name is the app's own.
+    // What a test run or a build leaves behind.
     /^(?!src\/|.*\/src\/)(.*\/|)(playwright-report|test-results|blob-report|storybook-static|(dist|coverage)-[^/]*)\//,
     // The web bundle that `cap copy` puts in the native projects.
     /(^|\/)(ios|android)\/(.*\/|)public\//,
@@ -31,6 +40,10 @@ const NOT_SOURCE = new RegExp(
     .map(({ source }) => source)
     .join('|'),
 )
+
+// Read since `standards/indirect-loop`.
+const HIDDEN_FOLDER =
+  /(^|\/)src\/(.*\/)?(\.[^./][^/]*|dist|build|coverage)(\/|$)/
 
 /**
  * The files of `app` that `wanted` accepts, as paths relative to it with forward
@@ -64,6 +77,36 @@ function strayFiles({ modules, ignores }) {
   return (path) => ignores(path) && !reached.has(path)
 }
 
+const SOURCES = {
+  '.js': ['.ts', '.tsx', '.d.ts'],
+  '.jsx': ['.tsx', '.ts', '.d.ts'],
+  '.mjs': ['.mts', '.d.mts'],
+  '.cjs': ['.cts', '.d.cts'],
+}
+
+/**
+ * The same modules, with each import of an ignored build led to the source beside it,
+ * as TypeScript does. dependency-cruiser takes the build, which hides a loop.
+ */
+function preferSource({ modules, ignores }) {
+  const read = new Set(modules.map((m) => m.source))
+  const sourceOf = ({ resolved, module }) => {
+    const [ending] = resolved.match(/\.[cm]?jsx?$/) ?? []
+    if (!ending || !ignores(resolved)) return undefined
+    const [written] = module.match(/\.[cm]?jsx?$/) ?? ['.js']
+    return SOURCES[written]
+      .map((source) => resolved.slice(0, -ending.length) + source)
+      .find((file) => read.has(file))
+  }
+  return modules.map(({ source, dependencies }) => ({
+    source,
+    dependencies: dependencies.map((d) => ({
+      ...d,
+      resolved: sourceOf(d) ?? d.resolved,
+    })),
+  }))
+}
+
 const isConfig = (file) => /^[^/]+\.config\./.test(file)
 
 /**
@@ -92,7 +135,8 @@ function ignoresScripts({ app, folder, others, ignores }) {
  */
 function packageFolders({ app, settings, ignores }) {
   const unknown = Object.keys(settings).find(
-    (key) => !['packages', 'leftOut'].includes(key),
+    (key) =>
+      !['packages', 'leftOut', 'sharedHomes', 'compositionRoots'].includes(key),
   )
   if (unknown) throw new Error(`.standards.json: "${unknown}" is no setting`)
   const { packages, leftOut = [] } = settings
@@ -155,7 +199,7 @@ function packageFolders({ app, settings, ignores }) {
   const packageOf = (path) =>
     others
       .filter((folder) => path.startsWith(`${folder}/`))
-      .sort((a, b) => b.length - a.length)[0]
+      .sort((a, b) => b.length - a.length)[0] ?? '.'
   return {
     packages,
     present,
@@ -333,7 +377,10 @@ function assertComplete({ app, modules, skip, isStray }) {
     )
 }
 
-/** What was read in each package, as one list with paths from the app's root. */
+/**
+ * What was read in each package, as one list with paths from the app's root:
+ * { modules, unknown }, where `unknown` holds the imports that lead to no known file.
+ */
 function readPackages({ app, packages, present, unnamed, ignores }) {
   const inPackage = (folder, work) => {
     try {
@@ -359,9 +406,16 @@ function readPackages({ app, packages, present, unnamed, ignores }) {
     }
   })
 
-  const all = read.flatMap(({ folder, modules }) => {
+  const unknown = []
+  const cruised = read.flatMap(({ folder, modules }) => {
     const fromRoot = (path) => posix.join(folder, path)
-    return modules.map(({ source, dependencies }) => ({
+    const late = inPackage(folder, () =>
+      addLateImports({ app, folder, modules }),
+    )
+    unknown.push(
+      ...late.unknown.map((u) => ({ ...u, source: fromRoot(u.source) })),
+    )
+    return late.modules.map(({ source, dependencies }) => ({
       source: fromRoot(source),
       dependencies: dependencies.map((d) => ({
         ...d,
@@ -369,6 +423,7 @@ function readPackages({ app, packages, present, unnamed, ignores }) {
       })),
     }))
   })
+  const all = preferSource({ modules: cruised, ignores })
   // One package can import what a build wrote in another, so this looks at them all.
   const isStray = strayFiles({ modules: all, ignores })
   for (const { folder, others, modules } of read) {
@@ -384,7 +439,7 @@ function readPackages({ app, packages, present, unnamed, ignores }) {
   }
   const own = all.filter(({ source }) => !isStray(source))
   assertAllHeld({ modules: own, packages, present, unnamed, ignores })
-  return own
+  return { modules: own, unknown: unknown.filter((u) => !isStray(u.source)) }
 }
 
 /**
@@ -406,16 +461,23 @@ function assertAllHeld({ modules, packages, present, unnamed, ignores }) {
     }
 }
 
-/** What was read in an app that is one package. */
+/** What was read in an app that is one package, as `readPackages` gives it. */
 function readApp({ app, ignores }) {
-  const modules = cruise({ app })
+  const { modules: cruised, unknown } = addLateImports({
+    ...{ app, folder: '.' },
+    modules: cruise({ app }),
+  })
+  const modules = preferSource({ modules: cruised, ignores })
   const isStray = strayFiles({ modules, ignores })
   const own = modules.filter(({ source }) => !isStray(source))
   assertComplete({ app, modules: own, isStray })
-  return own
+  return { modules: own, unknown: unknown.filter((u) => !isStray(u.source)) }
 }
 
-/** The app's imports of its own files: [{ at, from, to, specifier, typeOnly }]. */
+/**
+ * The app's imports of its own files: [{ at, from, to, specifier, line?, typeOnly, late }].
+ * `late` marks one that only `standards/indirect-loop` counts.
+ */
 function importsOf(modules) {
   const own = new Set(modules.map((m) => m.source))
   const imports = new Map()
@@ -432,12 +494,16 @@ function importsOf(modules) {
       if (typeOnly && GENERATED.test(from)) continue
       const at = `${from} -> ${to}`
       const before = imports.get(at)
+      const late =
+        Boolean(d.late) || [from, to].some((f) => HIDDEN_FOLDER.test(f))
       imports.set(at, {
         at,
         from,
         to,
         specifier: d.module,
+        line: d.line,
         typeOnly: typeOnly && (before?.typeOnly ?? true),
+        late: late && (before?.late ?? true),
       })
     }
   return [...imports.values()].sort((a, b) => (a.at < b.at ? -1 : 1))
@@ -518,20 +584,25 @@ function cheapestCut({ loop, isNew }) {
     ).cut
 }
 
-function describe({ app, loop, cut, isNew }) {
-  const place = ({ from, to, specifier, typeOnly }) => {
-    const line = readFileSync(join(app, from), 'utf8')
+/** "a.ts:3 imports b.ts", for a message. */
+function placeOf({ app, from, to, specifier, line, typeOnly }) {
+  const at =
+    line ??
+    readFileSync(join(app, from), 'utf8')
       .split('\n')
       .findIndex(
         (l) => l.includes(`'${specifier}'`) || l.includes(`"${specifier}"`),
-      )
-    return `${from}:${line + 1} imports ${to}${typeOnly ? ' (types only)' : ''}`
-  }
+      ) + 1
+  return `${from}:${at} imports ${to}${typeOnly ? ' (types only)' : ''}`
+}
+
+function describe({ app, rule, loop, cut, isNew }) {
+  const place = (i) => placeOf({ app, ...i })
   const path = shortestLoop({ loop, cut })
   const files = new Set(loop.flatMap((i) => [i.from, i.to])).size
   const old = loop.filter((i) => !isNew(i)).length
   return [
-    `${RULE} (§4): a loop of ${path.length} ${path.length === 1 ? 'file' : 'files'}:`,
+    `${rule} (§4): a loop of ${path.length} ${path.length === 1 ? 'file' : 'files'}:`,
     ...path.map((i) => `    ${place(i)}`),
     `  Cheapest to cut: ${place(cut)}.`,
     cut.typeOnly
@@ -545,44 +616,79 @@ function describe({ app, loop, cut, isNew }) {
   ].join('\n')
 }
 
+/** The message for each loop with a new import, one cut at a time. */
+function explainLoops({ app, rule, imports, fresh }) {
+  const news = new Set(fresh.map(({ at }) => at))
+  const isNew = ({ at }) => news.has(at)
+  const messages = []
+  let left = imports
+  for (;;) {
+    const loop = loopsIn(left).find((l) => l.some(isNew))
+    if (!loop) return messages
+    const cut = cheapestCut({ loop, isNew })
+    messages.push(describe({ app, rule, loop, cut, isNew }))
+    left = left.filter((i) => i !== cut)
+  }
+}
+
+/** The imports in the app's source, outside tests, whose path nothing can follow. */
+const computedImports = (unknown) =>
+  unknown
+    .filter(({ source }) => /(^|\/)src\//.test(source) && !TEST.test(source))
+    .map(({ source, line, written }) => ({
+      rule: COMPUTED,
+      at: `${source} -> ${written}`,
+      message: `${COMPUTED} (§4): ${source}:${line} imports ${written}, and no check can tell which file that is. Write a path that starts with ./ and has one part that varies, or an object with one import() for each file.`,
+    }))
+
 /**
  * Runs the check on the app in the folder `app`. Returns every import that is part of
- * a loop, as { rule, at }, and `explain(fresh)`: the messages for the ones the
- * baseline does not allow. Throws when it cannot vouch for what it read.
+ * a loop or points up the layers, as { rule, at }, and `explain(fresh)`: the messages
+ * for the ones the baseline does not allow. Throws when it cannot vouch for what it read.
  */
 export function run({ app, settings = {} }) {
   const { ignores, silence } = gitIgnored(app)
   const note = silence
     ? `\n  Git did not say which files it ignores, so a build counts as source here: ${silence}`
     : ''
-  let imports
+  let imports, computed, upward
   try {
     const workspace = packageFolders({ app, settings, ignores })
-    imports = importsOf(
-      workspace
-        ? readPackages({ app, ...workspace })
-        : readApp({ app, ignores }),
-    )
+    const { modules, unknown } = workspace
+      ? readPackages({ app, ...workspace })
+      : readApp({ app, ignores })
+    imports = importsOf(modules)
+    computed = computedImports(unknown)
+    upward = upwardImports({ app, imports, settings })
   } catch (err) {
     throw new Error(`${err.message}${note}`)
   }
+  const early = imports.filter(({ late }) => !late)
+  const direct = loopsIn(early)
+    .flat()
+    .map(({ at }) => at)
+  const known = new Set(direct)
+  const indirect = loopsIn(imports)
+    .flat()
+    .map(({ at }) => at)
+    .filter((at) => !known.has(at))
   return {
-    findings: loopsIn(imports)
-      .flat()
-      .map(({ at }) => ({ rule: RULE, at })),
+    findings: [
+      ...direct.map((at) => ({ rule: RULE, at })),
+      ...indirect.map((at) => ({ rule: INDIRECT, at })),
+      ...[...upward, ...computed].map(({ rule, at }) => ({ rule, at })),
+    ],
     explain(fresh) {
-      const news = new Set(fresh.map(({ at }) => at))
-      const isNew = ({ at }) => news.has(at)
-      const messages = []
-      // One loop and one cut at a time, until no new import is left in a loop.
-      let left = imports
-      for (;;) {
-        const loop = loopsIn(left).find((l) => l.some(isNew))
-        if (!loop) return messages
-        const cut = cheapestCut({ loop, isNew })
-        messages.push(`${describe({ app, loop, cut, isNew })}${note}`)
-        left = left.filter((i) => i !== cut)
-      }
+      const of = (rule) => fresh.filter((f) => f.rule === rule)
+      const isFresh = ({ rule, at }) => of(rule).some((f) => f.at === at)
+      return [
+        ...explainLoops({ app, rule: RULE, imports: early, fresh: of(RULE) }),
+        ...explainLoops({ app, rule: INDIRECT, imports, fresh: of(INDIRECT) }),
+        ...upward
+          .filter(isFresh)
+          .map((i) => `${i.rule} (§4): ${placeOf({ app, ...i })}.\n  ${i.why}`),
+        ...computed.filter(isFresh).map(({ message }) => message),
+      ].map((message) => `${message}${note}`)
     },
   }
 }

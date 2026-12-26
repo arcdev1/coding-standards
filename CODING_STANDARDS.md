@@ -251,8 +251,8 @@ with another, the step keeps its name and runs the combined command.
 `@tanstack/eslint-config`). A rule that the framework's config turns on stays on. `.standards.json`
 lists each one that the app lowers, with the reason. Four style rules are off for every app, because
 they found no fault: `import/order`, `sort-imports`, `@typescript-eslint/array-type` and
-`@typescript-eslint/require-await`. `lint` runs with `--max-warnings 0`. Catch a promise's error or
-show it. Write `void` only for a call that cannot fail. **Keep `no-use-before-define` off**
+`@typescript-eslint/require-await`. `lint` runs with `--max-warnings 0`. Handle the failure
+of every promise. `void` handles nothing: write it only before a call that cannot fail. **Keep `no-use-before-define` off**
 (or set `{ functions: false }` if you enable it), so lint allows the module order in
 [§5](#5-module-organization).
 
@@ -455,8 +455,8 @@ every caller.
 
 - **A single, obvious argument stays positional.** `cleanOrder(input)` documents itself.
   Use the named form at the second parameter, or at the first when a boolean or another
-  field is coming. An exported function has at most two positional parameters, and never a
-  boolean beside another.
+  field is coming. An exported function takes at most two positional parameters, and never
+  a boolean beside another.
 - **A signature the framework owns follows the framework, never this rule.** Where a
   framework passes your function its arguments, use the shape it passes. Examples are a
   request handler, a component, a hook, a route loader, a middleware, and an event
@@ -914,8 +914,9 @@ details are in the [reference files](#the-stack-these-standards-assume).
   - A query over rows that users or the system keep adding carries a limit.
   - A list a person pages through uses keyset pagination on an indexed, unique ordering.
     Use an offset only for a list that stays short.
-  - A function named `list`, `search` or `page` sets a limit, or has an exemption with the
-    reason that its rows are few.
+  - A data-access function whose name starts with `list`, `search` or `page` sets a limit,
+    or has an exemption that names what bounds the list. An offset needs an exemption that
+    says why the list stays short.
   - A collection needs no limit of its own when its parent bounds it (an order's lines),
     or when it is read by a key set the caller already limited.
 

@@ -62,7 +62,8 @@ Added:
 - `tanstack-lint` has thirteen new rules: `floating-promise`, `misused-promise`, `query-other-handle`,
   `list-limit`, `list-offset`, `positional-parameters`, `server-fn-file`, `pool-outside-db`,
   `repo-delete-throws`, `repo-error-code`, `sql-raw`, `source-file` and `ui-app-code`. The two promise
-  rules need type information, which the framework's shared ESLint config gives.
+  rules need type information, which `@tanstack/eslint-config` gives. Without it, lint stops and says what
+  to set.
 - `ci-workflows` has nine new rules: a time limit on every job, a gate and a secret scan that can fail
   each pull request, a smoke check after each deploy, a guarded ready mark, versions of tools and images,
   and three ways round older rules. The step `standards/ci-workflows/ready-mark.mjs` guards the mark.
@@ -88,7 +89,8 @@ Rules whose meaning changes:
   listed `db:push` among the scripts before.
 - Core §5.1: an exported function has at most two positional parameters, and never a boolean beside
   another. Before, this was a preference.
-- Core §7.5: a function named `list`, `search` or `page` sets a limit or has an exemption.
+- Core §7.5: a data-access function whose name starts with `list`, `search` or `page` sets a limit or has
+  an exemption. An offset needs an exemption.
 - Core §7.5: the server-side timeouts are set on the database, in a tracked migration. Before, only the
   references had them, and set them on a role.
 - Core §8.1: every page has a guard on its own route or on a parent route.

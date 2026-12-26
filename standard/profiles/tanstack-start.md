@@ -85,8 +85,8 @@ Use this framework primitive for each concern:
 `@tanstack/eslint-config`). A rule that the framework's config turns on stays on. `.standards.json`
 lists each one that the app lowers, with the reason. Four style rules are off for every app, because
 they found no fault: `import/order`, `sort-imports`, `@typescript-eslint/array-type` and
-`@typescript-eslint/require-await`. `lint` runs with `--max-warnings 0`. Catch a promise's error or
-show it. Write `void` only for a call that cannot fail. **Keep `no-use-before-define` off**
+`@typescript-eslint/require-await`. `lint` runs with `--max-warnings 0`. Handle the failure
+of every promise. `void` handles nothing: write it only before a call that cannot fail. **Keep `no-use-before-define` off**
 (or set `{ functions: false }` if you enable it), so lint allows the module order in
 [§5](#5-module-organization).
 

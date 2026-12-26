@@ -327,14 +327,14 @@ that takes settings:
   - **Where people can edit a legal text in the running app,** a step that quotes it fails on an
     environment where somebody did. CI has the text from the code, so it passes there.
 - **`statement-counts`** lists the representative requests: the main read and the main write of each
-  feature. Each needs a test that calls `assertStatementCount` as a line of the test itself, with `await` or a
-  direct `return`. A call in a helper, a `try` or an `if` does not count. An app with no list yet has one
-  finding, which the baseline takes.
-- **`bdd-coverage`** needs no setting in an app whose only tags with a kind are `@route:` tags. A page counts as covered by the tag `@route:/clips/$id` on a
-  scenario that runs, or by an address that a scenario or a step names. A page that a scenario reaches
-  through a link needs the tag. `tagged` asks for the tag on every page. `surfaces` gives, for each other
-  kind of tag, the command that lists its IDs, one on each line. While a kind is missing there, the check stops and prints
-  the line to add.
+  feature. Each needs a test that calls `assertStatementCount` as a line of the test itself, with
+  `await` or a direct `return`. A call in a helper, a `try` or an `if` does not count. An app with no
+  list yet has one finding, which the baseline takes.
+- **`bdd-coverage`** needs no setting in an app whose only tags with a kind are `@route:` tags. A page
+  counts as covered by the tag `@route:/clips/$id` on a scenario that runs, or by an address that a
+  scenario or a step names. A page that a scenario reaches through a link needs the tag. `tagged` asks
+  for the tag on every page. `surfaces` gives, for each other kind of tag, the command that lists its
+  IDs, one on each line. While a kind is missing there, the check stops and prints the line to add.
 - **`host-rules`** needs `production`, the branches whose every push deploys. An app that deploys nowhere
   writes `"production": { "none": "why" }`. `accepted` lists a gap that has to stay, and fails when the
   gap is gone.

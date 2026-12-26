@@ -434,8 +434,9 @@ baseline. It may never switch the check off, and the sync refuses an `off` for i
 
 Only the owner approves a loosened guard (core §12). The check `loosening` lists what a change loosens:
 a higher count, a new exemption, a changed setting, a gate command that is gone or narrower, a vendored
-file that differs from its release, or a test setting that allows more. `standards:check` prints the
-list and fails nothing for it. The job `standards-approval` fails until the owner has approved each line.
+file that differs from its release, a test setting that allows more, a change of which tests run, or a
+new config that a tool may load in place of the old one. For CI it compares the workflow folder that each
+host reads. `standards:check` prints the list and fails nothing for it. The job `standards-approval` fails until the owner has approved each line.
 
 In CI the list needs the history: give the checkout of that step `fetch-depth: 0`.
 
@@ -468,6 +469,15 @@ In CI the list needs the history: give the checkout of that step `fetch-depth: 0
 - It compares what CI and the package scripts say, and does not see what a program does: a script that a
   gate calls, the code of an action, or an earlier step that changes files. It prints a new or changed
   step before a gate, and the reviewer reads the rest in the diff.
+- Some changes are only printed, under "Changed, not blocked" in the job's output, and need no approval.
+  The reviewer reads those notes, and the diff behind them:
+  - a change inside an ESLint config that was there, or in another tool's file that the job does not
+    judge, such as a `tsconfig` or a config of Prettier
+  - the first test config of an app or a package. The job lists at most the settings that are looser than the tool's
+    defaults, and not which tests the config chooses.
+- It does not follow every import of a test config. A file imported by an alias or from a package counts
+  by its import line only, and a limit or a number of retries counts only where it stands in the config
+  itself. A change in such a file gives no note, so the reviewer looks for it in the diff.
 - No agent ever submits a review with the owner's account. An agent that can read the owner's token
   could, and could also change the branch rule. The approval is proof only when that token is out of the
   agents' reach.

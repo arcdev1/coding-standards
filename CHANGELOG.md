@@ -43,8 +43,9 @@ Added:
 - `.standards.json` takes `"owner"`, the number of the owner's account on the git host.
 - `loosening`, for `tanstack-start`, `capacitor-pwa` and `python-fastapi`: `standards:check` prints what a
   change loosens in the standard's guards. The job `standards-approval` fails until the owner has approved
-  each line. No app may switch the check off. `kotlin-spring` and `rust-cli` do not have it in this
-  version, because it needs the npm package `yaml`.
+  each line. The list includes a change of which tests run, and a new config that a tool may load in
+  place of the old one. No app may switch the check off. `kotlin-spring` and `rust-cli` do not have it in
+  this version, because it needs the npm package `yaml`.
 - `text-entries`, for `tanstack-start`: legal text is quoted in the step, no text of the app is empty,
   and every legal text is listed in `.standards.json`. Its rules are `legal-text-quoted`,
   `text-entry-empty`, `text-entry-unnamed` and `legal-text-unlisted`.

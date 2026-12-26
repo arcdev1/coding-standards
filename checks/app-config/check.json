@@ -1,13 +1,23 @@
 {
   "name": "app-config",
   "title": "Configuration, names and scripts of a TanStack Start app",
-  "files": ["index.mjs", "read-config.mjs", "scripts.mjs", "tags.mjs"],
+  "files": [
+    "index.mjs",
+    "app-code.mjs",
+    "evaluate.mjs",
+    "lint-config.mjs",
+    "read-config.mjs",
+    "scripts.mjs",
+    "tags.mjs",
+    "test-suites.mjs"
+  ],
   "packages": ["typescript"],
   "wiring": {
     "kind": "run"
   },
   "settings": [
-    "values: what a config value is when only a run could tell, as [{ \"at\": \"playwright.config.ts#workers\", \"expression\": \"browserWorkers()\", \"value\": 4, \"reason\": \"counts the cores, at most 4\" }]. The check prints the entries it needs.",
+    "values: what a config value is when only a run could tell, as [{ \"at\": \"playwright.config.ts#workers\", \"expression\": \"browserWorkers()\", \"value\": 4, \"reason\": \"counts the cores, at most 4\", \"source\": \"9f2c41d07a3b\" }]. The check prints the entries it needs. `source` stands for the code behind the value: when that code changes, the check asks for a second look.",
+    "frameworkRules: rules of the framework's ESLint config the app lowers or turns off, as [{ \"rule\": \"no-shadow\", \"files\": [\"src/components/ui/**\"], \"reason\": \"generated files\" }]. Without `files` it is the whole app.",
     "suffixes: more file suffixes a tool reads, as [{ \"suffix\": \"stories\", \"reason\": \"Storybook globs *.stories.tsx\" }].",
     "rules: single rules the app turns off, as { \"standards/file-name\": { \"off\": \"why\" } }."
   ],
@@ -78,6 +88,58 @@
     },
     {
       "id": "standards/skip-tag",
+      "section": "11.1"
+    },
+    {
+      "id": "standards/gate-arguments",
+      "section": "2"
+    },
+    {
+      "id": "standards/stated-value",
+      "section": "2"
+    },
+    {
+      "id": "standards/framework-rule",
+      "section": "2"
+    },
+    {
+      "id": "standards/lint-warnings",
+      "section": "2"
+    },
+    {
+      "id": "standards/second-library",
+      "section": "0"
+    },
+    {
+      "id": "standards/error-codes",
+      "section": "9"
+    },
+    {
+      "id": "standards/pool-options",
+      "section": "7.5"
+    },
+    {
+      "id": "standards/accessibility-check",
+      "section": "10.2"
+    },
+    {
+      "id": "standards/design-system-page",
+      "section": "10.1"
+    },
+    {
+      "id": "standards/require-assertions",
+      "section": "11"
+    },
+    {
+      "id": "standards/forbid-only",
+      "section": "11"
+    },
+    {
+      "id": "standards/literal-port",
+      "section": "11"
+    },
+    {
+      "id": "standards/built-server",
       "section": "11.1"
     }
   ]

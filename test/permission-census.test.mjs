@@ -1,5 +1,6 @@
 // Each example is an app of a few files, read by the check as an app's own would be.
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { chmodSync, mkdirSync, readFileSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -14,6 +15,10 @@ const settings = {
 }
 const OPEN = 'standards/edge-guard'
 const SIGNED_IN = 'standards/edge-permission'
+const SOURCE = 'standards/guard-source'
+const HIDDEN = 'standards/hidden-edge'
+const TEST_ENDPOINT = 'standards/test-endpoint'
+const PAGE = 'standards/page-guard'
 
 const middleware = `import { createMiddleware } from '@tanstack/react-start'
 export const authMiddleware = createMiddleware({ type: 'function' }).server(({ next }) => next())
@@ -293,7 +298,7 @@ test('a route the check cannot follow is reported, and a helper it can is not', 
     [[OPEN, 'src/a.ts#createServerFileRoute']],
   )
   const page = `import { pageOptions } from '#/lib/page'
-export const Route = createFileRoute('/a')({ ...pageOptions('/a'), component: Page })
+export const Route = createFileRoute('/a')({ ...pageOptions('/a'), beforeLoad: () => { throw absent() }, component: Page })
 ${fn('.middleware([requirePermission(request)])')}`
   const helper = (body) => ({
     'src/lib/page.ts': `export function pageOptions(path) { return { ${body} } }\n`,
@@ -458,6 +463,523 @@ test('every rule the check reports is in its manifest', () => {
   )
   assert.deepEqual(
     rules.map(({ id }) => id),
-    [OPEN, SIGNED_IN],
+    [OPEN, SIGNED_IN, SOURCE, HIDDEN, TEST_ENDPOINT, PAGE],
   )
+})
+
+// ---- a guard is the one the app declares ----
+
+const hollow = (name = 'requirePermission') =>
+  `export const ${name} = (request) => createMiddleware({ type: 'function' }).server(({ next }) => next())\n`
+const guardedFn = fn('.middleware([requirePermission(request)])')
+const TIED = 'src/auth/middleware.ts#requirePermission'
+const FNS = `import { createMiddleware, createServerFn } from '@tanstack/react-start'\n`
+
+test('a second declaration of a guard stops the check until the settings say which one counts', () => {
+  const second = {
+    'src/lib/fake.ts': FNS + hollow(),
+    'src/a.ts': `${FNS}import { requirePermission } from '#/lib/fake'\n${guardedFn}`,
+    'src/b.ts': IMPORTS + guardedFn,
+  }
+  assert.throws(
+    () => judge(second),
+    /requirePermission is declared in src\/auth\/middleware\.ts and src\/lib\/fake\.ts.*"src\/auth\/middleware\.ts#requirePermission"/s,
+  )
+  const result = judge(second, { ...settings, guards: [TIED] })
+  assert.deepEqual(listed(result), [[SOURCE, 'src/a.ts#saveFn']])
+  assert.match(
+    result.explain(result.findings)[0],
+    /requirePermission here is not the one that src\/auth\/middleware\.ts declares/,
+  )
+})
+
+test('a guard declared in the file of the edge does not stand for the real one', () => {
+  const own = { ...settings, guards: [TIED] }
+  for (const code of [
+    `${FNS}${hollow()}${guardedFn}`,
+    `${FNS}const { requirePermission } = lib()\n${guardedFn}`,
+    `${IMPORTS}export function make(requirePermission) { return createServerFn().middleware([requirePermission(request)]).handler(() => 1) }\n`,
+  ])
+    assert.deepEqual(
+      listed(judge({ 'src/a.ts': code }, own)).map(([rule]) => rule),
+      [SOURCE],
+      code,
+    )
+  // A type, a property and a comment of that name declare nothing.
+  assert.deepEqual(
+    listed(
+      judge(
+        {
+          'src/a.ts': `${IMPORTS}// requirePermission\ntype T = { requirePermission: string }\n${guardedFn}`,
+        },
+        own,
+      ),
+    ),
+    [],
+  )
+})
+
+test('a guard is followed through a re-export, an alias and a namespace', () => {
+  const files = {
+    'src/auth/index.ts': `export * from './middleware'\nexport { requirePermission as may } from './middleware'\n`,
+  }
+  for (const code of [
+    `import { requirePermission } from '#/auth'\n${guardedFn}`,
+    `import { may } from '#/auth'\n${fn('.middleware([may(request)])')}`,
+    `import * as auth from '#/auth'\n${fn('.middleware([auth.requirePermission(request)])')}`,
+    `import { requirePermission } from '#/auth'\nconst canSave = requirePermission({ a: ['b'] })\n${fn('.middleware([canSave])')}`,
+  ])
+    for (const guards of [[TIED], ['requirePermission']])
+      assert.deepEqual(
+        listed(
+          judge({ ...files, 'src/a.ts': FNS + code }, { ...settings, guards }),
+        ).filter(([rule]) => rule === SOURCE),
+        [],
+        code,
+      )
+})
+
+test('a guard of a package and a constant of the build are named without a file', () => {
+  const own = { guards: ['requireRole'], testGuards: ['__TEST_BUILD__'] }
+  const files = {
+    'src/env.d.ts': 'declare const __TEST_BUILD__: boolean\n',
+    'src/routes/api/test/a.ts':
+      IMPORTS +
+      route(
+        '{ handlers: { GET: () => { if (!__TEST_BUILD__) return absent(); reset() } } }',
+      ).replace('/api/a', '/api/test/a'),
+    'src/routeTree.gen.ts': '',
+    'src/a.ts': `${FNS}import { requireRole } from '@acme/auth'\n${fn('.middleware([requireRole(request)])')}`,
+  }
+  assert.deepEqual(listed(judge(files, own)), [])
+  // The app cannot replace either with a declaration of its own.
+  files['src/fake.ts'] = FNS + hollow('requireRole')
+  assert.deepEqual(listed(judge(files, own)), [[SOURCE, 'src/a.ts#saveFn']])
+})
+
+test('a guard the settings place where it is not stops the check', () => {
+  const at = (guard) =>
+    judge({ 'src/a.ts': IMPORTS + guardedFn }, { ...settings, guards: [guard] })
+  assert.throws(
+    () => at('src/auth/other.ts#requirePermission'),
+    /src\/auth\/other\.ts#requirePermission.*src\/auth\/middleware\.ts declares it/s,
+  )
+  assert.throws(() => at('src/auth/middleware.ts#requireNothing'), /no file/)
+  assert.throws(() => at('src/auth/middleware.ts#'), /is a list of names/)
+})
+
+test('a test guard that can never close is reported', () => {
+  const at = (declared) => ({
+    'src/test-only/switch.ts': `${FNS}export const ONLY_IN_TESTS = ${declared}\n`,
+    'src/a.ts':
+      IMPORTS +
+      route(
+        '{ handlers: { GET: () => { if (!ONLY_IN_TESTS) return absent(); reset() } } }',
+      ),
+  })
+  for (const declared of [
+    `createMiddleware({ type: 'request' }).server(({ next }) => next())`,
+    'true',
+    '{}',
+  ])
+    assert.deepEqual(
+      listed(judge(at(declared))),
+      [[SOURCE, 'src/a.ts#GET']],
+      declared,
+    )
+  for (const declared of [`process.env.X === '1'`, 'isTestRun()', 'false'])
+    assert.deepEqual(listed(judge(at(declared))), [], declared)
+})
+
+// ---- files the first two rules do not read ----
+
+test('an open edge in a spec file, a dot folder or a folder outside src is reported', () => {
+  const files = {
+    'src/a.ts': `import '../edge/open'\nimport('./b.test')\nexport * from '../lib/index.js'\n${IMPORTS}${guardedFn}`,
+    'src/order.spec.ts': IMPORTS + fn(''),
+    'src/order/.internal/open.ts': IMPORTS + fn(''),
+    'src/b.test.ts': IMPORTS + fn('.middleware([authMiddleware])'),
+    'edge/open.mjs': `import { createServerFn } from '@tanstack/react-start'\nimport './deep'\n${fn('')}`,
+    'edge/deep.ts': FNS + fn(''),
+    'lib/index.ts': FNS + fn(''),
+    // Nobody imports these.
+    'src/c.test.ts': IMPORTS + fn(''),
+    'edge/unused.ts': FNS + fn(''),
+    '.cache/x.ts': FNS + fn(''),
+  }
+  const result = judge(files)
+  assert.deepEqual(listed(result).sort(), [
+    [HIDDEN, 'edge/deep.ts#saveFn'],
+    [HIDDEN, 'edge/open.mjs#saveFn'],
+    [HIDDEN, 'lib/index.ts#saveFn'],
+    [HIDDEN, 'src/b.test.ts#saveFn'],
+    [HIDDEN, 'src/order.spec.ts#saveFn'],
+    [HIDDEN, 'src/order/.internal/open.ts#saveFn'],
+  ])
+  assert.match(
+    result.explain(result.findings).join(),
+    /edge\/open\.mjs:\d+ saveFn names no guard.*Move/s,
+  )
+  // A guarded one there is as good as any other.
+  files['src/order.spec.ts'] = IMPORTS + guardedFn
+  assert.equal(listed(judge(files)).length, 5)
+})
+
+test('an import of a package is not followed', () => {
+  const app = makeApp({
+    'src/a.ts': `import '@acme/x'\n${IMPORTS}${guardedFn}`,
+  })
+  write(app, {
+    'node_modules/@acme/x/package.json': { name: '@acme/x', main: 'x.js' },
+    'node_modules/@acme/x/x.js': FNS + fn(''),
+  })
+  assert.deepEqual(listed(run({ app, settings })), [])
+})
+
+// ---- ways into the server that the census does not read ----
+
+test('a server entry, a script in server/ and a Nitro handler are reported unread', () => {
+  const handler = (name, from) =>
+    `import { ${name} } from '${from}'\nexport default ${name}(() => 1)\n`
+  const files = {
+    '.gitignore': '/server/made/\n',
+    'src/a.ts': IMPORTS + guardedFn,
+    'src/server.ts': `import handler from '@tanstack/react-start/server-entry'\nexport default { fetch: handler.fetch }\n`,
+    'server/routes/orders.ts': 'export default () => 1\n',
+    'src/lib/theme.ts': handler('defineHandler', 'nitro'),
+    'src/lib/feed.ts': handler('defineEventHandler', 'h3'),
+    'src/lib/all.ts': `import * as h3 from 'h3'\nexport default h3.eventHandler(() => 1)\n`,
+    // Nitro can supply the name with no import.
+    'src/lib/auto.ts': 'export default defineEventHandler(() => 1)\n',
+    // None of these answers a request by itself.
+    'src/order/server.ts': 'export const a = 1\n',
+    'src/lib/task.ts': `import { defineTask } from 'nitro/task'\nimport { H3Event } from 'h3'\nexport default defineTask({})\n`,
+    'src/lib/own.ts': `import { defineHandler } from './handlers'\nexport default defineHandler(() => 1)\n`,
+    'src/lib/handlers.ts': `// defineEventHandler(…) in a comment\nexport const defineHandler = (run) => run\n`,
+    'src/lib/on.ts': 'export const on = (eventHandler) => eventHandler(1)\n',
+    'server/orders.test.ts': 'export {}\n',
+    'server/types.d.ts': 'export {}\n',
+    'server/made/out.js': handler('defineHandler', 'nitro'),
+  }
+  const app = makeApp(files)
+  execFileSync('git', ['init', '-q', app])
+  const result = run({ app, settings })
+  assert.deepEqual(listed(result).sort(), [
+    [HIDDEN, 'server/routes/orders.ts#entry'],
+    [HIDDEN, 'src/lib/all.ts#entry'],
+    [HIDDEN, 'src/lib/auto.ts#entry'],
+    [HIDDEN, 'src/lib/feed.ts#entry'],
+    [HIDDEN, 'src/lib/theme.ts#entry'],
+    [HIDDEN, 'src/server.ts#entry'],
+  ])
+  const [entry] = result.explain(
+    result.findings.filter(({ path }) => path === 'src/server.ts'),
+  )
+  assert.match(entry, /^src\/server\.ts:1 /)
+  assert.match(entry, /the census does not read this file/)
+  assert.match(entry, /"at": "src\/server\.ts#entry"/)
+})
+
+// ---- what git ignores ----
+
+test('a build that git ignores is not read, unless the source imports it', () => {
+  const files = {
+    '.gitignore': '/src/bundle/\n/src/routeTree.gen.ts\n/src/made/\n',
+    'src/a.ts': `import './made/fns'\n${IMPORTS}${guardedFn}`,
+    'src/bundle/index.js': FNS + fn(''),
+    'src/made/fns.ts': FNS + fn(''),
+  }
+  const app = makeApp(files)
+  execFileSync('git', ['init', '-q', app])
+  assert.deepEqual(listed(run({ app, settings })), [
+    [OPEN, 'src/made/fns.ts#saveFn'],
+  ])
+  // Git gives no answer: every file counts.
+  assert.equal(listed(judge(files)).length, 2)
+})
+
+test('a route tree that git ignores still says which page is whose parent', () => {
+  const app = makeApp({
+    '.gitignore': '*.gen.ts\n',
+    'src/a.ts': IMPORTS + guardedFn,
+    'src/routes/_app.tsx': `${IMPORTS}export const Route = createFileRoute('/_app')({ beforeLoad: () => { throw absent() } })\n`,
+    'src/routes/_app/b.tsx': `${IMPORTS}export const Route = createFileRoute('/_app/b')({ component: B })\n`,
+    'src/routeTree.gen.ts': `import { Route as AppImport } from './routes/_app'
+import { Route as BImport } from './routes/_app/b'
+const AppRoute = AppImport.update({ id: '/_app', getParentRoute: () => rootRoute } as any)
+const BRoute = BImport.update({ id: '/b', path: '/b', getParentRoute: () => AppRoute } as any)\n`,
+  })
+  execFileSync('git', ['init', '-q', app])
+  assert.deepEqual(listed(run({ app, settings })), [])
+})
+
+// ---- test endpoints ----
+
+test('a test endpoint is behind the guard for tests, and no other will do', () => {
+  const at = (server, path = 'src/routes/api/test/reset.ts') =>
+    listed(
+      judge({
+        [path]:
+          IMPORTS +
+          route(server).replace('/api/a', '/api/test/reset') +
+          `import { testOnlyMiddleware } from '#/test-only/switch'\n`,
+      }),
+    )
+  const place = 'src/routes/api/test/reset.ts#POST'
+  assert.deepEqual(
+    at(
+      '{ handlers: { POST: () => { if (!testOnlyEnabled()) return absent(); reset() } } }',
+    ),
+    [],
+  )
+  assert.deepEqual(
+    at('{ middleware: [testOnlyMiddleware], handlers: { POST: () => 1 } }'),
+    [],
+  )
+  // The app's ordinary guard lets a signed-in owner call it in production.
+  assert.deepEqual(
+    at(
+      '{ middleware: [requirePermission(request)], handlers: { POST: () => 1 } }',
+    ),
+    [[TEST_ENDPOINT, place]],
+  )
+  // Nothing is reported twice: the older rules have these two.
+  assert.deepEqual(at('{ handlers: { POST: () => 1 } }'), [[OPEN, place]])
+  assert.deepEqual(
+    at('{ middleware: [authMiddleware], handlers: { POST: () => 1 } }'),
+    [[SIGNED_IN, place]],
+  )
+})
+
+test('the message about an open test endpoint names the guard for tests', () => {
+  const files = {
+    'src/routes/api/test/reset.ts':
+      IMPORTS +
+      route('{ handlers: { POST: () => 1 } }').replace(
+        '/api/a',
+        '/api/test/reset',
+      ),
+  }
+  const message = (own) => {
+    const { findings, explain } = judge(files, own)
+    return explain(findings)[0]
+  }
+  assert.match(message(settings), /test endpoint.*testOnlyEnabled/s)
+  assert.match(message({ guards: ['requirePermission'] }), /"testGuards"/)
+})
+
+test('a test endpoint is known by its address, and others are left alone', () => {
+  const at = (file, address) =>
+    listed(
+      judge({
+        [file]:
+          IMPORTS +
+          `export const Route = createFileRoute('${address}')({ server: { middleware: [requirePermission(request)], handlers: { GET: () => 1 } } })\n`,
+      }),
+    ).length
+  assert.equal(at('src/routes/api.test.a.ts', '/api/test/a'), 1)
+  assert.equal(at('src/routes/api/test.ts', '/api/test'), 1)
+  assert.equal(at('src/routes/_x/api/test/a.ts', '/_x/api/test/a'), 1)
+  assert.equal(at('src/routes/api/testimonials.ts', '/api/testimonials'), 0)
+  assert.equal(at('src/routes/test/a.ts', '/test/a'), 0)
+})
+
+// ---- pages ----
+
+/** An app with a route tree. `routes`: { 'admin/users': [options, parent, path] }. */
+function pagesOf(routes, more = {}) {
+  const id = (name) => `R${name.replace(/\W/g, '_')}`
+  const files = {
+    'src/a.ts': IMPORTS + guardedFn,
+    'src/routes/__root.tsx': `import { createRootRoute } from '@tanstack/react-router'\nexport const Route = createRootRoute({ component: Shell })\n`,
+  }
+  let tree = `import { Route as rootRouteImport } from './routes/__root'\n`
+  for (const [name, [options, parent, path = `/${name}`]] of Object.entries(
+    routes,
+  )) {
+    files[`src/routes/${name}.tsx`] =
+      `import { createFileRoute, redirect, notFound } from '@tanstack/react-router'
+import { requireUser, readTheme } from '#/lib/session'
+import { pageOptions } from '#/lib/page'
+export const Route = createFileRoute('/${name}')(${options})\n`
+    tree += `import { Route as ${id(name)}Import } from './routes/${name}'
+const ${id(name)}Route = ${id(name)}Import.update({ id: '/${name}', ${path ? `path: '${path}', ` : ''}getParentRoute: () => ${parent ? `${id(parent)}Route` : 'rootRouteImport'} } as any)\n`
+  }
+  return listed(
+    judge({
+      ...files,
+      'src/routeTree.gen.ts': tree,
+      'src/lib/session.ts': `import { redirect } from '@tanstack/react-router'
+import { getUser } from '../server/user'
+export async function requireUser() { const user = await getUser(); if (!user) throw redirect({ to: '/login' }); return user }
+export const readTheme = () => ({ theme: 'dark' })
+`,
+      'src/lib/page.ts': `import { requireUser } from './session'
+export const pageOptions = () => ({ beforeLoad: requireUser, gcTime: 0 })
+`,
+      ...more,
+    }),
+  ).map(([rule, at]) => (rule === PAGE ? at : `${rule} ${at}`))
+}
+const at = (...names) => names.map((name) => `src/routes/${name}.tsx#page`)
+
+test('a page with no guard on itself or a parent is reported', () => {
+  const guard = 'beforeLoad: () => requireUser()'
+  assert.deepEqual(
+    pagesOf({
+      about: ['{ component: About }'],
+      report: ['{ loader: () => loadReport() }'],
+      _app: [`{ ${guard}, component: Shell }`, undefined, ''],
+      '_app/orders': ['{ component: Orders }', '_app'],
+      '_app/orders/$id': ['{ component: Order }', '_app/orders'],
+      login: [
+        `{ beforeLoad: async () => { if (await user()) throw redirect({ to: '/' }) }, component: Login }`,
+      ],
+    }),
+    at('about', 'report'),
+  )
+})
+
+test('a beforeLoad counts when it can refuse', () => {
+  for (const beforeLoad of [
+    'beforeLoad: requireUser',
+    'beforeLoad: async () => { await requireUser() }',
+    'async beforeLoad() { return { user: await requireUser() } }',
+    'beforeLoad: () => { if (!shown) throw notFound() }',
+    `beforeLoad: () => redirect({ to: '/' })`,
+    '...pageOptions()',
+  ])
+    assert.deepEqual(
+      pagesOf({ a: [`{ ${beforeLoad}, component: A }`] }),
+      [],
+      beforeLoad,
+    )
+  for (const beforeLoad of [
+    'beforeLoad: () => {}',
+    'beforeLoad: undefined',
+    `beforeLoad: () => ({ title: 'A' })`,
+    'beforeLoad: () => readTheme()',
+    'beforeLoad: guardFromNowhere',
+  ])
+    assert.deepEqual(
+      pagesOf({ a: [`{ ${beforeLoad}, component: A }`] }),
+      at('a'),
+      beforeLoad,
+    )
+})
+
+test('options out of sight may hold a guard, and are reported', () => {
+  assert.deepEqual(pagesOf({ a: ['{ ...lost(), component: A }'] }), [
+    `${OPEN} src/routes/a.tsx#server`,
+    ...at('a'),
+  ])
+})
+
+test('a call of a server function that names a guard refuses', () => {
+  const page = `{ beforeLoad: () => getUser(), component: A }`
+  const own = (chain) => ({
+    'src/routes/a.tsx': `import { createFileRoute } from '@tanstack/react-router'
+import { getUser } from '#/server/user'
+export const Route = createFileRoute('/a')(${page})\n`,
+    'src/server/user.ts': `${IMPORTS}export const getUser = createServerFn()${chain}.handler(() => 1)\n`,
+  })
+  assert.deepEqual(
+    pagesOf({ a: [page] }, own('.middleware([requirePermission(request)])')),
+    [],
+  )
+  assert.deepEqual(pagesOf({ a: [page] }, own('')), [
+    `${OPEN} src/server/user.ts#getUser`,
+    ...at('a'),
+  ])
+})
+
+test('the root guards every page only when it refuses in place', () => {
+  const root = (beforeLoad) => ({
+    'src/routes/__root.tsx': `import { createRootRoute, redirect } from '@tanstack/react-router'
+import { requireUser } from '#/lib/session'
+export const Route = createRootRoute({ beforeLoad: ${beforeLoad}, component: Shell })\n`,
+  })
+  const pages = { a: ['{ component: A }'] }
+  assert.deepEqual(
+    pagesOf(pages, root('async () => ({ user: await readUser() })')),
+    at('a'),
+  )
+  assert.deepEqual(pagesOf(pages, root('() => requireUser()')), at('a'))
+  assert.deepEqual(
+    pagesOf(
+      pages,
+      root(
+        `({ location }) => { if (!isPublic(location)) throw redirect({ to: '/login' }) }`,
+      ),
+    ),
+    [],
+  )
+})
+
+test('a layout is listed only when its own address shows it alone', () => {
+  assert.deepEqual(
+    pagesOf({
+      docs: ['{ component: Docs }'],
+      'docs/index': ['{ component: Start }', 'docs', '/'],
+      admin: ['{ component: Admin }'],
+      'admin/users': ['{ component: Users }', 'admin'],
+      _plain: ['{ component: Plain }', undefined, ''],
+      '_plain/terms': ['{ component: Terms }', '_plain'],
+    }),
+    at('_plain/terms', 'admin', 'admin/users', 'docs/index'),
+  )
+})
+
+test('a route that shows nothing is no page', () => {
+  assert.deepEqual(
+    pagesOf({
+      'api/health': ['{ server: { middleware: [], } }'],
+      old: ['{}'],
+    }),
+    [],
+  )
+})
+
+test('a lazy page has the guard of its route', () => {
+  const lazy = `import { createLazyFileRoute } from '@tanstack/react-router'
+export const Route = createLazyFileRoute('/a')({ component: A })\n`
+  const files = { 'src/routes/a.lazy.tsx': lazy }
+  assert.deepEqual(pagesOf({ a: ['{}'] }, files), at('a'))
+  assert.deepEqual(pagesOf({ a: ['{ beforeLoad: requireUser }'] }, files), [])
+  const alone = (parent) =>
+    `import { createFileRoute } from '@tanstack/react-router'
+import { Route as rootRouteImport } from './routes/__root'
+import { Route as AppImport } from './routes/_app'
+const ALazyImport = createFileRoute('/a')()
+const AppRoute = AppImport.update({ id: '/_app', getParentRoute: () => rootRouteImport } as any)
+const ARoute = ALazyImport.update({ id: '/a', path: '/a', getParentRoute: () => ${parent} } as any).lazy(() => import('./routes/a.lazy').then((d) => d.Route))\n`
+  const routes = { _app: ['{ beforeLoad: requireUser }', undefined, ''] }
+  assert.deepEqual(
+    pagesOf(routes, { ...files, 'src/routeTree.gen.ts': alone('AppRoute') }),
+    [],
+  )
+  assert.deepEqual(
+    pagesOf(routes, {
+      ...files,
+      'src/routeTree.gen.ts': alone('rootRouteImport'),
+    }),
+    at('a.lazy'),
+  )
+})
+
+test('pages with no route tree stop the check, and a stale tree is named', () => {
+  const page = `${IMPORTS}export const Route = createFileRoute('/a')({ component: A })\n${guardedFn}`
+  assert.throws(
+    () => judge({ 'src/routes/a.tsx': page }),
+    /no routeTree\.gen\.ts.*generate/s,
+  )
+  const result = judge({
+    'src/routes/a.tsx': page,
+    'src/routeTree.gen.ts': '',
+  })
+  assert.deepEqual(listed(result), [[PAGE, 'src/routes/a.tsx#page']])
+  const [message] = result.explain(result.findings)
+  assert.match(message, /is not in the route tree/)
+  assert.match(message, /beforeLoad/)
+  assert.match(message, /"at": "src\/routes\/a\.tsx#page"/)
 })

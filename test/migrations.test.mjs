@@ -103,6 +103,7 @@ const SNAPSHOT = 'standards/migration-snapshot'
 const ORDER = 'standards/migration-order'
 const DRIFT = 'standards/migration-drift'
 const CHANGED = 'standards/migration-changed'
+const PUSH = 'standards/migration-push'
 
 test('generated and committed migrations pass, and the check writes nothing', () => {
   const { repo, app } = makeApp()
@@ -376,6 +377,93 @@ test('a checkout without the full history, or the base branch, is not judged', (
   assert.throws(() => found(app, { base: 'trunk' }), /"trunk" is not in this/)
   rmSync(join(repo, '.git'), { recursive: true })
   assert.throws(() => found(app), /git rev-parse failed/)
+})
+
+test('a script that pushes the schema is reported by name', () => {
+  const { app } = makeApp()
+  const scripts = {
+    'db:generate': 'drizzle-kit generate --name push_tokens',
+    'db:migrate': 'drizzle-kit migrate && node scripts/push.mjs',
+    'db:push': 'drizzle-kit push',
+    'db:force': 'dotenv -- drizzle-kit --config=db.ts push --force',
+    'db:older': 'pnpm dlx drizzle-kit@0.31.10 push:pg',
+    'test:db': 'pnpm run db:push && vitest',
+  }
+  write(app, { 'package.json': { name: 'app', type: 'module', scripts } })
+  assert.deepEqual(found(app), [
+    `${PUSH} package.json#db:push`,
+    `${PUSH} package.json#db:force`,
+    `${PUSH} package.json#db:older`,
+  ])
+})
+
+test('a push in a shell script, a workflow, a Dockerfile or a program is reported', () => {
+  const { repo, app } = makeApp({ inside: 'app' })
+  write(app, {
+    'scripts/reset-test-db.sh':
+      '#!/usr/bin/env bash\nif x; then\n  pnpm drizzle-kit push --force\nfi\npnpm drizzle-kit \\\n  push --force\n',
+    'scripts/setup': '#!/bin/sh\nnpx drizzle-kit push\n',
+    'scripts/seed.mjs':
+      "import { spawnSync } from 'node:child_process'\nspawnSync('pnpm', ['drizzle-kit', 'push'])\n",
+    'test/global-setup.ts':
+      "import { pushSchema } from 'drizzle-kit/api'\nawait pushSchema(schema, db)\n",
+    Dockerfile: 'RUN node node_modules/drizzle-kit/bin.cjs push\n',
+  })
+  write(repo, {
+    '.github/workflows/ci.yml':
+      'jobs:\n  test:\n    steps:\n      - run: pnpm exec drizzle-kit push\n',
+  })
+  assert.deepEqual(found(app).sort(), [
+    `${PUSH} ../.github/workflows/ci.yml`,
+    `${PUSH} Dockerfile`,
+    `${PUSH} scripts/reset-test-db.sh`,
+    `${PUSH} scripts/reset-test-db.sh`,
+    `${PUSH} scripts/seed.mjs`,
+    `${PUSH} scripts/setup`,
+    `${PUSH} test/global-setup.ts`,
+  ])
+  const { findings, explain } = run({ app, settings: {} })
+  assert.match(
+    explain(findings).join('\n'),
+    /scripts\/reset-test-db\.sh runs `drizzle-kit push` \(line 3\).*db:migrate/,
+  )
+})
+
+test('words about a push are not a push', () => {
+  const { app } = makeApp()
+  write(app, {
+    'README.md': 'Never run `drizzle-kit push`.\n',
+    'docs/plan.html': '<code>drizzle-kit push</code>\n',
+    'scripts/reset.sh':
+      '#!/bin/sh\n# Was drizzle-kit push\npnpm db:migrate  # not drizzle-kit push\n',
+    'scripts/fix.ts':
+      '/**\n * Made by hand (e.g., drizzle-kit push)\n */\n// drizzle-kit push\nexport const x = 1\n',
+    'src/push.ts': 'export const pushSchema = () => 1\npushSchema()\n',
+    // The standard's own files say it too, in every app.
+    'standards/migrations/index.mjs': "const a = 'drizzle-kit push'\n",
+    'scripts/standards-sync.mjs': "const a = 'drizzle-kit push'\n",
+  })
+  write(app, leftovers({ 'run.sh': 'drizzle-kit push\n' }))
+  assert.deepEqual(found(app), [])
+})
+
+test('a long line of flags takes no time to read', () => {
+  const { app } = makeApp()
+  const flags = '--flag value '.repeat(20_000)
+  write(app, {
+    'a.sh': `drizzle-kit ${flags}\ndrizzle-kit${' '.repeat(100_000)}\n`,
+    'b.sh': `drizzle-kit ${flags} push\n`,
+  })
+  const start = performance.now()
+  assert.deepEqual(found(app), [`${PUSH} b.sh`])
+  assert.ok(performance.now() - start < 20_000)
+})
+
+test('a push in a file git ignores is not read', () => {
+  const { repo, app } = makeApp()
+  write(repo, { '.gitignore': 'node_modules\nlocal.sh\n' })
+  write(app, { 'local.sh': 'drizzle-kit push\n' })
+  assert.deepEqual(found(app), [])
 })
 
 test("a git hook's variables do not point the check at another repository", () => {

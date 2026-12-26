@@ -15,6 +15,92 @@ code is held to the check. `standards:check` still fails between the sync and th
 
 ## 5.2.0 — unreleased
 
+`standards:check` now sees the ways round it that 5.1 left open, and checks more of the standard.
+Every old rule keeps its ID and finds what it found. What a check finds beyond that has a new ID, so the
+baseline shows the new findings apart.
+
+Before you take this version, follow "Take 5.2 in an app that has 5.1" in the README, in one pull
+request. `standards:check` fails until it is done. No new package is needed.
+
+Added:
+
+- `standards:check` runs the shipped lint rules with their own config. A comment, a later block or an
+  ignored folder in the app hides nothing from it. Rules that need types are left to the app's `lint`
+  script. `standards:check` fails when something switches one off, and names them after its OK line.
+- `standards:check` fails when a check of the app's profiles is missing. `--init` runs the checks, and
+  finds a package in a workspace package.
+- `.standards.json` takes `"owner"`, the number of the owner's account on the git host.
+- `text-entries`, for `tanstack-start`: legal text is quoted in the step, no text of the app is empty,
+  and every legal text is listed in `.standards.json`. Its rules are `legal-text-quoted`,
+  `text-entry-empty`, `text-entry-unnamed` and `legal-text-unlisted`.
+- `statement-counts`, for `tanstack-start`: a counter that a test calls to hold a request to its number
+  of SQL statements, and two rules. The app lists its representative requests in `.standards.json`,
+  and each needs a test that counts it. An app with no list records one violation.
+- `bdd-coverage`, for `tanstack-start`: every page has a scenario that runs, by its `@route:` tag or by an
+  address that a scenario or a step names. It replaces the copied script behind `bdd:check`.
+- `host-rules`, for `tanstack-start`: a nightly step asks GitHub or Gitea whether the default branch and
+  each production branch still require a pull request and a check that runs, refuse a force-push, and
+  are reserved for the owner.
+- `tanstack-lint` has thirteen new rules: `floating-promise`, `misused-promise`, `query-other-handle`,
+  `list-limit`, `list-offset`, `positional-parameters`, `server-fn-file`, `pool-outside-db`,
+  `repo-delete-throws`, `repo-error-code`, `sql-raw`, `source-file` and `ui-app-code`. The two promise
+  rules need type information, which the framework's shared ESLint config gives.
+- `ci-workflows` has nine new rules: a time limit on every job, a gate and a secret scan that can fail
+  each pull request, a smoke check after each deploy, a guarded ready mark, versions of tools and images,
+  and three ways round older rules. The step `standards/ci-workflows/ready-mark.mjs` guards the mark.
+- `postgres-schema` gains `schema-timeouts`, `schema-state-values` and `schema-event-time`. The first
+  asks for one migration in each app, and the failure prints it.
+- `migrations` gains `migration-push`: nothing runs `drizzle-kit push`. Delete the `db:push` script, and
+  build a test database with `db:migrate`.
+- `permission-census` has four new rules. `page-guard`: every page has a guard on itself or a parent
+  route. `test-endpoint`: every endpoint under `/api/test` is behind a guard from `testGuards`.
+  `guard-source`: a guard is the one the app declares. `hidden-edge`: an open edge in a spec file, a dot
+  folder, or a file outside the source folders, and every server entry or Nitro handler of the app's
+  own. `guards`, `signedIn` and `testGuards` take `"<file>#<name>"`, for a name that two files declare.
+- `app-config` has thirteen new rules: `gate-arguments`, `stated-value`, `framework-rule`,
+  `lint-warnings`, `built-server`, `error-codes`, `accessibility-check`, `require-assertions`,
+  `forbid-only`, `design-system-page`, `literal-port`, `pool-options` and `second-library`. `values`
+  entries take a `source`, and `frameworkRules` lists each framework lint rule that an app lowers.
+
+Rules whose meaning changes:
+
+- Core §7.1: a nullable time named for an event has a `CHECK` that ties it to a column with a closed set
+  of values. A text column that holds a state has an enum type or a `CHECK`.
+- Core §7.4 and profile `tanstack-start` §7.4: no script pushes the schema to a database. The profile
+  listed `db:push` among the scripts before.
+- Core §5.1: an exported function has at most two positional parameters, and never a boolean beside
+  another. Before, this was a preference.
+- Core §7.5: a function named `list`, `search` or `page` sets a limit or has an exemption.
+- Core §7.5: the server-side timeouts are set on the database, in a tracked migration. Before, only the
+  references had them, and set them on a role.
+- Core §8.1: every page has a guard on its own route or on a parent route.
+- Core §9: two more error codes, `REAUTH_REQUIRED` (403) and `RATE_LIMITED` (429). An app uses the
+  eight and no other, and may leave out one that it never throws.
+- Core §11: the port rule names what it means. An address with a default port is refused, and one shared
+  PostgreSQL, Redis or Mailpit keeps its usual port.
+- Core §11.1: a step may find and assert by the app's own text entry. Before, it always compared with the
+  words as written. Legal text is still quoted.
+- Core §12: only the owner approves a loosened guard.
+- Core §12.1: nobody marks their own pull request, and a new commit takes the mark off. Before, a push
+  under the mark ran the full suite. The last step of a deploy job is named `Smoke check`.
+- Core §12: the Git host reserves the production branch for the owner.
+- Profile `tanstack-start` §4: `createServerFn` is called only in a `-fns.ts` file.
+- Profile `tanstack-start` §2: a lint rule of the framework's config stays on, and `lint` runs with
+  `--max-warnings 0`. Four style rules are off for every app.
+- Profile `tanstack-start` §11.1: one local run may use the dev server.
+
+Shortened:
+
+- Core §13 names the source of the code smells and no longer lists them.
+- Core §12.1 no longer asks for the time of each part of the local gate.
+- Profile `tanstack-start` §10.1 no longer names the color format of a token.
+
+Changed:
+
+- `tanstack-lint` no longer reads a file that git ignores. A disable comment that hides nothing is an
+  error.
+- `permission-census` no longer reads a build that git ignores, unless the source imports it.
+
 Fixed:
 
 - `import-loops` no longer counts a build that git ignores. A bundle written beside its source, in a
@@ -31,7 +117,7 @@ Fixed:
 workflows, migrations, server edges, and configuration, and the lint check gains 20 rules.
 
 Before you take this version, do these steps in one pull request. `standards:check` fails until they
-are done. The README has the details under "Take 5.1 in an app that has 5.0".
+are done. The README of `v5.1.0` has the details under "Take 5.1 in an app that has 5.0".
 
 - Copy the 5.1.0 `scripts/standards-sync.mjs` first, then sync. The 5.0 runner cannot run the new
   checks, and fails with a message that says so.

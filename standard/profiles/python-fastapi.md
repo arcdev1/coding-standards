@@ -231,7 +231,7 @@ dataclasses. The owner comes from the `Depends` context and has no payload field
 <!-- /slot -->
 
 <!-- slot: 9 -->
-`AppError` is in `app/core/app_error.py`. `ErrorCode` is a `Literal` of the six codes.
+`AppError` is in `app/core/app_error.py`. `ErrorCode` is a `Literal` of the core's codes.
 `raise AppError("CONFLICT", "...") from exc` wraps an underlying error as its cause.
 `main.py` installs the one handler:
 

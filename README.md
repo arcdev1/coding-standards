@@ -141,15 +141,19 @@ to `standards/<name>/`. You import it, and never edit it.
 | `postgres-schema`   | A test that reads a migrated PostgreSQL 15+ database's catalog                               | `pg`, `vitest`                                          |
 | `import-loops`      | Refuses a loop of imports between files, types included                                      | `dependency-cruiser` 18, `typescript`, a `tsconfig.json` |
 | `ci-workflows`      | Rules for GitHub and Gitea workflow files                                                    | `yaml` 2                                                |
-| `migrations`        | Compares Drizzle migrations with their journal, snapshots, schema, and git history           | `drizzle-kit` 0.x, `typescript`, the full git history   |
-| `permission-census` | A census of the guard each server function and route handler names                           | `typescript`                                            |
+| `migrations`        | Compares Drizzle migrations with their journal, snapshots, schema, and git history, and refuses `drizzle-kit push` | `drizzle-kit` 0.x, `typescript`, the full git history   |
+| `permission-census` | A census of the guard on each server function, route handler, page and test endpoint         | `typescript`                                            |
 | `app-config`        | Reads the app's configuration, scripts, and file names                                       | `typescript`                                            |
+| `text-entries`      | Reads the app's own texts: legal text is quoted in a step, no text is empty                  | `typescript`                                            |
+| `statement-counts`  | A statement counter for tests, and a test for each representative request                    | `pg`, `typescript`                                      |
+| `bdd-coverage`      | Refuses a page that no scenario that runs, and no step, names                                | `typescript`                                            |
+| `host-rules`        | Asks GitHub or Gitea, on a schedule, whether the branch rules still hold                     | none                                                    |
 
 Which checks an app gets depends on its profile:
 
 | Profile                      | Checks                                       |
 | ---------------------------- | -------------------------------------------- |
-| `tanstack-start`             | all seven                                    |
+| `tanstack-start`             | all of them                                  |
 | `capacitor-pwa`              | `import-loops`, `ci-workflows`, `migrations` |
 | `python-fastapi`             | `ci-workflows`                               |
 | `kotlin-spring`, `rust-cli`  | none                                         |
@@ -158,7 +162,7 @@ A check reaches your app in one of three ways, named by `wiring.kind` in its `ch
 
 - `eslint`: you spread its rules in your ESLint config.
 - `test`: a test of yours calls it.
-- `run`: `standards:check` runs it. There is nothing to wire in.
+- `run`: `standards:check` runs it. There is nothing to wire in, and it fails when the check is missing.
 
 Each rule has an ID, such as `standards/form-submit`, listed with its section of the
 standard in the check's `check.json`. The files make no network call and read no secret.
@@ -186,6 +190,10 @@ name starts with a dot, or, in a workspace, a root config file when the settings
   import of `./b` leads to the build. The loop is then missed, or reported under the build's name. A
   run with no build finds it, so in CI run the check before the build.
 - **An ignored build is still opened,** so one that `dependency-cruiser` cannot parse stops the check.
+
+**`standards:check` runs the shipped lint rules itself,** with their own config. A comment, a later block
+or an ignored folder in the app hides nothing from it. A rule that needs types stays with the app's
+`lint` script, and `standards:check` fails when something switches it off.
 
 **Adopt the checks in one pull request** that holds the sync, the wiring and the
 baseline. `standards:check` fails until all three are in place, so a pull request with
@@ -224,6 +232,7 @@ that takes settings:
 
 ```json
 {
+  "owner": 12345,
   "checks": {
     "tanstack-lint": {
       "submitHelpers": ["submitForm"],
@@ -245,15 +254,42 @@ that takes settings:
           "at": "playwright.config.ts#workers",
           "expression": "browserWorkers()",
           "value": 4,
+          "source": "1ecbfa3a45e8",
           "reason": "counts the cores, at most 4"
         }
       ],
+      "frameworkRules": [
+        {
+          "rule": "no-shadow",
+          "files": ["src/components/ui/**"],
+          "reason": "generated files"
+        }
+      ],
       "rules": { "standards/file-name": { "off": "components are PascalCase on purpose" } }
+    },
+    "text-entries": {
+      "texts": ["src/**/*-copy.ts"],
+      "legal": ["src/terms/terms-copy.ts", "src/order/order-copy.ts#REFUND.terms"],
+      "legalMark": "legalGroup",
+      "notLegal": [{ "text": "src/help/help-copy.ts", "reason": "quotes the label of a button" }]
+    },
+    "statement-counts": {
+      "requests": ["src/order/order-fns.ts#getOrderFn", "src/order/order-fns.ts#placeOrderFn"]
+    },
+    "bdd-coverage": {
+      "tagged": true,
+      "surfaces": { "rule": "node scripts/bdd/enum-rules.mjs" }
+    },
+    "host-rules": {
+      "production": ["prod"],
+      "accepted": [{ "branch": "prod", "rule": "reserved", "reason": "one person works here" }]
     }
   }
 }
 ```
 
+- **`owner`** is the number of the owner's account on the git host. The checks that ask who approved or
+  marked a pull request read it.
 - **`tanstack-lint`** takes the clock from `src/context/clock.ts` and the environment from
   `src/config/`. Set `clockModules` or `configModules` when yours are elsewhere. A list that names a
   missing file stops the lint.
@@ -261,10 +297,44 @@ that takes settings:
   `.standards.json`, and `base` only when the trunk is not `main`.
 - **`permission-census`** needs `guards` or `signedIn`. Under `signedIn`, list only middleware that
   refuses a caller with no session. One that reads the session and refuses nobody would hide an open
-  edge. An edge that needs no permission is an `exempt` entry in the baseline.
+  edge. An edge that needs no permission is an `exempt` entry in the baseline. So is a public page, as
+  `src/routes/terms.tsx#page`. When two files declare a guard's name, write
+  `"src/auth/middleware.ts#requirePermission"`. Every endpoint under `/api/test` needs a guard from
+  `testGuards`.
+- **`postgres-schema`** reads the timeouts from the setting on the database. A test database that is
+  copied with `TEMPLATE`, or loaded from a plain dump, does not have it: build it with the migrations.
 - **`app-config`** prints each `values` entry it needs. It compares `expression` with the code, and
-  stops again when that expression changes.
-- **`ci-workflows`** has no settings.
+  stops again when that expression changes. `source` is a hash of the code behind the value. The check
+  prints it, and asks again when that code changes. `frameworkRules` lists each rule of the
+  framework's ESLint config that the app lowers, with its files and the reason.
+- **`text-entries`** needs `legal`. An app with no legal text writes
+  `"legal": { "none": "the app has no terms and no privacy page" }`. `texts` names the files that hold
+  the app's texts. `legalMark` is the property that marks a legal text in the code, if you have one. A
+  text that only reads like a legal one goes under `notLegal`.
+  - **Quote a legal text that has a name in it as the whole sentence,** with the scenario's name, or with
+    `${name}` when the step gets the name as a parameter:
+    `` getByText(`I confirm that ${name} agreed to be contacted.`) ``.
+  - **Where people can edit a legal text in the running app,** a step that quotes it fails on an
+    environment where somebody did. CI has the text from the code, so it passes there.
+- **`statement-counts`** lists the representative requests: the main read and the main write of each
+  feature. Each needs a test that calls `assertStatementCount`. An app with no list yet has one finding,
+  which the baseline takes.
+- **`bdd-coverage`** needs no setting. A page counts as covered by the tag `@route:/clips/$id` on a
+  scenario that runs, or by an address that a scenario or a step names. A page that a scenario reaches
+  through a link needs the tag. `tagged` asks for the tag on every page. `surfaces` gives, for each other
+  kind of tag, the command that lists its IDs.
+- **`host-rules`** needs `production`, the branches whose every push deploys. An app that deploys nowhere
+  writes `"production": { "none": "why" }`. `accepted` lists a gap that has to stay, and fails when the
+  gap is gone.
+  - Add this step to a scheduled job, after the package install:
+    `- run: node standards/host-rules/host.mjs` with `env: { GITHUB_TOKEN: '${{ github.token }}' }`.
+    It only reads.
+  - A workflow's token cannot see who may pass a rule by. After each change of the rules, an
+    administrator runs
+    `GITHUB_REPOSITORY=owner/name GITHUB_TOKEN=$(gh auth token) node standards/host-rules/host.mjs`.
+- **`ci-workflows`** has no settings of its own. An app whose full run starts by a label needs `owner`,
+  and a first job that runs `standards/ci-workflows/ready-mark.mjs`. That step takes the label off at a
+  new commit, and refuses a label that the pull request's author gave.
 
 **In a workspace, `import-loops` needs the list of package folders,** because each package has its
 own aliases. Without `packages` it reads the app as one package.
@@ -302,33 +372,73 @@ If a generated file such as `routeTree.gen.ts` is not in git, generate it before
 | `ci-workflows`      | CI runs on another service, such as Azure DevOps      |
 | `migrations`        | the app has no Drizzle migrations                     |
 | `permission-census` | the app has no sign-in                                |
+| `statement-counts`  | the app has no PostgreSQL                             |
 
 For example: `"postgres-schema": { "off": "DynamoDB, no PostgreSQL" }`.
 
 **`import-loops` is on in every app whose profile names it.** An app may record its old loops in the
 baseline. It may never switch the check off, and the sync refuses an `off` for it.
 
-### Take 5.1 in an app that has 5.0
+### The approval job
 
-Do this in one pull request.
+Only the owner approves a loosened guard (core §12). The job `standards-approval` lists each loosening
+of a pull request, and fails until the owner has approved that list. A pull request that loosens
+nothing passes.
 
-1. Copy the 5.1 `scripts/standards-sync.mjs` into the app, then run it with no arguments to sync. On an
-   app that has checks already, `--init` does not sync.
-2. Run `pnpm add -D dependency-cruiser@18.9.1 yaml@2.9.1`. `import-loops` needs Node 22, 24, or 26 and
-   later, on developers' machines and in CI.
-3. Write the settings, and an `off` with its reason for each check that cannot apply. After you add an
-   `off`, sync again. Then run `pnpm standards:check`. It fails until step 5, and names a setting
-   that `permission-census` or `app-config` still needs.
-4. Set `fetch-depth: 0` on the checkout of the CI job that runs `standards:check`. In a one-commit
-   checkout, `migrations` stops and says so.
-5. With the test database running, run `node scripts/standards-sync.mjs --baseline`. It writes every
-   finding to `standards-baseline.json`.
-6. Read `standards-baseline.json`. Fix what takes a minute, and write an `exempt` entry with a reason
-   for each finding that has to stay. If the app has its own test that lists each server function's
-   permission, delete it and move its list of edges that need no permission to `exempt`.
-7. Run `node scripts/standards-sync.mjs --baseline` again, which lowers the counts in `seeded`
-   to what is left. Commit the file.
-8. Run `node scripts/standards-sync.mjs --init` and do what is left. `pnpm standards:check` then passes.
+**Turn it on in this order:**
+
+1. Merge the pull request that adds `.github/workflows/standards-approval.yml`, a copy of
+   `standards/loosening/standards-approval.yml`. The job runs from the default branch, so on GitHub this
+   pull request has no run of it.
+2. Require the check in the rule of the default branch. Its name is `standards-approval` on GitHub, and
+   `standards-approval / standards-approval (pull_request_target)` on Gitea.
+3. Turn off "Dismiss stale approvals" in the branch rule. An approval then stands after a new commit
+   that adds no loosening.
+
+**How the owner approves:**
+
+- **The author has another account, such as the project's GitHub App.** The owner approves the pull
+  request with a review. It counts for the exact list he saw. The next label starts the job
+  again, for example the one that marks the pull request ready. A label alone approves nothing.
+- **The author uses the owner's account.** A line in the description carries the approval, the label
+  `loosening-approved` starts the job again, and the approval rests on trust. The job's output gives the line. On a host where agents have no account of
+  their own, every approval rests on trust.
+
+**What it does not stop.** The job stops accidents and shortcuts:
+
+- No agent ever submits a review with the owner's account. An agent that can read the owner's token
+  could, and could also change the branch rule. The approval is proof only when that token is out of the
+  agents' reach.
+- A pull request's own CI files can report a green result under the job's name. That does not open the
+  merge while the real job is red. The job lists a new right to write a status as a loosening.
+
+### Take 5.2 in an app that has 5.1
+
+Do this in one pull request. An app that still has 5.0 does the steps of the 5.1.0 entry in the
+[changelog](CHANGELOG.md) in the same one.
+
+1. Copy the 5.2 `scripts/standards-sync.mjs` into the app, then run it with no arguments to sync.
+2. Write the settings in `.standards.json`: `owner`, `legal` for `text-entries`, `production` for
+   `host-rules`, and an `off` with its reason for each check that cannot apply. After you add an `off`, sync again.
+3. Run `pnpm standards:check` and add the `source` that it prints to each `values` entry. Read the code
+   behind the value first.
+4. With the test database running, run `node scripts/standards-sync.mjs --baseline`. It writes the
+   findings of the new rules to `standards-baseline.json`. The counts of the old rules must not rise.
+5. Write an `exempt` entry with a reason for each public page. Leave a page that should have a guard in
+   the baseline.
+6. Fix what takes a minute, such as `--max-warnings 0` in `lint`, the name `Smoke check`, and the
+   `db:push` script. Delete the copied script behind `bdd:check`, its test and its config, the `bdd:check`
+   scripts, and their CI step: `bdd-coverage` replaces them. Set `tagged`, if every page has its tag.
+   Then run `--baseline` again, and commit the file.
+7. Copy `standards/loosening/standards-approval.yml` to `.github/workflows/`. Require its check only after
+   this pull request is merged ([The approval job](#the-approval-job)).
+
+To try these steps in a copy of the app first, give the copy its own `node_modules` and set a test
+database of its own by hand. `--baseline` starts the app's Vitest, which writes to that database.
+
+These need a pull request of their own, and stand in the baseline until then: the migration that sets
+the database's timeouts, the accessibility check, `requireAssertions`, the ready-mark step, the step for `host-rules`, and the
+tests of representative requests. So do the tag or the scenario of each page that `bdd-coverage` names.
 
 ## Changing the standard
 
@@ -349,7 +459,7 @@ Do this in one pull request.
    `bin` folder) and start a cluster of their own. A new check is a folder with a
    `check.json`, named in a profile's front matter (`checks: a, b`). It holds no Markdown,
    because consumers' CI treats Markdown as documentation and skips its tests. A check of the
-   `run` kind exports `run({ app, settings })` from `index.mjs`. It returns
+   `run` kind exports `run({ app, settings, owner })` from `index.mjs`. It returns
    `{ findings: [{ rule, at }], explain }`, and it throws when it cannot judge the app.
    `explain(fresh)` returns the messages for the findings the baseline does not allow. Leave it
    out to print each one's rule and place. A package named as `name@version` in `check.json`
@@ -375,6 +485,7 @@ standard/core.md           the rules every stack follows
 standard/profiles/*.md     one file per stack, filling the core's slots
 standard/references/*.md   one file per shared technology, vendored beside the standard
 checks/<name>/             one folder per check, vendored to standards/<name>/
+scripts/shared/            code that several checks carry a copy of
 test/                      the tests of the checks and of the runner
 docs/sources/*.md          the sources behind the references, not vendored
 CODING_STANDARDS.md        build output: core + tanstack-start

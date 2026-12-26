@@ -127,6 +127,8 @@ export const PROFILE_CHECKS = {
     'migrations',
     'permission-census',
     'app-config',
+    'text-entries',
+    'bdd-coverage',
   ],
 }
 export const REQUIRED_CHECKS = ['import-loops']

@@ -241,7 +241,8 @@ every caller.
 
 - **A single, obvious argument stays positional.** `cleanOrder(input)` documents itself.
   Use the named form at the second parameter, or at the first when a boolean or another
-  field is coming.
+  field is coming. An exported function has at most two positional parameters, and never a
+  boolean beside another.
 - **A signature the framework owns follows the framework, never this rule.** Where a
   framework passes your function its arguments, use the shape it passes. Examples are a
   request handler, a component, a hook, a route loader, a middleware, and an event
@@ -403,6 +404,11 @@ applies the same rule to state in code, and to the moves between states.
   and a `CHECK` constraint that stops them contradicting each other. The timestamp is
   null unless the status is one the event leads to (`CHECK (deleted_at IS NULL OR status
   = 'deleted')`). A null timestamp in that status still means "time unknown".
+  - A nullable timestamp named for an event (`deleted_at`, `archived_at`, `revoked_at`,
+    `published_at`) sits beside a column that holds a closed set of values, and a `CHECK`
+    names both.
+  - A text column named `status`, `state`, `kind`, `role`, `phase` or `stage` has an enum
+    type or a `CHECK` that lists its values.
 - **An ordered collection that a parent owns uses an ordinal `position`.** This is a
   non-null `smallint` plus a unique constraint on `(parent_id, position)`.
   - The lowest position is the primary one. Add no `is_primary` flag.
@@ -517,6 +523,9 @@ builder for. Even then:
 - Never run a raw statement straight against a database, outside a generated migration.
   It leaves every other environment behind and cannot be replayed.
 
+**No script pushes the schema to a database.** The migrations build a test database too.
+Why: a push skips the migrations, so no test would run them.
+
 **Run the migration tool only through a named script. Never call it directly.** Every
 schema operation has a script (`db:generate`, `db:migrate`, …). Why: flags, env loading,
 and ordering then change in one place for people, agents, and CI.
@@ -537,7 +546,7 @@ details are in the [reference files](#the-stack-these-standards-assume).
     grow with the rows the request touches.
   - Each repository names its representative requests: the main read and the main write
     of each feature. An integration test asserts the statement count of each one,
-    counted at the driver.
+    counted at the driver. The project lists these requests, so one with no test shows.
   - A browser scenario of the main journey asserts the server calls each navigation
     makes.
 
@@ -581,6 +590,8 @@ details are in the [reference files](#the-stack-these-standards-assume).
   - A query over rows that users or the system keep adding carries a limit.
   - A list a person pages through uses keyset pagination on an indexed, unique ordering.
     Use an offset only for a list that stays short.
+  - A function named `list`, `search` or `page` sets a limit, or has an exemption with the
+    reason that its rows are few.
   - A collection needs no limit of its own when its parent bounds it (an order's lines),
     or when it is read by a key set the caller already limited.
 
@@ -635,6 +646,10 @@ details are in the [reference files](#the-stack-these-standards-assume).
     outlives a transaction when a pooler sits in between. The reference file for the
     database gives the settings. Why: a new connection costs a handshake on the next
     press, and an exhausted pool should fail fast, not hang.
+- **Set server-side timeouts on the database.** `statement_timeout`, `lock_timeout` and
+  `idle_in_transaction_session_timeout` are set in a tracked migration, with
+  `ALTER DATABASE`. Every role that connects then has them. Why: a hung statement or a
+  forgotten transaction ends with an error, and does not hold its locks.
 - **Record the shape of each request in production.** Each request logs its duration,
   the server function or route it served, and the number of statements it issued. The
   database keeps a slow-statement log. Why: without numbers per request, the only way to
@@ -749,10 +764,11 @@ shows the change. The menu cannot offer what the server refuses.
 - **Every transport edge names the permission it needs.** A server function, RPC, or
   handler that reads or changes protected data declares its permission in its
   middleware. The middleware refuses the call with `FORBIDDEN` before the handler runs.
-  One check enumerates every edge and fails one that declares no permission. An edge that
-  needs only a signed-in caller (the caller's own sign-in settings), or not even that (a
-  public read), is listed by name with the reason. Why: nobody can
-  forget the permission and ship a new edge guarded by sign-in alone.
+  An edge that needs only a signed-in caller (the caller's own sign-in settings), or not
+  even that (a public read), is listed by name with the reason.
+- **Every page has a guard on its own route or on a parent route.** A page with none is
+  listed by name with its reason, as a public edge is. The guard runs on the server. Why:
+  a page that checks the session only in the browser is sent to anyone.
 - **Use one signed-in shell for every role.** Every signed-in page renders under one
   layout route with one guard and one navigation, whatever the person's role. A role
   sees more or fewer entries, never a different app with its own root.
@@ -822,11 +838,15 @@ gets it wrong fails no check.
   | Code | Status | Meaning |
   | --- | --- | --- |
   | `NOT_AUTHENTICATED` | 401 | no valid session |
+  | `REAUTH_REQUIRED` | 403 | the person must sign in again before this action |
   | `FORBIDDEN` | 403 | the role lacks the permission |
   | `NOT_FOUND` | 404 | the named thing doesn't exist |
   | `CONFLICT` | 409 | the request disagrees with existing state |
   | `VALIDATION` | 422 | well-formed input that breaks a domain rule |
+  | `RATE_LIMITED` | 429 | too many tries in too short a time |
   | `UNKNOWN` | 422 | no more specific reason |
+
+  An app uses these eight codes and no other. It may leave out one that it never throws.
 
   `CONFLICT` covers an optimistic-lock clash, a uniqueness violation, and an illegal
   state move ([§8.2](#82-state-machines)).
@@ -1064,7 +1084,11 @@ from 320px. Level AAA is not a target.
 - **Isolate parallel work without hardcoding.** Derive the test-database name and the
   port of each app server, dev or test, deterministically from the worktree's identity
   (for example, a hash of its path). Many worktrees or checkouts can then run at once.
-  - Never hardcode a port or pass `--port`, and never point a test at the dev database.
+  - Never write a port in a script, a test config or browser test code. A port that is
+    not set stops the run: it has no default. One shared PostgreSQL, Redis or Mailpit
+    keeps its usual port. Why: a default reaches whatever listens there, which can be
+    another worktree.
+  - Never point a test at the dev database.
   - On a Linux runner, keep every port a test binds below 32768, or reserve the band
     before anything boots.
   - The [`test-harness` reference](CODING_STANDARDS.test-harness.md) covers a taken
@@ -1139,8 +1163,10 @@ one scenario and ten faster tests.
   rate limit. Specify it once per distinct surface that shows it, however many features
   reach it.
 - **A `Then` step must fail when the feature is removed.** A step that asserts only that
-  something is absent first asserts that the right page is on screen. A step compares
-  against the words as written, never against the constant the app renders.
+  something is absent first asserts that the right page is on screen. A step may
+  find and assert by the app's own text entry. Legal text is the exception: the step or
+  the scenario quotes it word for word. No text entry is empty. Why: a changed label
+  should break no scenario, and a changed legal text should break one.
 - **A step waits for the response its action causes, never for the network to go
   quiet.** A step that must wait on the server does one of two things. It starts waiting
   for that response (by its path and method) before the action that causes it, or it
@@ -1226,7 +1252,8 @@ describes.
   - An automated contributor may commit and push to its own feature branch without being
     asked.
   - Merging into the **production-aligned branch** of an externally deployed app
-    requires explicit human approval that names that branch. The production-aligned
+    requires explicit human approval that names that branch. The Git host reserves the
+    branch for the owner. The production-aligned
     branch is the one whose every push deploys production. It is `prod` where the app
     runs `main` as its trunk and `prod` as its release branch. It is the default branch
     where that branch itself deploys production.
@@ -1238,6 +1265,11 @@ describes.
 - **Never rewrite history that is already shared.** Do not amend, rebase, or force-push
   on the default branch, the production-aligned branch, or a branch someone else is
   building on.
+- **Only the owner approves a loosened guard.** A guard is loosened by more allowed
+  violations, a check that is off or gone, a new exemption or setting, a changed gate
+  script, or a changed rule of the CI job. Making a guard tighter needs nobody. No agent
+  ever submits a review with the owner's account. Why: a guard that its own author can
+  loosen guards nothing.
 - **A kept deviation blocks the merge when compliant code exists**, unless the owner's
   recorded decision settles it ([§5.3](#53-comments)). Why: the compliant version costs
   least in the change that needs it.
@@ -1272,8 +1304,8 @@ reorders a CI job, or touches a label, an area, a shard, or a cache.
   passes only when every check its run needed passed. Branch protection requires that
   check alone. You can then add, split, or shard jobs and leave the protection rules as
   they are. The lanes below depend on that protection, because without it a pull request
-  can merge on its push run alone. The change that adopts the lanes therefore also turns
-  the protection on.
+  can merge on its push run alone. A scheduled run asks the host whether the protection
+  still holds.
 - **The push lane is one job by default.** Each job repeats its setup and, on GitHub,
   bills a whole minute. Each check is a named step that an earlier failure does not
   stop.
@@ -1299,13 +1331,14 @@ reorders a CI job, or touches a label, an area, a shard, or a cache.
   - **When to mark.** Mark a pull request when its review is done, no further commit is
     planned, and the push run has passed on its head commit. Why: a mark cancels a push
     run still in progress.
-  - **Who marks.** An automated contributor never marks its own pull request. Whoever
-    reviews it marks it.
+  - **Who marks.** An author never marks their own pull request. Whoever reviews it marks
+    it. A step in the workflow compares the two accounts. Where both are the owner's account,
+    it says that the mark rests on trust, and passes.
   - **Before marking.** Where the full suite runs faster on a developer machine than in
     CI, run it there before you mark. The CI run then confirms a result instead of
     finding a failure.
-  - **While the mark is on.** Every push runs the full suite, so remove the mark before
-    you push more.
+  - **A new commit takes the mark off.** The same step does that, because nobody has
+    reviewed the new commit.
   - A pull request that changes documentation alone needs no mark.
 - **Where the trunk deploys nothing to users, the full suite runs at promotion.** Such a
   repository may run the full `test:e2e` on the promotion pull request into a deploying
@@ -1403,8 +1436,6 @@ reorders a CI job, or touches a label, an area, a shard, or a cache.
   - Match the local gate to CI in what changes a result: the runtime version, where the
     database runs, and which environment variables are set. When CI finds a fault the
     local gate could not show, close that difference too.
-  - Record how long each part of the local gate takes and what it finds. Drop a part
-    only when it is slow and finds nothing.
 - **Pin what CI runs.** Pin a runner image to a version. Pin every action or task to its
   full commit SHA, the CI service's own included. Read tool versions from files in the
   repository (the package manager field, a version file) that CI and a developer machine
@@ -1448,7 +1479,8 @@ it, so every branch can read any secret that check can read.
 
 **Every deploy ends in a smoke check, and the deploy path runs on the schedule.** After
 the deploy, request the app and one endpoint that reaches its backend, allow for
-warm-up, and fail the run on anything but success. The scheduled run makes the same
+warm-up, and fail the run on anything but success. This is the last step of every deploy
+job, and its name is `Smoke check`. The scheduled run makes the same
 builds and packages a deploy makes and publishes nothing. A broken deploy path then
 shows within a day of the change that broke it, or within a week on a weekly schedule.
 
@@ -1458,29 +1490,9 @@ shows within a day of the change that broke it, or within a week on a weekly sch
 
 ## 13. Code-smell baseline
 
-As well as the rules above, review checks for this fixed set of code smells (Martin
-Fowler, _Refactoring_, ch. 3). It applies even to code that breaks no explicit rule in
-this document. Two rules govern it:
-
-- **A documented standard overrides.** Any rule in this file wins. Where it endorses
-  something the baseline would flag, suppress the smell.
-- **Every smell is a judgment call.** Label it as possible ("possible Feature Envy"),
-  never as a hard violation.
-
-| Smell | What it is | How to fix it |
-| --- | --- | --- |
-| **Mysterious Name** | a function, variable, or type whose name doesn't reveal what it does or holds | rename it; if no honest name comes, the design is unclear |
-| **Duplicated Code** | the same logic shape in more than one place | extract the shared shape and call it from both |
-| **Feature Envy** | a function that uses another object's data more than its own | move it onto the data it uses |
-| **Data Clumps** | the same few fields or params that keep appearing together | bundle them into one type and pass that |
-| **Primitive Obsession** | a primitive or string in place of a domain concept that deserves its own type | give the concept its own small type |
-| **Repeated Switches** | the same `switch`/`if`-cascade on the same type in several places | replace it with polymorphism, or one map both sites share |
-| **Shotgun Surgery** | one logical change that forces scattered edits across many files | gather what changes together into one module |
-| **Divergent Change** | one module that is edited for several unrelated reasons | split it so each module changes for one reason |
-| **Speculative Generality** | abstraction, parameters, or hooks added for needs the spec doesn't have | delete it, and inline it back until a real need shows |
-| **Message Chains** | long `a.b().c().d()` navigation the caller shouldn't depend on | hide the chain behind one method on the first object |
-| **Middle Man** | a class or function that mostly only delegates onward | cut it and call the real target directly |
-| **Refused Bequest** | a subclass or implementer that ignores most of what it inherits | drop the inheritance and use composition |
+Review also looks for the code smells of Martin Fowler's _Refactoring_ (ch. 3), such as
+duplicated code, feature envy and speculative generality. Each one is a judgment call,
+never a violation, and any rule in this file wins over it.
 
 ---
 

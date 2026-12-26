@@ -1,0 +1,84 @@
+{
+  "name": "app-config",
+  "title": "Configuration, names and scripts of a TanStack Start app",
+  "files": ["index.mjs", "read-config.mjs", "tags.mjs"],
+  "packages": ["typescript"],
+  "wiring": {
+    "kind": "run"
+  },
+  "settings": [
+    "values: what a config value is when only a run could tell, as [{ \"at\": \"playwright.config.ts#workers\", \"expression\": \"e2eWorkers()\", \"value\": 4, \"reason\": \"parses E2E_WORKERS, 1 to 4\" }]. The check prints the entries it needs.",
+    "suffixes: more file suffixes a tool reads, as [{ \"suffix\": \"stories\", \"reason\": \"Storybook globs *.stories.tsx\" }].",
+    "rules: single rules the app turns off, as { \"standards/file-name\": { \"off\": \"why\" } }."
+  ],
+  "rules": [
+    {
+      "id": "standards/gate-script",
+      "section": "2"
+    },
+    {
+      "id": "standards/typescript-flags",
+      "section": "2"
+    },
+    {
+      "id": "standards/import-alias",
+      "section": "1"
+    },
+    {
+      "id": "standards/prettier-config",
+      "section": "2"
+    },
+    {
+      "id": "standards/package-manager",
+      "section": "12"
+    },
+    {
+      "id": "standards/tool-versions",
+      "section": "12.1"
+    },
+    {
+      "id": "standards/components-json",
+      "section": "0"
+    },
+    {
+      "id": "standards/file-name",
+      "section": "3"
+    },
+    {
+      "id": "standards/file-suffix",
+      "section": "3"
+    },
+    {
+      "id": "standards/csrf",
+      "section": "9"
+    },
+    {
+      "id": "standards/root-boundary",
+      "section": "9"
+    },
+    {
+      "id": "standards/design-file",
+      "section": "10.1"
+    },
+    {
+      "id": "standards/superseded-adr",
+      "section": "0"
+    },
+    {
+      "id": "standards/vitest-config",
+      "section": "11"
+    },
+    {
+      "id": "standards/playwright-config",
+      "section": "11"
+    },
+    {
+      "id": "standards/bdd-config",
+      "section": "11.1"
+    },
+    {
+      "id": "standards/skip-tag",
+      "section": "11.1"
+    }
+  ]
+}

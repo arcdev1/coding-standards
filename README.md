@@ -161,7 +161,8 @@ the sync alone is red.
 
 Two tools need a line of their own if your app uses them:
 
-- **knip** reports the vendored files as unused. Add `standards/**` to its `ignore`.
+- **knip** reports the vendored files and `dependency-cruiser` as unused. Add `standards/**` to its
+  `ignore`, and `dependency-cruiser` to its `ignoreDependencies`.
 - **`vitest --changed`** cannot see that the schema test reads files by path. Add
   `**/standards/**`, `**/.standards.json` and `**/standards-baseline.json` to
   `forceRerunTriggers`, beside your migrations.
@@ -173,7 +174,7 @@ violation fails lint or the schema test, and so does an entry whose code was fix
 - `adopted` holds the number of violations each rule had when you adopted it. The seeded
   counts may never add up to more.
 - `seeded` holds what is left of them, by file for a lint rule and by table, column or
-  key for the schema.
+  key for the schema, and by import (`src/a.ts -> src/b.ts`) for a loop.
 - `exempt` is written by hand, for a violation that has to stay:
   `{ "rule": "standards/named-export", "at": "src/plugin.ts", "count": 1, "reason": "…" }`.
   An entry with no reason fails `standards:check`.

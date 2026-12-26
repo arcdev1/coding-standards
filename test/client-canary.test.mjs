@@ -34,6 +34,7 @@ function build({ files = {}, body = CLEAN, settings, env = {}, args } = {}) {
   )
   write(app, {
     '.standards.json': { checks: { 'client-canary': settings } },
+    'package.json': { type: 'module', scripts: { build: 'node build.mjs' } },
     'src/config/server-config.ts':
       'export const secret = process.env.API_SECRET\nexport const url = process.env.DATABASE_URL\n',
     'build.mjs': buildScript(body),
@@ -43,7 +44,7 @@ function build({ files = {}, body = CLEAN, settings, env = {}, args } = {}) {
     process.execPath,
     [
       join(app, 'standards/client-canary/build.mjs'),
-      ...(args ?? [process.execPath, 'build.mjs']),
+      ...(args ?? ['pnpm', 'build']),
     ],
     {
       encoding: 'utf8',
@@ -116,9 +117,13 @@ test('each place that names a variable counts', () => {
     body: leak('String(env.VITE_KEY)'),
   })
   fails(
-    { files: { 'src/config/server-config.ts': 'export {}\n' } },
-    /no source file or example env file names a server variable/,
+    {
+      files: { 'src/config/server-config.ts': 'export {}\n' },
+      body: "put('.output/public/a.js', 'hello')",
+    },
+    /no source file or env file names a server variable/,
   )
+  fails({ settings: { keep: { '*_*': 'x' } } }, /"keep" covers every variable/)
 })
 
 test('a variable that the build needs is kept, with a reason', () => {
@@ -146,8 +151,6 @@ test('a build that left nothing new to read does not pass', () => {
     /left no client files in \.output\/public or dist\/client/,
   )
   fails({ body: 'process.exit(7)' }, /the build failed/)
-  fails({ args: ['no-such-program'] }, /did not start/)
-  fails({ args: [] }, /name the build command/)
   fails({ files: { '.standards.json': '{' } }, /cannot be read/)
   // The files of an earlier build.
   fails(
@@ -163,6 +166,153 @@ utimesSync('.output/public/assets/index.js', 1, 1)`,
     { body: "put('.output/public/index.html', 'hello')" },
     /wrote no script/,
   )
+})
+
+test('a name counts wherever the code asks for it', () => {
+  const asks = (files, name = 'PAY_KEY') => ({
+    files,
+    body: `await import('./tools/secret.mjs')\n${leak(`String(env['${name}'])`)}`,
+    env: { [name]: 'real-secret-value' },
+  })
+  const secret = (text) => ({ 'tools/secret.mjs': text })
+  // A file outside src/, a name in small letters, and each way to ask.
+  for (const [text, name] of [
+    ['export const a = process.env.PAY_KEY'],
+    ['export const a = process.env.pay_key', 'pay_key'],
+    ["export const a = process.env['pay-key']", 'pay-key'],
+    ['export const { PAY_KEY } = process.env'],
+  ]) {
+    const found = fails(asks(secret(text), name), /is in \.output\/public/)
+    assert.match(found, new RegExp(`- ${name ?? 'PAY_KEY'} is in`))
+    assert.doesNotMatch(found, /real-secret-value/)
+    // The same when CI does not set it.
+    fails({ ...asks(secret(text), name), env: {} }, /is in \.output\/public/)
+  }
+  fails(
+    { files: { '.env': 'pay_key=1\n' }, body: leak('env.pay_key') },
+    /pay_key is in/,
+  )
+})
+
+test('a name that only the run can tell counts too', () => {
+  const computed = "env[['PAY', 'KEY'].join('_')]"
+  fails({ body: leak(computed), env: { PAY_KEY: 'real' } }, /PAY_KEY is in/)
+  fails({ body: leak(computed) }, /PAY_KEY is in/)
+  passes({
+    body: leak(`String(${computed})`),
+    settings: { keep: { PAY_KEY: 'the browser may have it' } },
+  })
+  fails(
+    { body: leak('JSON.stringify(env)'), env: { PAY_KEY: 'real' } },
+    /PAY_KEY is in/,
+  )
+  fails(
+    {
+      body: `import { env as own } from 'node:process'\n${leak('own[`PAY_${1 + 1}`]')}`,
+    },
+    /PAY_2 is in/,
+  )
+  // In a program that the build starts, and in a worker.
+  const put =
+    "require('fs').writeFileSync('.output/public/b.js', String(process.env[['PAY', 'KEY'].join('_')]))"
+  for (const start of [
+    `execFileSync('node', ['-e', ${JSON.stringify(put)}])`,
+    `await new Promise((done) => new Worker(${JSON.stringify(put)}, { eval: true }).on('exit', done))`,
+  ])
+    fails(
+      {
+        body: `${CLEAN}
+import { execFileSync } from 'node:child_process'
+import { Worker } from 'node:worker_threads'
+${start}`,
+        env: { PAY_KEY: 'real' },
+      },
+      /PAY_KEY is in \.output\/public\/b\.js/,
+    )
+})
+
+test('the build tools get what they ask for', () => {
+  const lib = (text) => ({ 'node_modules/tool/index.js': text })
+  // A package asks for a variable that nobody set, and sets one of its own.
+  passes({
+    files: lib(`export const asked = String(process.env.TOOL_MODE)
+process.env.TOOL_DIR = 'made-here'
+export const own = process.env.TOOL_DIR
+`),
+    body: `import { asked, own } from './node_modules/tool/index.js'
+if (asked !== 'undefined' || own !== 'made-here') process.exit(5)
+import { execFileSync } from 'node:child_process'
+const child = execFileSync('node', ['-p', "process.env[['TOOL', 'DIR'].join('_')]"], { encoding: 'utf8' })
+if (child.trim() !== 'made-here') process.exit(6)
+if (!env.PATH || env.NODE_ENV !== 'production') process.exit(7)
+${CLEAN}`,
+    env: { NODE_ENV: 'production' },
+  })
+  // One that the app sets for a tool, and that no list of names has.
+  passes({
+    files: lib('export const mode = () => process.env.TOOL_MODE\n'),
+    body: `import { mode } from './node_modules/tool/index.js'
+env[['TOOL', 'MODE'].join('_')] = 'fast'
+if (mode() !== 'fast') process.exit(5)
+${CLEAN}`,
+  })
+  // A token is no public variable, whatever its name starts with.
+  fails(
+    { body: leak('env.GITHUB_TOKEN'), env: { GITHUB_TOKEN: 'real' } },
+    /GITHUB_TOKEN is in/,
+  )
+})
+
+test('nothing gives a marked variable its real value', () => {
+  const script = (build) => ({
+    'package.json': { type: 'module', scripts: { build } },
+  })
+  const real = { body: leak('env.DATABASE_URL') }
+  fails(
+    { ...real, files: script('DATABASE_URL=postgresql://real node build.mjs') },
+    /DATABASE_URL is in/,
+  )
+  fails(
+    {
+      body: `env.DATABASE_URL = 'postgresql://real'\n${leak('env.DATABASE_URL')}`,
+    },
+    /DATABASE_URL is in/,
+  )
+  fails(
+    {
+      body: `process.env = { ...env, DATABASE_URL: 'real' }\n${leak('process.env.DATABASE_URL')}`,
+    },
+    /DATABASE_URL is in/,
+  )
+  // Without the watch on process.env, nothing is known.
+  fails(
+    { files: script('NODE_OPTIONS=--no-warnings node build.mjs') },
+    /sets NODE_OPTIONS/,
+  )
+  passes({
+    files: script('NODE_OPTIONS="$NODE_OPTIONS --no-warnings" node build.mjs'),
+  })
+  fails(
+    { files: script('touch a.js') },
+    /ran no Node program that this check could watch/,
+  )
+})
+
+test('the wrapper runs the build script of the app, and nothing else', () => {
+  passes({ args: ['pnpm', 'run', 'build'] })
+  for (const args of [
+    [],
+    ['node', 'build.mjs'],
+    ['env', 'DATABASE_URL=postgresql://real', 'pnpm', 'build'],
+    ['sh', '-c', 'touch .output/public/assets/index.js'],
+    ['pnpm', 'build', '--mode', 'x'],
+    ['pnpm', 'build:other'],
+    ['pnpm', 'exec', 'build'],
+  ])
+    fails(
+      { args },
+      /runs the app's build script, as `pnpm build`, and nothing else/,
+    )
 })
 
 test('the folder of the client files', () => {
@@ -257,6 +407,21 @@ test('CI builds through the wrapper', () => {
   refuses(ci(step('pnpm build')), /ci\.yml, job gate, builds the app/)
   refuses(ci(step('pnpm test')), /no CI step outside a deploy builds the app/)
   refuses({}, /no CI step outside a deploy builds the app/)
+  accepts(ci(step(`NODE_ENV=production ${BUILD} && pnpm test`)))
+  accepts(ci(step(`${BUILD} 2>&1`)))
+  // Something stands between the wrapper and the build script, or in its place.
+  const wrapper = 'node standards/client-canary/build.mjs'
+  for (const command of [
+    `${wrapper} env DATABASE_URL=postgresql://x pnpm build`,
+    `${wrapper} sh -c 'touch .output/public/a.js'`,
+    `${wrapper} pnpm build --mode x`,
+    `${wrapper} pnpm build:other`,
+    `${wrapper} true`,
+  ])
+    refuses(
+      ci(step(command)),
+      /with something else than the app's build script/,
+    )
   // The comment and the text name it, and nothing runs it.
   refuses(ci(`run: |\n  # ${BUILD}\n  echo "${BUILD}"`), /no CI step/)
   refuses(ci('run: node standards/client-canary/build.mjs'), /no CI step/)

@@ -309,7 +309,7 @@ export const examples = {
       ['src/clock/use-now.ts', 'export const at = () => new Date()\n'],
       ['src/db/auth-schema.ts', 'export const at = () => new Date()\n'],
       ['src/clock/a.test.ts', 'export const at = () => new Date()\n'],
-      ['src/server/test-support/a.ts', 'export const at = () => Date.now()\n'],
+      ['src/test-support/a.ts', 'export const at = () => Date.now()\n'],
       // The framework calls a task, so the task hands its service the time.
       [
         'src/clock/digest-task.ts',

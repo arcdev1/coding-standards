@@ -97,7 +97,7 @@ test('schema', async () => {
 })
 `
 
-/** An app with the runner, ESLint and both checks wired in; `files` override any. */
+/** An app with the runner, ESLint and every check wired in; `files` override any. */
 export function makeApp({ eslint = 'eslint10', files = {} } = {}) {
   const dir = tempDir('app')
   const modules = join(dir, 'node_modules')
@@ -107,8 +107,17 @@ export function makeApp({ eslint = 'eslint10', files = {} } = {}) {
     join(ROOT, 'node_modules/@typescript-eslint/parser'),
     join(modules, '@typescript-eslint/parser'),
   )
+  for (const name of ['dependency-cruiser', 'typescript'])
+    symlinkSync(join(ROOT, 'node_modules', name), join(modules, name))
   write(dir, {
     'package.json': { name: 'app', type: 'module' },
+    'tsconfig.json': {
+      compilerOptions: {
+        module: 'ESNext',
+        moduleResolution: 'bundler',
+        paths: { '#/*': ['./src/*'] },
+      },
+    },
     'scripts/standards-sync.mjs': readFileSync(
       join(ROOT, 'scripts/standards-sync.mjs'),
       'utf8',

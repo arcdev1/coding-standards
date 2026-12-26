@@ -11,6 +11,7 @@
   },
   "devDependencies": {
     "@typescript-eslint/parser": "8.72.0",
+    "dependency-cruiser": "18.9.1",
     "drizzle-kit": "0.31.10",
     "drizzle-orm": "0.45.2",
     "eslint10": "npm:eslint@10.15.0",
@@ -19,6 +20,7 @@
     "prettier": "3.9.6",
     "typescript": "6.0.3",
     "vitest4": "npm:vitest@4.1.12",
-    "vitest5": "npm:vitest@5.1.2"
+    "vitest5": "npm:vitest@5.1.2",
+    "yaml": "2.9.1"
   }
 }

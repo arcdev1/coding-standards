@@ -1,0 +1,36 @@
+{
+  "name": "migrations",
+  "title": "Drizzle migrations match their journal, their snapshots, the schema and the base branch",
+  "files": ["index.mjs"],
+  "packages": ["drizzle-kit", "typescript"],
+  "wiring": {
+    "kind": "run"
+  },
+  "settings": [
+    "base: the branch a migration is frozen on. Default \"main\". CI must check out the full history (fetch-depth: 0).",
+    "config: the Drizzle config file, which also locates the migrations folder. Default \"drizzle.config.ts\". It may lie outside this folder, as \"../db/drizzle.config.ts\". It is read as text and never run.",
+    "out, schema, dialect, casing: the config's own values, for an app whose config computes them. Paths start at the config's folder."
+  ],
+  "rules": [
+    {
+      "id": "standards/migration-journal",
+      "section": "7.4"
+    },
+    {
+      "id": "standards/migration-snapshot",
+      "section": "7.4"
+    },
+    {
+      "id": "standards/migration-order",
+      "section": "7.4"
+    },
+    {
+      "id": "standards/migration-drift",
+      "section": "7.4"
+    },
+    {
+      "id": "standards/migration-changed",
+      "section": "7.4"
+    }
+  ]
+}

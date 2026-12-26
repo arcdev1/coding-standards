@@ -33,7 +33,8 @@
 //
 //   { "checks": { "postgres-schema": { "off": "DynamoDB, no PostgreSQL" } } }
 //
-// Each one is vendored, byte for byte, to <dest>/standards/<name>/. The app wires it
+// Each one is vendored, byte for byte, to <dest>/standards/<name>/. A check of the
+// "run" kind is run by --check itself. For any other kind, the app wires it
 // in with a few lines that --init prints. What the check found on the day the app
 // adopted it goes in <dest>/standards-baseline.json, which only shrinks.
 //
@@ -650,8 +651,12 @@ async function runCheck(dest) {
   // until those are intact.
   if (problems.length === 0) {
     const checks = readVendoredChecks({ dest, meta })
-    for (const check of checks)
-      problems.push(...(await wiringProblems({ dest, check })))
+    for (const check of checks) {
+      const unwired = await wiringProblems({ dest, check })
+      problems.push(...unwired)
+      if (check.wiring.kind === 'run' && unwired.length === 0)
+        problems.push(...(await runProblems({ dest, check })))
+    }
     problems.push(...baselineProblems({ dest, checks }))
   }
   if (problems.length > 0) {
@@ -739,9 +744,36 @@ async function appESLint(dest) {
   return module.ESLint ?? module.default.ESLint
 }
 
+/** A manifest's package, "name" or "name@version", as { name, version? }. */
+function parsePackage(entry) {
+  const at = entry.indexOf('@', 1)
+  if (at === -1) return { name: entry }
+  return { name: entry.slice(0, at), version: entry.slice(at + 1) }
+}
+
+/** Which packages the check pins to a version are missing, or of another major. */
+function packageProblems({ dest, check }) {
+  const major = (version) => version.split('.')[0]
+  return check.packages.flatMap((entry) => {
+    const { name, version } = parsePackage(entry)
+    if (!version) return []
+    const path = join(dest, 'node_modules', name, 'package.json')
+    const got = existsSync(path)
+      ? JSON.parse(readFileSync(path, 'utf8')).version
+      : null
+    if (got && major(got) === major(version)) return []
+    return [
+      `${check.name} needs ${entry}, and ${got ? `${got} is` : 'none is'} installed: run \`pnpm install\`, or \`pnpm add -D ${entry}\` if package.json does not name that version.`,
+    ]
+  })
+}
+
 /** Why `check` is not in force in this app; empty when it is. */
 async function wiringProblems({ dest, check }) {
   const { wiring } = check
+  const packages = packageProblems({ dest, check })
+  if (packages.length > 0) return packages
+  if (wiring.kind === 'run') return []
   if (wiring.kind === 'eslint') return eslintProblems({ dest, check })
   if (wiring.kind === 'test') {
     const { problem } = findWiredTest({ dest, check })
@@ -792,6 +824,67 @@ async function eslintProblems({ dest, check }) {
     ),
     ...off.map((line) => `${check.name}: ${line}`),
   ]
+}
+
+/**
+ * Runs a check of the "run" kind. Its index.mjs exports `run({ app, settings })`, which
+ * returns { findings: [{ rule, at }], explain?(fresh) } and throws when it cannot
+ * judge the app. `explain` turns the findings the baseline does not allow into messages.
+ */
+async function runVendored({ dest, check }) {
+  const path = join(dest, checkPath(check.name, 'index.mjs'))
+  const settings = readConfig(dest).checks[check.name] ?? {}
+  let result
+  try {
+    const { run } = await import(pathToFileURL(path).href)
+    result = await run({ app: dest, settings })
+  } catch (err) {
+    throw new Error(`${check.name} could not judge this app: ${err.message}`)
+  }
+  if (!Array.isArray(result?.findings))
+    throw new Error(`${check.name} returned no findings array`)
+  const listed = new Set(check.rules.map(({ id }) => id))
+  const stray = result.findings.find((f) => !listed.has(f?.rule))
+  if (stray !== undefined)
+    throw new Error(
+      `${check.name} reported ${stray?.rule}, which its ${CHECK_MANIFEST} does not list`,
+    )
+  return result
+}
+
+/** What a check of the "run" kind finds beyond the baseline, and what it lists in vain. */
+async function runProblems({ dest, check }) {
+  let result
+  try {
+    result = await runVendored({ dest, check })
+  } catch (err) {
+    return [err.message]
+  }
+  const { adopted, seeded, exempt } = readBaseline(dest)
+  const fresh = []
+  const problems = []
+  for (const { id } of check.rules) {
+    // baselineProblems() asks for the first --baseline run.
+    if (!(id in adopted)) continue
+    const allowed = { ...seeded[id] }
+    for (const { rule, at, count = 1 } of exempt)
+      if (rule === id) allowed[at] = (allowed[at] ?? 0) + count
+    const found = result.findings.filter(({ rule }) => rule === id)
+    const counts = {}
+    for (const { at } of found) counts[at] = (counts[at] ?? 0) + 1
+    fresh.push(...found.filter(({ at }) => counts[at] > (allowed[at] ?? 0)))
+    const stale = Object.keys(allowed).filter(
+      (at) => (counts[at] ?? 0) < allowed[at],
+    )
+    if (stale.length > 0)
+      problems.push(
+        `${BASELINE_FILE} allows more of ${id} than there is, at ${stale[0]}${stale.length > 1 ? ` and ${stale.length - 1} more` : ''}: run \`node scripts/standards-sync.mjs --baseline\`, and delete an "exempt" entry by hand.`,
+      )
+  }
+  if (fresh.length === 0) return problems
+  const messages =
+    result.explain?.(fresh) ?? fresh.map(({ rule, at }) => `${rule}: ${at}`)
+  return [...messages, ...problems]
 }
 
 const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$/
@@ -912,7 +1005,10 @@ async function findingsOf({ dest, check }) {
   const dir = mkdtempSync(join(tmpdir(), 'standards-findings-'))
   const file = join(dir, 'findings.json')
   try {
-    if (check.wiring.kind === 'eslint') {
+    if (check.wiring.kind === 'run') {
+      const { findings } = await runVendored({ dest, check })
+      for (const { rule, at } of findings) add(rule, at)
+    } else if (check.wiring.kind === 'eslint') {
       const ESLint = await appESLint(dest)
       const eslint = new ESLint({
         cwd: dest,
@@ -1096,7 +1192,7 @@ async function runInit({ dest, source }) {
 
   const installed = { ...pkg.dependencies, ...pkg.devDependencies }
   const packages = [...new Set(checks.flatMap((c) => c.packages))].filter(
-    (name) => !(name in installed),
+    (entry) => !(parsePackage(entry).name in installed),
   )
   step(
     'The packages the checks use are installed',
@@ -1127,12 +1223,20 @@ async function runInit({ dest, source }) {
         ? [
             ...problems,
             '',
-            `Add to ${check.wiring.file}:`,
-            '',
-            ...check.wiring.lines.map((l) => (l ? `  ${l}` : '')),
-            '',
-            `Settings go in ${CONFIG_FILE}, under "checks": { "${check.name}": { … } }:`,
-            ...check.settings.map((s) => `  - ${s}`),
+            ...(check.wiring.lines
+              ? [
+                  `Add to ${check.wiring.file}:`,
+                  '',
+                  ...check.wiring.lines.map((l) => (l ? `  ${l}` : '')),
+                  '',
+                ]
+              : []),
+            ...(check.settings.length > 0
+              ? [
+                  `Settings go in ${CONFIG_FILE}, under "checks": { "${check.name}": { … } }:`,
+                  ...check.settings.map((s) => `  - ${s}`),
+                ]
+              : []),
             `An app the check cannot apply to switches it off with a reason:`,
             `  "checks": { "${check.name}": { "off": "<why it cannot apply>" } }`,
             `and then runs standards:sync again.`,

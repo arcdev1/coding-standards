@@ -8,6 +8,8 @@ import {
   checksLess,
   commandText,
   gateCommands,
+  isExplained,
+  reachedText,
   sameCommand,
   toolText,
 } from './gate-commands.mjs'
@@ -17,8 +19,14 @@ const WORKFLOW = /^\.(github|gitea)\/workflows\/[^/]+\.ya?ml$/
 const PULL_REQUEST = ['pull_request', 'pull_request_target']
 const SCANNER = /(gitleaks|trufflehog|codeql|semgrep|trivy|zizmor|actionlint)/i
 
-// A shell that stops at the first command that fails.
-const STRICT_SHELL = /^(bash|sh|bash (?=.*-\w*e)[\w -]+ \{0\})$/
+// The shells, by their exact words, that stop at the first command that fails. The first
+// ones lose a failure in front of a pipe.
+const STOPPING_SHELLS = ['', 'sh', 'bash -e {0}']
+const PIPEFAIL_SHELLS = [
+  'bash',
+  'bash -eo pipefail {0}',
+  'bash --noprofile --norc -eo pipefail {0}',
+]
 
 const isMap = (value) =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -77,23 +85,98 @@ function conditions(value) {
   return ALWAYS.test(text) || ON_PULL_REQUEST.test(text) ? [] : [text]
 }
 
+/** A value as text that does not depend on the order of its keys. */
+const stable = (value) =>
+  value === undefined || value === null
+    ? ''
+    : JSON.stringify(value, (_, inner) =>
+        isMap(inner)
+          ? Object.fromEntries(
+              Object.entries(inner).sort(([a], [b]) => (a < b ? -1 : 1)),
+            )
+          : inner,
+      )
+
 const isOn = (value) => value !== undefined && value !== false
 const runsAnyway = (job) =>
   /always\(\)|cancelled\(\)|failure\(\)/.test(String(job.if ?? ''))
 
 /** The shell and the folder that a step, or the defaults of a job, sets. */
 const placeOf = (step, { shell = '', dir = '.' } = {}) => ({
-  shell:
-    step.shell === undefined
-      ? shell
-      : STRICT_SHELL.test(step.shell)
-        ? ''
-        : String(step.shell),
+  shell: step.shell === undefined ? shell : String(step.shell).trim(),
   dir:
     step['working-directory'] === undefined
       ? dir
       : posix.join(String(step['working-directory']), '.'),
 })
+
+/** The shell to compare: '' for one that loses no failure of this text. */
+function shellFor({ shell, around }) {
+  if (PIPEFAIL_SHELLS.includes(shell)) return ''
+  if (!STOPPING_SHELLS.includes(shell)) return shell
+  return / \| /.test(around) ? 'one without pipefail' : ''
+}
+
+/** What stands around a gate, as { name: { key, content } }. Two equal keys are no change. */
+function aroundOf({ command, context }) {
+  const { job, workflow, envs, inputs, dir } = context
+  const same = (value) => ({ key: stable(value), content: stable(value) })
+  const list = (values) => same(values.length > 0 ? values : undefined)
+  const env = (values) => {
+    const variables = Object.assign({}, ...values.map(asMap))
+    return {
+      ...list(Object.keys(variables).length > 0 ? [variables] : []),
+      variables,
+    }
+  }
+  const parts = {
+    'env of the workflow': env([workflow.content.env]),
+    'env of the job': env([job.env]),
+    'container of the job': same(job.container),
+    'env of the step': env(envs),
+    inputs: list(inputs),
+    'shell of the step': same(shellFor({ ...context, ...command })),
+    'folder of the step': same(dir),
+    'text of the step': { key: command.around, content: command.whole },
+  }
+  const text = JSON.stringify([parts, command.args])
+  if (/\bmatrix\./.test(text)) parts.matrix = same(asMap(job.strategy).matrix)
+  return parts
+}
+
+/** The conditions of the jobs that a job waits for: when one is skipped, so is the job. */
+function conditionsOfNeeds({ job, jobs, seen = [] }) {
+  if (runsAnyway(job)) return []
+  return asList(job.needs)
+    .filter((need) => !seen.includes(need))
+    .flatMap((need) => {
+      const needed = asMap(jobs.get(need))
+      return [
+        ...conditions(needed.if),
+        ...conditionsOfNeeds({ job: needed, jobs, seen: [...seen, need] }),
+      ]
+    })
+}
+
+/** The text of every step in the workflows, the actions and the shell files of CI. */
+export function runTexts(tree) {
+  const texts = []
+  const walk = (value) => {
+    if (typeof value !== 'object' || value === null) return
+    if (typeof value.run === 'string') texts.push(value.run)
+    Object.values(value).forEach(walk)
+  }
+  for (const file of tree.files)
+    if (/^\.(github|gitea)\/.*\.ya?ml$/.test(file))
+      try {
+        walk(parse(tree.read(file), { merge: true }))
+      } catch {
+        // `readCi` says so for a workflow. Nothing else here runs.
+      }
+    else if (/^\.(github|gitea)\/.*\.sh$/.test(file))
+      texts.push(tree.read(file))
+  return texts
+}
 
 /** Every workflow of the tree, and what each of its jobs runs. */
 export function readCi({ tree, scripts, skip }) {
@@ -119,22 +202,34 @@ export function readCi({ tree, scripts, skip }) {
       jobs: Object.entries(asMap(content.jobs)),
     }
   })
-  const readShell = (path) => {
+  // A step says a path from its own folder, or through a variable.
+  const shellReader = (dir) => (path) => {
     const tail = posix.normalize(path.replace(/\$\{?\w+\}?/g, '.'))
     const name = tail.replace(/^(\.\.\/)+/, '')
-    const file = tree.files.find((f) => f === name || f.endsWith(`/${name}`))
-    return file ? tree.read(file) : null
+    const found = tree.files.filter((f) => f === name || f.endsWith(`/${name}`))
+    if (found.length === 0) return null
+    const [file] = [posix.join(dir, tail), name, ...found].filter((f) =>
+      found.includes(f),
+    )
+    // With several of that name, a change of any may be a change of the one that runs.
+    const twins =
+      found.length > 1 ? contentOf(found.map(tree.read).join('\n')) : ''
+    return { text: tree.read(file), twins }
   }
 
   const commands = []
+  // The steps in front of a gate, in the same job.
+  const early = []
   const runSteps = ({ steps, context, seen }) => {
     for (const step of asList(steps).map(asMap)) {
       const inner = {
         ...context,
         when: [...context.when, ...conditions(step.if)],
         soft: context.soft || isOn(step['continue-on-error']),
+        envs: [...context.envs, ...asList(step.env)],
         ...placeOf(step, context),
       }
+      const readShell = shellReader(inner.dir)
       const uses = String(step.uses ?? '')
       if (/^[.$]\//.test(uses) && !seen.includes(uses)) {
         const folder = posix.normalize(uses.replace(/^\$/, '.'))
@@ -144,45 +239,89 @@ export function readCi({ tree, scripts, skip }) {
         const action = file ? asMap(parse(tree.read(file))) : {}
         runSteps({
           steps: asMap(action.runs).steps,
-          context: inner,
+          context: {
+            ...inner,
+            inputs: [...inner.inputs, ...asList(step.with)],
+          },
           seen: [...seen, uses],
         })
-      } else if (SCANNER.test(uses))
+        continue
+      }
+      const run = typeof step.run === 'string' ? step.run : ''
+      const found = SCANNER.test(uses)
+        ? [
+            {
+              tool: uses.replace(/@.*$/, ''),
+              args: [],
+              ignored: false,
+              around: stable(step.with),
+              whole: stable(step.with),
+            },
+          ]
+        : gateCommands({
+            text: run,
+            scripts,
+            readShell,
+            stops: [...STOPPING_SHELLS, ...PIPEFAIL_SHELLS].includes(
+              inner.shell,
+            ),
+          })
+      for (const command of found)
         commands.push({
-          tool: uses.replace(/@.*$/, ''),
-          args: [],
-          ignored: false,
+          ...command,
           ...inner,
+          parts: aroundOf({ command, context: inner }),
         })
-      if (typeof step.run === 'string')
-        for (const command of gateCommands({
-          text: step.run,
-          scripts,
-          readShell,
-        }))
-          commands.push({ ...command, ...inner })
+      const { name, id, ...rest } = step
+      context.steps.push({
+        place: context.place,
+        holdsGate: found.length > 0,
+        name: String(name ?? id ?? (run.trim().split('\n')[0] || uses)),
+        key: [
+          stable({ ...rest, uses: uses.replace(/@.*$/, '') }),
+          reachedText({ text: run, scripts, readShell }),
+        ].join('\n'),
+      })
     }
   }
-  const runJobs = ({ workflow, events, when, soft, seen }) => {
-    for (const [, value] of workflow.jobs) {
+  const runJobs = ({ workflow, events, when, soft, seen, inputs }) => {
+    const jobs = new Map(workflow.jobs)
+    for (const [id, value] of workflow.jobs) {
       const job = asMap(value)
       const context = {
+        workflow,
+        job,
+        place: `${workflow.file}, job ${id}`,
         events,
-        when: [...when, ...conditions(job.if)],
+        when: [
+          ...new Set([
+            ...when,
+            ...conditions(job.if),
+            ...conditionsOfNeeds({ job, jobs }),
+          ]),
+        ],
         soft: soft || isOn(job['continue-on-error']),
+        envs: [],
+        inputs,
+        steps: [],
         ...placeOf(
           asMap(asMap(job.defaults).run),
           placeOf(asMap(asMap(workflow.content.defaults).run)),
         ),
       }
       runSteps({ steps: job.steps, context, seen: [] })
+      const last = context.steps.findLastIndex(({ holdsGate }) => holdsGate)
+      early.push(...context.steps.slice(0, Math.max(last, 0)))
       const called = workflows.find(
         ({ file }) => `./${file}` === String(job.uses ?? ''),
       )
       if (called && !seen.includes(called.file))
         runJobs({
           workflow: called,
-          ...context,
+          events,
+          when: context.when,
+          soft: context.soft,
+          inputs: [...inputs, ...asList(job.with)],
           seen: [...seen, called.file],
         })
     }
@@ -193,73 +332,135 @@ export function readCi({ tree, scripts, skip }) {
       events: Object.keys(workflow.on),
       when: [],
       soft: false,
+      inputs: [],
       seen: [workflow.file],
     })
-  return { workflows, commands }
+  return { workflows, commands, early }
 }
 
 const onPullRequest = ({ events, when }) =>
   events.some((event) => PULL_REQUEST.includes(event)) &&
   !when.some((part) => NOT_ON_PULL_REQUEST.test(part))
 
+/** The names of the variables that differ, as ': A, B', or '' for another part. */
+function variablesThatDiffer(was, is) {
+  const [old, now] = [was?.variables ?? {}, is?.variables ?? {}]
+  const names = Object.keys({ ...old, ...now }).filter(
+    (name) => stable(old[name]) !== stable(now[name]),
+  )
+  return names.length > 0 ? `: ${names.join(', ')}` : ''
+}
+
+/** The parts around a gate that differ. A shell that loses nothing is never a loss. */
+const partsThatDiffer = (was, is) =>
+  [...new Set([...Object.keys(was.parts), ...Object.keys(is.parts)])].filter(
+    (name) => {
+      const [old, now] = [was, is].map(({ parts }) => parts[name]?.key ?? '')
+      if (name === 'shell of the step')
+        return old !== now && now !== '' && was.shell !== is.shell
+      return old !== now
+    },
+  )
+
 function commandChanges({ before, after }) {
   const lines = []
-  const told = new Set()
+  const notes = []
   // One line for the commands that share a cause, in the order found.
   const causes = new Map()
-  const add = (cause, command) => {
-    const names = causes.get(cause) ?? new Set()
-    causes.set(cause, names.add(toolText(command)))
+  const add = (command, sentence) => {
+    const key = sentence('')
+    if (!causes.has(key)) causes.set(key, { sentence, names: new Set() })
+    causes.get(key).names.add(toolText(command))
   }
-  const notes = []
   for (const was of before) {
-    const same = after.filter(({ tool }) => tool === was.tool)
     const name = commandText(was)
-    if (same.length === 0) {
-      if (!told.has(name)) lines.push(`no job runs \`${name}\` any more`)
-      told.add(name)
+    let pool = after.filter(({ tool }) => tool === was.tool)
+    if (pool.length === 0) {
+      lines.push(`no job runs \`${name}\` any more`)
       continue
     }
-    const full = same.filter(
-      (is) => checksLess({ before: was, after: is }) === null,
+    // Goes on with those that pass, or says the loss and goes on with all of them: a yes
+    // to one loss is none to the next.
+    const narrow = (passes, tell) => {
+      const left = pool.filter(passes)
+      if (left.length > 0) pool = left
+      else tell(pool[0])
+    }
+    const whyLess = (is) => checksLess({ before: was, after: is })
+    narrow(
+      (is) => whyLess(is) === null,
+      (is) =>
+        lines.push(`\`${name}\` is now \`${commandText(is)}\`: ${whyLess(is)}`),
     )
-    if (full.length === 0) {
-      const [is] = same
-      const why = checksLess({ before: was, after: is })
-      if (!told.has(name))
-        lines.push(`\`${name}\` is now \`${commandText(is)}\`: ${why}`)
-      told.add(name)
-      continue
+    // Nothing around it matters when its failure is ignored, and that is told.
+    if (pool[0].ignored && !was.ignored) continue
+    if (whyLess(pool[0]) === null) {
+      narrow(
+        (is) => isExplained({ before: was, after: is }),
+        (is) => lines.push(`\`${name}\` is now \`${commandText(is)}\``),
+      )
+      if (
+        isExplained({ before: was, after: pool[0] }) &&
+        !pool.some((is) => sameCommand(was, is))
+      )
+        notes.push(`\`${name}\` is now \`${commandText(pool[0])}\``)
     }
-    if (!full.some((is) => sameCommand(was, is)))
-      notes.push(`\`${name}\` is now \`${commandText(full[0])}\``)
-    const onTime = onPullRequest(was) ? full.filter(onPullRequest) : full
-    if (onTime.length === 0) {
-      add('no longer runs on a pull request', was)
-      continue
+    if (onPullRequest(was))
+      narrow(onPullRequest, () =>
+        add(was, (names) => `${names} no longer runs on a pull request`),
+      )
+    if (!was.soft)
+      narrow(
+        ({ soft }) => !soft,
+        () =>
+          add(
+            was,
+            (names) => `${names} may now fail, by \`continue-on-error\``,
+          ),
+      )
+    const [{ is, extra, differ }] = pool
+      .map((is) => ({
+        is,
+        extra: onPullRequest(is)
+          ? is.when.filter((part) => !was.when.includes(part))
+          : [],
+        differ: partsThatDiffer(was, is),
+      }))
+      .sort(
+        (a, b) =>
+          a.extra.length + a.differ.length - b.extra.length - b.differ.length ||
+          Number(b.is.place === was.place) - Number(a.is.place === was.place),
+      )
+    if (extra.length > 0)
+      add(was, (names) => `${names} now runs only if ${extra.join(' && ')}`)
+    for (const part of differ) {
+      const content = contentOf(is.parts[part]?.content ?? '')
+      const names = variablesThatDiffer(was.parts[part], is.parts[part])
+      add(
+        was,
+        (gates) =>
+          `${is.place}: around ${gates}, the ${part} changed${names} (${content})`,
+      )
     }
-    const firm = was.soft ? onTime : onTime.filter(({ soft }) => !soft)
-    if (firm.length === 0) {
-      add('may now fail, by `continue-on-error`', was)
-      continue
-    }
-    const inShell = firm.filter(({ shell }) => shell === was.shell)
-    if (inShell.length === 0) {
-      add(`now runs in the shell \`${firm[0].shell || 'bash'}\``, was)
-      continue
-    }
-    const inPlace = inShell.filter(({ dir }) => dir === was.dir)
-    if (inPlace.length === 0) {
-      add(`now runs in the folder \`${inShell[0].dir}\``, was)
-      continue
-    }
-    const extra = inPlace
-      .map((is) => is.when.filter((part) => !was.when.includes(part)))
-      .sort((a, b) => a.length - b.length)[0]
-    if (extra.length > 0) add(`now runs only if ${extra.join(' && ')}`, was)
   }
-  for (const [cause, names] of causes)
-    lines.push(`\`${[...names].join('`, `')}\` ${cause}`)
+  for (const { sentence, names } of causes.values())
+    lines.push(sentence(`\`${[...names].join('`, `')}\``))
+  return { lines: [...new Set(lines)], notes }
+}
+
+/** New or changed steps in front of a gate. What they do to the machine, the gate meets. */
+function earlySteps({ before, after }) {
+  const lines = []
+  const notes = []
+  const known = new Set(before.map(({ key }) => key))
+  for (const { key, name, place } of after) {
+    if (known.has(key)) continue
+    if (/GITHUB_(PATH|ENV)/.test(key))
+      lines.push(
+        `${place}: a step before a gate can change its env or PATH: ${name} (${contentOf(key)})`,
+      )
+    else notes.push(`${place}: a step before a gate is new or changed: ${name}`)
+  }
   return { lines, notes }
 }
 
@@ -365,6 +566,9 @@ export function ciChanges({ before, after }) {
     before: before.commands,
     after: after.commands,
   })
+  const steps = earlySteps({ before: before.early, after: after.early })
+  lines.push(...steps.lines)
+  notes.push(...steps.notes)
   for (const was of before.workflows) {
     const is = after.workflows.find(({ file }) => file === was.file)
     lines.push(...triggerChanges({ was, is }))

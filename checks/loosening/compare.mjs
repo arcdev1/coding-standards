@@ -5,13 +5,15 @@
 // holds what changed and may or may not loosen something: it is printed and blocks nothing.
 import { posix } from 'node:path'
 
-import { ciChanges, readCi } from './ci.mjs'
+import { ciChanges, readCi, runTexts } from './ci.mjs'
 import {
   calledScripts,
   checksLess,
   commandText,
   gateCommands,
+  isExplained,
   sameCommand,
+  toolText,
 } from './gate-commands.mjs'
 import { isTestConfig, testSettingChanges } from './test-settings.mjs'
 import { contentOf, plain } from './text.mjs'
@@ -418,12 +420,23 @@ async function ownFileChanges(input) {
 function scriptChanges({ before, after, trees, folder }) {
   const lines = []
   const notes = []
-  const ciText = trees.before.files
-    .filter((file) => /^\.(github|gitea)\/.*\.(ya?ml|sh)$/.test(file))
-    .map((file) => trees.before.read(file))
-    .join('\n')
-  const called = calledScripts({ text: ciText, scripts: before.scripts })
+  // A script that another one calls is told by its own name, so each side reads it alike.
+  const known = { ...after.scripts, ...before.scripts }
+  const calledIn = (tree, scripts) => {
+    const gates = GATE_SCRIPTS.map((name) => scripts[name] ?? '')
+    return calledScripts({
+      text: [...runTexts(tree), ...gates].join('\n'),
+      scripts,
+    })
+  }
+  const called = [
+    ...calledIn(trees.before, before.scripts),
+    ...calledIn(trees.after, after.scripts),
+  ]
   for (const name of new Set([...GATE_SCRIPTS, ...called])) {
+    for (const side of [`pre${name}`, `post${name}`])
+      if (after.scripts[side] && after.scripts[side] !== before.scripts[side])
+        notes.push(`script ${side} is new or changed, and runs with ${name}`)
     const [was, is] = [before.scripts[name], after.scripts[name]]
     if (was === undefined || was === is) continue
     if (is === undefined) {
@@ -432,32 +445,64 @@ function scriptChanges({ before, after, trees, folder }) {
         lines.push(`script ${name}: gone from ${folder}package.json`)
       continue
     }
-    const read = ({ scripts, tree }) =>
+    const read = (text, tree) =>
       gateCommands({
-        text: scripts[name],
-        scripts,
-        readShell: (path) => tree.read(posix.join(folder, path)),
+        text,
+        scripts: { ...known, [name]: text },
+        readShell: (path) => {
+          const shell = tree.read(posix.join(folder, path))
+          return shell === null ? null : { text: shell }
+        },
       })
-    const old = read({ scripts: before.scripts, tree: trees.before })
-    const now = read({ scripts: after.scripts, tree: trees.after })
-    for (const command of old) {
+    const now = read(is, trees.after)
+    const around = { names: new Set(), content: '' }
+    for (const command of read(was, trees.before)) {
       const same = now.filter(({ tool }) => tool === command.tool)
-      if (same.some((other) => sameCommand(command, other) && !other.ignored))
-        continue
       const text = commandText(command)
       if (same.length === 0) {
         lines.push(`script ${name}: no longer runs \`${text}\``)
         continue
       }
-      const reasons = same.map((other) =>
-        checksLess({ before: command, after: other }),
+      const why = (other) => checksLess({ before: command, after: other })
+      const full = same.filter((other) => why(other) === null)
+      const explained = full.filter((other) =>
+        isExplained({ before: command, after: other }),
       )
-      const change = `script ${name}: \`${text}\` is now \`${commandText(same[0])}\``
-      if (reasons.includes(null)) notes.push(change)
-      else lines.push(`${change}: ${reasons[0]}`)
+      const [best] = [...explained, ...full, ...same]
+      const change = `script ${name}: \`${text}\` is now \`${commandText(best)}\``
+      if (full.length === 0) lines.push(`${change}: ${why(best)}`)
+      else if (explained.length === 0) lines.push(change)
+      else if (!explained.some((other) => sameCommand(command, other)))
+        notes.push(change)
+      if (best.ignored && !command.ignored) continue
+      const pool = [explained, full, same].find((list) => list.length > 0)
+      if (pool.some((other) => other.around === command.around)) continue
+      around.names.add(toolText(command))
+      around.content = contentOf(best.whole)
     }
+    if (around.names.size > 0)
+      lines.push(
+        `script ${name}: around \`${[...around.names].join('`, `')}\`, the text changed (${around.content})`,
+      )
   }
   return { lines, notes }
+}
+
+/** Settings of the package manager that change how it runs every script. */
+function managerChanges({ trees, changes }) {
+  const SETTING = /^\s*(script-?shell|node-?options)\b.*$/gim
+  const read = (tree, file) => tree.read(file)?.match(SETTING) ?? []
+  return [...changes.changed]
+    .filter((file) => /(^|\/)(\.npmrc|pnpm-workspace\.yaml)$/.test(file))
+    .flatMap((file) => {
+      const old = read(trees.before, file)
+      return read(trees.after, file)
+        .filter((line) => !old.includes(line))
+        .map(
+          (line) =>
+            `${file}: every package script now runs with ${line.trim()}`,
+        )
+    })
 }
 
 // ---- all of it ----
@@ -534,6 +579,7 @@ export async function compare({ before, after, changes, standard }) {
         }),
       )
   }
+  results.push({ lines: managerChanges({ trees, changes }), notes: [] })
   const unread = [...changes.changed].filter((file) => UNREAD.test(file))
   results.push({
     lines: [],

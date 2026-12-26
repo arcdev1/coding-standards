@@ -365,20 +365,6 @@ describe('gate scripts', () => {
     ))
   test('`|| { echo failed; exit 1; }` ignores nothing', () =>
     passes(change({ typecheck: 'tsc --noEmit || { echo failed; exit 1; }' })))
-  test('a flag that the program does not know is printed only', async () => {
-    const { blocked, notes } = await listOf(
-      change({ typecheck: 'tsc --noEmit --incremental' }),
-    )
-    assert.deepEqual(blocked, [])
-    assert.ok(notes.some((note) => note.includes('--incremental')))
-  })
-  test('a variable set in front of a gate command is printed', async () => {
-    const { blocked, notes } = await listOf(
-      change({ test: 'SKIP_DB=1 vitest run' }),
-    )
-    assert.deepEqual(blocked, [])
-    assert.ok(notes.some((note) => note.includes('`SKIP_DB=1 vitest run`')))
-  })
   test('a command that moved into a shell file still runs', () =>
     passes({
       after: {
@@ -780,6 +766,39 @@ describe('ways round the list', () => {
       'standards/loops/index.mjs is gone',
     ))
 
+  test('the branches that deploy production', async () => {
+    const manifestOf = manifest('host-rules', ['standards/host-rules-run'], {
+      settings: ['production: the branches', 'accepted: a gap'],
+    })
+    const rules = (production) => standards({ 'host-rules': { production } })
+    const change = (production) => ({
+      before: {
+        'standards/host-rules/check.json': manifestOf,
+        ...rules(['prod', 'live']),
+      },
+      after: rules(production),
+    })
+    await blocks(
+      change(['prod']),
+      'host-rules: setting production, removed "live"',
+    )
+    await blocks(
+      change({ none: 'deploys nowhere' }),
+      /^host-rules: setting production, added "none": "deploys nowhere", removed "prod", "live"$/,
+    )
+  })
+  test('a new exemption with next to no reason shows it', () =>
+    blocks(
+      {
+        after: {
+          'standards-baseline.json': baseline(
+            { 'src/a.ts': 2, 'src/b.ts': 1 },
+            [{ rule: 'standards/old', at: 'src/a.ts', reason: 'x' }],
+          ),
+        },
+      },
+      'standards/old: src/a.ts, new exemption. Reason given: "x"',
+    ))
   test('a setting that no check describes', () =>
     blocks(
       { after: standards({ census: { ...CENSUS, secret: true } }) },
@@ -829,21 +848,6 @@ describe('ways round the list', () => {
     }
     await differ(more('echo hi', named), more('echo worse', named))
   })
-  test('a gate that runs in another shell or folder', async () => {
-    const [first, second] = BASE[CI].jobs.check.steps
-    const step = (more) => ({
-      after: { [CI]: ci([first, { ...second, ...more }]) },
-    })
-    await blocks(
-      step({ shell: 'true {0}' }),
-      'CI: `playwright` now runs in the shell `true {0}`',
-    )
-    await blocks(
-      step({ 'working-directory': 'empty' }),
-      'CI: `playwright` now runs in the folder `empty`',
-    )
-    await passes(step({ shell: 'bash' }))
-  })
   test('files that a gate reads and this program does not are printed', async () => {
     const { blocked, notes } = await listOf({
       before: { ...standards({ census: CENSUS }, { local: ['docs/own.md'] }) },
@@ -872,6 +876,279 @@ describe('ways round the list', () => {
     assert.doesNotMatch(blocked[0], /[\u0000-\u001f\u007f-\u009f\u2028-\u202e]/)
     assert.doesNotMatch(blocked[0], /##\[/)
     assert.match(blocked[0], /fine\\n::add-mask::x\\r\\n/)
+  })
+})
+
+describe('what stands around a gate', () => {
+  const [first, second] = BASE[CI].jobs.check.steps
+  const step = (more, run = second.run) => ({
+    after: { [CI]: ci([first, { ...second, run, ...more }]) },
+  })
+  const job = (more) => ({
+    after: {
+      [CI]: ci([], { jobs: { check: { steps: [first, second], ...more } } }),
+    },
+  })
+  const around = (gates, what) =>
+    new RegExp(
+      `^CI: .*ci\\.yml, job check: around ${gates}, the ${what} changed${what.startsWith('env') ? ': PATH' : ''} \\(content [0-9a-f]{16}\\)$`,
+    )
+  const listed = (what) => around('`playwright`', what)
+
+  for (const shell of [
+    'true {0}',
+    'bash {0}',
+    'bash -c true -e {0}',
+    'bash -en {0}',
+    'bash -n -e {0}',
+    'bash --version -e {0}',
+    '${{ matrix.shell }}',
+  ])
+    test(`the shell ${shell}`, () =>
+      blocks(step({ shell }), listed('shell of the step')))
+  for (const shell of ['bash', 'bash -e {0}', 'bash -eo pipefail {0}'])
+    test(`the shell ${shell} is none`, () => passes(step({ shell })))
+
+  for (const [what, run] of [
+    ['exit 0 before it', 'exit 0\npnpm test:e2e'],
+    ['a function of the same name', 'pnpm() { :; }\npnpm test:e2e'],
+    ['set +e and echo', 'set +e\npnpm test:e2e\necho ok'],
+    ['a trap', "trap 'exit 0' EXIT\npnpm test:e2e"],
+    ['an alias', 'alias pnpm=true; pnpm test:e2e'],
+    ['a condition', 'if false; then pnpm test:e2e; fi'],
+    ['a pipe', 'pnpm test:e2e | cat'],
+    ['the background', 'pnpm test:e2e &'],
+    ['a negation', '! pnpm test:e2e'],
+    ['another folder', 'cd empty && pnpm test:e2e'],
+    ['a flag of the package manager', 'pnpm --dir empty test:e2e'],
+    ['a variable', 'NODE_OPTIONS=--import=./x.mjs pnpm test:e2e'],
+    ['a shell that only reads', "bash -n -c 'pnpm test:e2e'"],
+    ['an expression', '${{ env.BEFORE }}\npnpm test:e2e'],
+    ['a new script around the old one', 'pnpm quick'],
+  ])
+    test(what, () => {
+      const change = step({}, run)
+      Object.assign(change.after, scripts({ quick: 'exit 0; pnpm test:e2e' }))
+      return blocks(change, listed('text of the step'))
+    })
+  test('a comment, a line break and another gate are none', () =>
+    passes(step({}, '# All of it\npnpm lint\n\npnpm test:e2e')))
+  test('each content has a line of its own', async () => {
+    const lines = async (run) => (await listOf(step({}, run))).blocked
+    const [one] = await lines('echo hi\npnpm test:e2e')
+    const [two] = await lines('exit 0\npnpm test:e2e')
+    assert.notEqual(one, two)
+  })
+
+  test('env, folder, container and defaults, on each level', async () => {
+    const env = { PATH: './fake' }
+    await blocks(step({ env }), listed('env of the step'))
+    await blocks(
+      step({ 'working-directory': 'empty' }),
+      listed('folder of the step'),
+    )
+    const all = '`tsc`, `eslint`, `vitest`, `playwright`'
+    await blocks(job({ env }), around(all, 'env of the job'))
+    await blocks(
+      job({ container: 'other/image' }),
+      around(all, 'container of the job'),
+    )
+    await blocks(
+      job({ defaults: { run: { shell: 'true {0}' } } }),
+      around(all, 'shell of the step'),
+    )
+    await blocks(
+      { after: { [CI]: ci([first, second], { env }) } },
+      around(all, 'env of the workflow'),
+    )
+  })
+  test('a label of a `case` with the name of a gate is none', () => {
+    const pick = (more) =>
+      ci([
+        first,
+        second,
+        { run: `case "$x" in\n  test-unit | lint-all) echo a ;;\n${more}esac` },
+      ])
+    return passes({
+      before: { [CI]: pick('') },
+      after: { [CI]: pick('  test-http) echo b ;;\n') },
+    })
+  })
+  test('a job that waits for one that is skipped', () =>
+    blocks(
+      {
+        after: {
+          [CI]: ci([], {
+            jobs: {
+              never: { if: false, steps: [{ run: 'echo hi' }] },
+              check: { needs: 'never', steps: [first, second] },
+            },
+          }),
+        },
+      },
+      'CI: `tsc`, `eslint`, `vitest`, `playwright` now runs only if false',
+    ))
+  test('a shell file, and a second one of its name', async () => {
+    const gate = '#!/usr/bin/env bash\nset -e\npnpm test:e2e\n'
+    const before = {
+      [CI]: ci([{ run: 'bash gate.sh', 'working-directory': 'tools' }]),
+      'tools/gate.sh': gate,
+    }
+    const worse = gate.replace('set -e', 'exit 0')
+    await blocks(
+      { before, after: { 'tools/gate.sh': worse } },
+      listed('text of the step'),
+    )
+    await blocks(
+      { before, after: { 'tools/gate.sh': worse, 'gate.sh': gate } },
+      listed('text of the step'),
+    )
+    await blocks(
+      {
+        before,
+        after: {
+          'tools/gate.sh': gate.replace('/usr/bin/env bash', '/bin/true'),
+        },
+      },
+      listed('text of the step'),
+    )
+  })
+  test('a script that is changed and called for the first time', () =>
+    blocks(
+      {
+        before: scripts({ quick: 'playwright test' }),
+        after: {
+          ...scripts({ quick: 'exit 0; playwright test' }),
+          [CI]: ci([first, { run: 'pnpm quick' }]),
+        },
+      },
+      /^script quick: around `playwright`, the text changed/,
+    ))
+  test('a setting that gives every package script another shell', () =>
+    blocks(
+      { after: { '.npmrc': 'script-shell=true\n' } },
+      '.npmrc: every package script now runs with script-shell=true',
+    ))
+  test('a part of the tests, and a reporter that is a file', async () => {
+    const run = (args) => ({ after: scripts({ test: `vitest run ${args}` }) })
+    await blocks(
+      run('--shard=1/100'),
+      'script test: `vitest run` is now `vitest run --shard=1/100`',
+    )
+    await blocks(
+      run('--reporter=./fake.mjs'),
+      'script test: `vitest run` is now `vitest run --reporter=./fake.mjs`',
+    )
+  })
+  test('a matrix that a gate reads', () => {
+    const shards = (shard) =>
+      ci([], {
+        jobs: {
+          check: {
+            strategy: { matrix: { shard } },
+            steps: [{ run: 'pnpm test:e2e --shard=${{ matrix.shard }}/3' }],
+          },
+        },
+      })
+    return blocks(
+      { before: { [CI]: shards([1, 2, 3]) }, after: { [CI]: shards([1]) } },
+      around('`playwright`', 'matrix'),
+    )
+  })
+  test('another gate after it, where a failure does not stop the text', async () => {
+    await blocks(
+      { after: scripts({ check: 'pnpm typecheck; pnpm lint; pnpm test' }) },
+      /^script check: around `tsc`, `eslint`, `vitest`, the text changed/,
+    )
+    await blocks(
+      step({}, 'pnpm test:e2e && pnpm lint\necho ok'),
+      listed('text of the step'),
+    )
+  })
+  test('the script that runs the checks of the standard', async () => {
+    const own = 'node scripts/standards-sync.mjs --check'
+    const before = scripts({ 'standards:check': own })
+    for (const run of [
+      `${own} || true`,
+      'node scripts/standards-sync.mjs',
+      'echo ok',
+      'node scripts/other-sync.mjs --check',
+      `${own} | tee out.log`,
+    ])
+      await blocks(
+        { before, after: scripts({ 'standards:check': run }) },
+        /^script standards:check: /,
+      )
+  })
+  test('a yes to a new condition covers no change around it', async () => {
+    const both = (run) =>
+      listOf(step({ if: "env.FULL == 'true'" }, run)).then((r) => r.blocked)
+    const one = await both('pnpm test:e2e')
+    const two = await both('exit 0\npnpm test:e2e')
+    assert.equal(one.length, 1)
+    assert.equal(two.length, 2)
+  })
+
+  test('a step before it that names GITHUB_PATH or GITHUB_ENV', async () => {
+    const before = (run) => ({
+      after: {
+        [CI]: ci([{ run }, first, second]),
+        'scripts/setup.sh': 'echo ./fake >> "$GITHUB_PATH"\n',
+      },
+    })
+    const line =
+      /^CI: .*ci\.yml, job check: a step before a gate can change its env or PATH: .* \(content [0-9a-f]{16}\)$/
+    await blocks(before('echo ./fake >> "$GITHUB_PATH"'), line)
+    await blocks(before('echo A=b >> $GITHUB_ENV'), line)
+    await blocks(before('bash scripts/setup.sh'), line)
+    const { blocked, notes } = await listOf(before('echo hello'))
+    assert.deepEqual(blocked, [])
+    assert.ok(
+      notes.some((note) => note.includes('a step before a gate is new')),
+    )
+  })
+
+  test('the same in a package script', async () => {
+    const line = (name) =>
+      new RegExp(
+        `^script ${name}: around .*, the text changed \\(content [0-9a-f]{16}\\)$`,
+      )
+    await blocks(
+      { after: scripts({ lint: 'exit 0; eslint . --max-warnings 0' }) },
+      line('lint'),
+    )
+    await blocks(
+      { after: scripts({ test: 'SKIP_DB=1 vitest run' }) },
+      line('test'),
+    )
+  })
+  test('a script that check calls and CI does not', () =>
+    blocks(
+      {
+        before: {
+          ...scripts({ check: 'pnpm lint:css', 'lint:css': 'stylelint .' }),
+          [CI]: ci([{ run: 'pnpm typecheck' }]),
+        },
+        after: scripts({ check: 'pnpm lint:css', 'lint:css': 'echo ok' }),
+      },
+      'script lint:css: no longer runs `stylelint .`',
+    ))
+  test('another program under the name of a gate', () =>
+    blocks(
+      {
+        before: { [CI]: ci([{ run: 'node scripts/check-all.mjs' }]) },
+        after: { [CI]: ci([{ run: 'node fake/check-all.mjs' }]) },
+      },
+      around('`check-all.mjs`', 'text of the step'),
+    ))
+  test('arguments of a gate that this program does not know', async () => {
+    await blocks(
+      { after: scripts({ lint: 'eslint . --max-warnings 0 --config x.js' }) },
+      'script lint: `eslint . --max-warnings 0` is now `eslint . --max-warnings 0 --config x.js`',
+    )
+    await passes({
+      after: scripts({ test: 'vitest run --coverage --reporter=dot' }),
+    })
   })
 })
 

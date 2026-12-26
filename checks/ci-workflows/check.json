@@ -11,9 +11,7 @@
   ],
   "packages": ["yaml@2.9.1"],
   "wiring": { "kind": "run" },
-  "settings": [
-    "owner: the number of the owner's account on this host, such as 12345. A workflow that a label starts needs it, because ready-mark.mjs refuses a ready label from the author of the pull request, and cannot do so while the owner's account writes it."
-  ],
+  "settings": [],
   "rules": [
     { "id": "standards/ci-action-pin", "section": "12.1" },
     { "id": "standards/ci-runner-version", "section": "12.1" },

@@ -422,7 +422,7 @@ const MARK_SCRIPT = /\bstandards\/ci-workflows\/ready-mark\.mjs\b/
  * A label that starts the full run needs the step that runs ready-mark.mjs. Without the
  * step only one finding is made; with it, everything the step needs.
  */
-export function readyMark({ workflow, actions, settings }) {
+export function readyMark({ workflow, actions, owner }) {
   const { events, finding } = workflow
   const event = PULL_REQUEST.find((name) =>
     asList(asMap(events[name]).types ?? []).includes('labeled'),
@@ -469,13 +469,13 @@ export function readyMark({ workflow, actions, settings }) {
           'a new commit does not start this workflow, so the ready label stays on a commit that nobody marked. Add synchronize to the types.',
       }),
     )
-  if (!isSet(settings.owner))
+  if (!isSet(owner))
     found.push(
       report({
         thing: 'ready mark owner',
         path: item.path,
         message:
-          'the ready mark needs the number of the owner’s account on this host. Write it in .standards.json: "ci-workflows": { "owner": 12345 }. `gh api users/NAME --jq .id` prints it, and on Gitea /api/v1/users/NAME.',
+          'the ready mark needs the number of the owner’s account on this host. Write it at the top level of .standards.json: "owner": 12345. `gh api users/NAME --jq .id` prints it, and on Gitea /api/v1/users/NAME.',
       }),
     )
   const stale = scalars(workflow.content.jobs, ['jobs']).find(
@@ -484,11 +484,7 @@ export function readyMark({ workflow, actions, settings }) {
       (path.at(-1) === 'if' && !value.includes('${{')
         ? [dotted(value)]
         : expressionsIn(value)
-      ).some(
-        (code) =>
-          /\bevent\.pull_request\.labels\b/.test(code) &&
-          !code.includes('synchronize'),
-      ),
+      ).some((code) => /\bevent\.pull_request\.labels\b/.test(code)),
   )
   if (stale)
     found.push(
@@ -496,8 +492,100 @@ export function readyMark({ workflow, actions, settings }) {
         thing: 'ready mark labels',
         path: stale.path,
         message:
-          'the labels in the event are those from before the step took the ready label off, so a new commit still counts as ready. Read steps.mark.outputs.ready.',
+          'the ready label can be on without a mark for this run: its author can set it beside another label, and a new commit can arrive. Read steps.mark.outputs.ready.',
       }),
     )
-  return found
+  return [...found, ...markedName({ workflow, item })]
+}
+
+// ---- the name of the required check ----
+
+const CHECK = 'ci-ok'
+const OUTPUT = /\b(steps|needs)\.([\w-]+)\.outputs\.([\w-]+)/g
+
+const textIn = (value) =>
+  dotted(
+    scalars(value)
+      .map((scalar) => String(scalar.value))
+      .join('\n'),
+  )
+
+/**
+ * A run that is not ready must not pass as the required check, and a skipped job counts as
+ * passed. So the job that reports it takes its name from the output of the mark's step.
+ */
+function markedName({ workflow, item }) {
+  const jobs = new Map(workflow.jobs.map(({ id, job }) => [id, job]))
+  // A step in a local action hands its output on through the step that calls it.
+  const markStep = (item.callers[0] ?? item.step).id
+
+  /** Whether `text`, read in job `id`, holds an output that the mark decides. */
+  const follows = ({ text, id, seen = [] }) =>
+    [...text.matchAll(OUTPUT)].some(([whole, kind, from, output]) => {
+      const key = `${id} ${whole}`
+      if (seen.includes(key)) return false
+      const next = { seen: [...seen, key] }
+      if (kind === 'needs')
+        return follows({
+          ...next,
+          text: textIn(asMap(jobs.get(from)?.outputs)[output]),
+          id: from,
+        })
+      if (id === item.id && from === markStep) return true
+      const step = asList(jobs.get(id)?.steps ?? []).find((s) => s?.id === from)
+      return follows({ ...next, text: textIn(step), id })
+    })
+
+  const report = ({ path, message }) =>
+    workflow.finding({
+      rule: 'ci-ready-mark',
+      thing: 'ready mark name',
+      path,
+      message,
+    })
+  const how = `Name the last job by an expression that follows from steps.${markStep ?? 'mark'}.outputs.ready, such as \${{ needs.first.outputs.full == 'true' && '${CHECK}' || 'push-ok' }}.`
+  const named = workflow.jobs.map(({ id, job, path }) => ({
+    id,
+    job,
+    path: isSet(job.name) ? [...path, 'name'] : path,
+    name: dotted(String(job.name ?? id)),
+  }))
+  const wrong = named.flatMap(({ id, job, path, name }) => {
+    if (name === CHECK)
+      return report({
+        path,
+        message: `job ${id} is always called ${CHECK}, so a run that is not ready reports it too, even when the job is skipped: that counts as passed. ${how}`,
+      })
+    if (!name.includes(`'${CHECK}'`)) return []
+    if (!follows({ text: name, id }))
+      return report({
+        path,
+        message: `job ${id} can be called ${CHECK}, and its name does not follow from the ready mark, so a run that is not ready can report it. ${how}`,
+      })
+    // When the first job refuses the mark, its outputs are empty, and `!=` turns true.
+    const results = [
+      ...textIn(job).matchAll(/\bneeds\.([\w-]+|\*)\.result\b/g),
+    ].map(([, from]) => from)
+    const reads = [...name.matchAll(OUTPUT)].map(([, , from]) => from)
+    const isSafe =
+      /(always\(\)|!\s*cancelled\(\))/.test(job.if ?? '') &&
+      (results.includes('*') ||
+        reads.every((from) => results.includes(from)) ||
+        /\btoJSON\(\s*needs\s*\)/i.test(textIn(job)))
+    return isSafe
+      ? []
+      : report({
+          path,
+          message: `job ${id} can be called ${CHECK} when the job that reads the ready mark has failed, because its outputs are empty then. Give job ${id} if: always(), and let it fail when needs.<job>.result is not success.`,
+        })
+  })
+  if (wrong.length > 0) return wrong
+  return named.some(({ id, name }) => follows({ text: name, id }))
+    ? []
+    : [
+        report({
+          path: ['jobs'],
+          message: `no job takes its name from the ready mark, so a run that is not ready reports the same checks as one that is. ${how}`,
+        }),
+      ]
 }

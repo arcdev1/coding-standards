@@ -38,15 +38,15 @@ function repo(files) {
 }
 
 /** The findings of exactly these files, as "rule thing" with the file left out. */
-const foundIn = (files, settings) =>
-  run({ app: repo(files), settings }).findings.map(
+const foundIn = (files, owner) =>
+  run({ app: repo(files), owner }).findings.map(
     ({ rule, at }) =>
       `${rule.replace('standards/', '')} ${at.slice(at.indexOf('#') + 1)}`,
   )
 
 /** The same, beside a workflow that gives each pull request its gate. */
-const found = (files, settings) =>
-  foundIn({ '.github/workflows/gate.yml': workflow(), ...files }, settings)
+const found = (files, owner) =>
+  foundIn({ '.github/workflows/gate.yml': workflow(), ...files }, owner)
 
 const GOOD = {
   on: 'pull_request:',
@@ -59,13 +59,14 @@ concurrency:
   limit: 'timeout-minutes: 5',
   steps: `- uses: actions/checkout@${SHA} # v7.0.1
 - run: gitleaks git --redact`,
+  jobs: '',
 }
 
 const indent = (text, by) => text.replace(/^(?=.)/gm, ' '.repeat(by))
 
 /** A workflow that keeps every rule, with the parts given replaced. */
 function workflow(parts = {}) {
-  const { on, top, job, limit, steps } = { ...GOOD, ...parts }
+  const { on, top, job, limit, steps, jobs } = { ...GOOD, ...parts }
   return `on:
 ${indent(on, 2)}
 ${top}
@@ -75,11 +76,12 @@ ${indent(job, 4)}
 ${indent(limit, 4)}
     steps:
 ${indent(steps, 6)}
+${indent(jobs, 2)}
 `
 }
 
-const inCi = ({ files, settings, ...parts }) =>
-  found({ [CI]: workflow(parts), ...files }, settings)
+const inCi = ({ files, owner, ...parts }) =>
+  found({ [CI]: workflow(parts), ...files }, owner)
 
 const accepts = (name, cases) =>
   test(`accepts ${name}`, () => {
@@ -823,26 +825,50 @@ test('a pipeline that git ignores is not read', () => {
 const MARK = `- id: mark
   run: node standards/ci-workflows/ready-mark.mjs
   env: { GITHUB_TOKEN: "\${{ github.token }}" }`
-const LABELLED = 'pull_request:\n  types: [opened, synchronize, labeled]'
-const marked = (parts = {}) => ({
-  on: LABELLED,
-  job: `permissions: { contents: read, pull-requests: write }\n${GOOD.job}`,
-  steps: MARK,
-  settings: { owner: 7 },
-  ...parts,
-})
+const PICK = `- id: pick
+  run: scripts/pick.sh
+  env: { READY: "\${{ steps.mark.outputs.ready }}" }`
 const PAYLOAD =
   "contains(github.event.pull_request.labels.*.name, 'ready-to-merge')"
+const BY_FULL =
+  "\${{ needs.build.outputs.full == 'true' && 'ci-ok' || 'push-ok' }}"
+const RESULT = 'env: { BUILD: "\${{ needs.build.result }}" }'
+
+/** A workflow whose first job reads the mark and whose last job is named by it. */
+const marked = ({
+  name = BY_FULL,
+  last = 'if: always()',
+  result = RESULT,
+  ...parts
+} = {}) => ({
+  on: 'pull_request:\n  types: [opened, synchronize, labeled]',
+  job: `permissions: { contents: read, pull-requests: write }
+outputs: { full: "\${{ steps.pick.outputs.full }}" }
+${GOOD.job}`,
+  steps: `${MARK}\n${PICK}`,
+  jobs: `ci-ok:
+  name: ${JSON.stringify(name)}
+  needs: build
+  ${last}
+  runs-on: ubuntu-24.04
+  timeout-minutes: 5
+  steps:
+    - run: x
+      ${result}`,
+  owner: 7,
+  ...parts,
+})
 
 accepts('a ready mark that its step guards', [
   marked(),
-  marked({ steps: MARK.replace('standards/', 'app/standards/') }),
+  marked({ steps: `${MARK.replace('standards/', 'app/standards/')}\n${PICK}` }),
+  // Named by an output alone. With none, no job can be called ci-ok.
   marked({
-    steps: `${MARK}\n- run: x\n  env: { READY: "\${{ steps.mark.outputs.ready }}" }`,
+    name: "\${{ needs.build.outputs.full || 'no-lane' }}",
+    last: "if: needs.build.outputs.full != ''",
+    result: '',
   }),
-  marked({
-    steps: `${MARK}\n- run: x\n  env: { READY: "\${{ github.event.action != 'synchronize' && ${PAYLOAD} }}" }`,
-  }),
+  marked({ result: 'env: { ALL: "\${{ toJSON(needs) }}" }' }),
   // The group only decides which run is cancelled.
   marked({
     top: cancel(
@@ -853,41 +879,67 @@ accepts('a ready mark that its step guards', [
   { on: 'pull_request:' },
 ])
 
+const UNMARKED = 'ci-ready-mark ready mark name'
 refuses('a ready mark that nothing guards, or not all the way', [
   [marked({ steps: '- run: x' }), 'ci-ready-mark ready mark'],
   [
-    marked({ steps: `${MARK}\n  continue-on-error: true` }),
+    marked({ steps: `${MARK}\n  continue-on-error: true\n${PICK}` }),
     'ci-ready-mark ready mark',
   ],
-  [marked({ steps: `${MARK}\n  if: false` }), 'ci-ready-mark ready mark'],
   [
-    marked({ steps: MARK.replace('.mjs', '.mjs || true') }),
+    marked({ steps: `${MARK}\n  if: false\n${PICK}` }),
     'ci-ready-mark ready mark',
   ],
-  [marked({ job: GOOD.job }), 'ci-ready-mark ready mark permission'],
+  [
+    marked({ steps: `${MARK.replace('.mjs', '.mjs || true')}\n${PICK}` }),
+    'ci-ready-mark ready mark',
+  ],
+  [
+    marked({ job: marked().job.replace(/^permissions.*\n/, '') }),
+    'ci-ready-mark ready mark permission',
+  ],
   [
     marked({ on: 'pull_request:\n  types: [labeled]' }),
     'ci-ready-mark ready mark synchronize',
   ],
-  [marked({ settings: {} }), 'ci-ready-mark ready mark owner'],
+  [marked({ owner: undefined }), 'ci-ready-mark ready mark owner'],
+  // The label can be on without a mark for this run, whatever the event.
+  ...[PAYLOAD, `github.event.action != 'synchronize' && ${PAYLOAD}`].map(
+    (code) => [
+      marked({
+        steps: `${MARK}\n${PICK}\n- run: x\n  env: { ON: "\${{ ${code} }}" }`,
+      }),
+      'ci-ready-mark ready mark labels',
+    ],
+  ),
   [
-    marked({
-      steps: `${MARK}\n- run: x\n  env: { READY: "\${{ ${PAYLOAD} }}" }`,
-    }),
-    'ci-ready-mark ready mark labels',
-  ],
-  [
-    marked({ steps: `${MARK}\n- run: x\n  if: ${PAYLOAD}` }),
+    marked({ steps: `${MARK}\n${PICK}\n- run: x\n  if: ${PAYLOAD}` }),
     'ci-ready-mark ready mark labels',
   ],
 ])
 
-test('a setting it does not know makes it throw', () => {
-  const app = repo({ [CI]: workflow() })
-  assert.throws(() => run({ app, settings: { owners: 7 } }), /"owners"/)
-  for (const owner of ['7', 0, 1.5, null])
-    assert.throws(() => run({ app, settings: { owner } }), /number of the/)
-})
+refuses('a run that is not ready and can still pass as ci-ok', [
+  // The same name for every run, whether the job runs or is skipped.
+  [marked({ name: 'ci-ok' }), UNMARKED],
+  [
+    marked({ name: 'ci-ok', last: "if: needs.build.outputs.full == 'true'" }),
+    UNMARKED,
+  ],
+  // A name that does not follow from the mark, and no such name at all.
+  [marked({ name: "\${{ github.actor && 'ci-ok' || 'push-ok' }}" }), UNMARKED],
+  [
+    marked({
+      steps: `${MARK}\n${PICK.replace('steps.mark.outputs.ready', 'github.actor')}`,
+    }),
+    UNMARKED,
+  ],
+  [marked({ name: 'Gate' }), UNMARKED],
+  // The first job refused the mark, its outputs are empty, and the name reads ci-ok.
+  [marked({ result: '' }), UNMARKED],
+  [marked({ last: '' }), UNMARKED],
+  // It reads how another job ended, and that one is skipped.
+  [marked({ result: 'env: { E2E: "\${{ needs.e2e.result }}" }' }), UNMARKED],
+])
 
 // ---- ci-ready-mark, the step ----
 
@@ -908,7 +960,7 @@ async function mark({ event, status = 200, api = '', owner, token = 't0ken' }) {
       join(ROOT, 'checks/ci-workflows/ready-mark.mjs'),
       'utf8',
     ),
-    '.standards.json': { checks: { 'ci-workflows': { owner } } },
+    '.standards.json': { owner, checks: {} },
     'event.json': event,
     output: '',
   })
@@ -936,44 +988,84 @@ async function mark({ event, status = 200, api = '', owner, token = 't0ken' }) {
 }
 
 const READY = { id: 31, name: 'ready-to-merge' }
-const pull = (event, { author = 1, labels = [READY] } = {}) => ({
-  sender: { id: 2 },
-  pull_request: { number: 5, user: { id: author }, labels },
+const BUG = { id: 32, name: 'bug' }
+const AUTHOR = { id: 1 }
+const REVIEWER = { id: 2 }
+const pull = (event, { labels = [READY, BUG] } = {}) => ({
+  sender: REVIEWER,
+  pull_request: { number: 5, user: AUTHOR, labels },
   ...event,
 })
 const REMOVED = 'DELETE /repos/o/r/issues/5/labels/ready-to-merge token t0ken'
 
-test('a mark from another account holds', async () => {
-  for (const event of [
-    { action: 'labeled', label: READY },
-    { action: 'label_updated', changes: { added_labels: [READY] } },
-    // Another label, while the mark is on.
-    { action: 'labeled', label: { name: 'bug' }, sender: { id: 1 } },
-    { action: 'opened' },
-  ]) {
-    const { code, calls, ready } = await mark({ event: pull(event) })
-    assert.deepEqual([code, calls, ready], [0, [], 'ready=true'])
-  }
-})
+const GIVES = [
+  { action: 'labeled', label: READY },
+  { action: 'label_updated', changes: { added_labels: [READY] } },
+  // Gitea tells of two labels set at once in one event.
+  { action: 'label_updated', changes: { added_labels: [BUG, READY] } },
+]
+const COMMITS = ['synchronize', 'synchronized', 'reopened']
+const OTHERS = [
+  // The author sets two labels at once: this is the run of the second.
+  { action: 'labeled', label: BUG },
+  { action: 'label_updated', changes: { added_labels: [BUG] } },
+  { action: 'label_updated', changes: { removed_labels: [BUG] } },
+  { action: 'label_updated' },
+  { action: 'unlabeled', label: BUG },
+  { action: 'label_cleared' },
+  { action: 'opened' },
+  { action: 'ready_for_review' },
+  { action: 'converted_to_draft' },
+  { action: 'edited' },
+  { action: 'assigned' },
+  { action: 'review_requested' },
+  { action: 'auto_merge_enabled' },
+  { action: 'something_new' },
+  {},
+]
 
-test('a mark from the author is refused and taken off', async () => {
-  for (const event of [
-    { action: 'labeled', label: READY },
-    { action: 'label_updated', changes: { added_labels: [READY] } },
-    // A forge that does not name what it added.
-    { action: 'label_updated' },
-    { action: 'opened' },
-  ]) {
-    const { code, out, calls, ready } = await mark({
-      event: pull({ sender: { id: 1 }, ...event }),
-    })
-    assert.deepEqual([code, calls, ready], [1, [REMOVED], 'ready=false'])
-    assert.match(out, /::error::The author .* Whoever reviews it marks it/)
-  }
-})
+for (const event of GIVES)
+  test(`the mark counts from a reviewer and not from the author: ${JSON.stringify(event)}`, async () => {
+    const good = await mark({ event: pull(event) })
+    assert.deepEqual([good.code, good.calls, good.ready], [0, [], 'ready=true'])
+    const bad = await mark({ event: pull({ ...event, sender: AUTHOR }) })
+    assert.deepEqual(
+      [bad.code, bad.calls, bad.ready],
+      [1, [REMOVED], 'ready=false'],
+    )
+    assert.match(bad.out, /::error::The author .* Whoever reviews it marks it/)
+  })
+
+for (const event of OTHERS)
+  test(`a run that the mark did not start is not ready: ${JSON.stringify(event)}`, async () => {
+    // The owner too: trust does not make another event a mark.
+    for (const [sender, owner] of [
+      [AUTHOR, undefined],
+      [REVIEWER, undefined],
+      [AUTHOR, 1],
+    ]) {
+      const { code, out, calls, ready } = await mark({
+        event: pull({ ...event, sender }),
+        owner,
+      })
+      assert.deepEqual([code, calls, ready], [0, [], 'ready=false'])
+      assert.match(out, /started by something else.*off and sets it again/)
+    }
+  })
+
+for (const action of COMMITS)
+  test(`a new commit takes the mark off, whoever sends it: ${action}`, async () => {
+    for (const sender of [AUTHOR, REVIEWER]) {
+      const { code, calls, ready } = await mark({
+        event: pull({ action, sender }),
+        owner: 1,
+      })
+      assert.deepEqual([code, calls, ready], [0, [REMOVED], 'ready=false'])
+    }
+  })
 
 test('the owner’s own pull request rests on trust, and says so', async () => {
-  const event = pull({ action: 'labeled', label: READY, sender: { id: 1 } })
+  const event = pull({ action: 'labeled', label: READY, sender: AUTHOR })
   const { code, out, calls, ready } = await mark({ event, owner: 1 })
   assert.deepEqual([code, calls, ready], [0, [], 'ready=true'])
   assert.match(out, /rests on trust/)
@@ -981,34 +1073,20 @@ test('the owner’s own pull request rests on trust, and says so', async () => {
   assert.equal((await mark({ event, owner: 9 })).code, 1)
 })
 
-test('a new commit takes the mark off, whoever gave it', async () => {
-  for (const action of ['synchronize', 'reopened']) {
-    const { code, calls, ready } = await mark({
-      event: pull({ action }),
-      owner: 1,
-    })
-    assert.deepEqual([code, calls, ready], [0, [REMOVED], 'ready=false'])
-  }
-  // Gitea knows a label by its number.
-  const { calls } = await mark({
-    event: pull({ action: 'synchronized' }),
-    api: '/api/v1',
-  })
+test('Gitea is asked by the number of the label, and a label that is gone is fine', async () => {
+  const event = pull({ action: 'synchronized' })
+  const { calls } = await mark({ event, api: '/api/v1' })
   assert.deepEqual(calls, [
     'DELETE /api/v1/repos/o/r/issues/5/labels/31 token t0ken',
   ])
-  // Someone was faster.
-  const gone = await mark({
-    event: pull({ action: 'synchronize' }),
-    status: 404,
-  })
+  const gone = await mark({ event, status: 404 })
   assert.deepEqual([gone.code, gone.ready], [0, 'ready=false'])
 })
 
 test('with no mark, or no pull request, nothing is ready', async () => {
   for (const event of [
     pull({ action: 'synchronize' }, { labels: [] }),
-    pull({ action: 'label_cleared' }, { labels: [{ name: 'bug' }] }),
+    pull({ action: 'label_cleared' }, { labels: [BUG] }),
     { schedule: '0 7 * * *' },
   ]) {
     const { code, calls, ready } = await mark({ event })
@@ -1024,10 +1102,7 @@ test('a step that cannot do its work fails', async () => {
       /refused to take .* \(403\).*pull-requests: write/,
     ],
     [{ event, token: '' }, /has no token/],
-    [
-      { event: { ...pull({ action: 'opened' }), sender: null } },
-      /does not say who/,
-    ],
+    [{ event: pull({ ...GIVES[0], sender: null }) }, /does not say who/],
   ]) {
     const { code, out, ready } = await mark(parts)
     assert.deepEqual([code, ready], [1, 'ready=false'])

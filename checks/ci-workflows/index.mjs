@@ -45,8 +45,7 @@ import {
 const WORKFLOW_FOLDERS = ['.github/workflows', '.gitea/workflows']
 const BUILT_IN_TOKENS = ['GITHUB_TOKEN', 'GITEA_TOKEN', 'FORGEJO_TOKEN']
 
-export function run({ app, settings = {} }) {
-  checkSettings(settings)
+export function run({ app, owner }) {
   const root = gitRoot(app)
   const files = WORKFLOW_FOLDERS.flatMap((folder) =>
     yamlFiles({ root, folder }),
@@ -78,7 +77,7 @@ export function run({ app, settings = {} }) {
       ...secretsAfterPullRequest({ workflow, workflows }),
       ...timeouts(workflow),
       ...smokeChecks({ workflow, actions, root, app, appFolder }),
-      ...readyMark({ workflow, actions, settings }),
+      ...readyMark({ workflow, actions, owner }),
     ]),
     ...[...actions.values()]
       .filter(Boolean)
@@ -97,19 +96,6 @@ const explain = (fresh) =>
   fresh.map(
     ({ rule, file, line, message }) => `${file}:${line} ${rule}: ${message}`,
   )
-
-function checkSettings(settings) {
-  const unknown = Object.keys(settings).find((key) => key !== 'owner')
-  if (unknown !== undefined)
-    throw new Error(
-      `.standards.json sets "${unknown}", and the only setting is owner`,
-    )
-  const { owner } = settings
-  if (owner !== undefined && !(Number.isInteger(owner) && owner > 0))
-    throw new Error(
-      '.standards.json: "owner" is the number of the owner’s account, such as 12345',
-    )
-}
 
 const APPROVAL_JOB = 'standards-approval.yml'
 

@@ -14,9 +14,11 @@ import {
   sameCommand,
 } from './commands.mjs'
 import { isTestConfig, testSettingChanges } from './test-settings.mjs'
+import { contentOf, plain } from './text.mjs'
 
 const GATE_SCRIPTS = ['check', 'lint', 'typecheck', 'test', 'standards:check']
 const RUNNER = 'scripts/standards-sync.mjs'
+const TEXT = /^CODING_STANDARDS(\.[\w-]+)?\.md$/
 const DEFAULT_PROFILES = ['tanstack-start']
 export const APPROVAL_FILE =
   /^\.(github|gitea)\/workflows\/standards-approval\.yml$/
@@ -31,7 +33,11 @@ const json = (tree, file) => {
     throw new Error(`${file} is not valid JSON, so it cannot be compared`)
   }
 }
+
 const quote = (reason) => (reason ? ` Reason given: "${reason}"` : '')
+// Files that decide what a gate finds, in a form this program cannot judge.
+const UNREAD =
+  /(^|\/)(eslint\.config\.[cm]?[jt]s|\.eslintignore|\.prettierignore|\.gitleaks\.toml|\.gitleaksignore)$/
 const lf = (text) => text?.replace(/\r\n/g, '\n') ?? null
 
 /** Each folder that holds a vendored standard, '' for the root, on either side. */
@@ -58,6 +64,7 @@ function readApp({ tree, folder }) {
   )
   return {
     meta,
+    config,
     checks: config.checks ?? {},
     profiles: (config.profiles ?? DEFAULT_PROFILES).map((p) => p.name ?? p),
     adopted: baseline.adopted ?? {},
@@ -170,6 +177,45 @@ function baselineChanges({ before, after, folder, changes }) {
   return { lines, notes: [] }
 }
 
+// ---- the app's own answers in .standards.json ----
+
+const asList = (value) =>
+  value === undefined || value === null ? [] : [].concat(value)
+
+function configChanges({ before, after, folder, changes, trees }) {
+  const lines = []
+  const notes = []
+  const [was, is] = [before.config, after.config]
+  const show = (value) =>
+    value === undefined ? 'not set' : JSON.stringify(value)
+  // Every approval after the merge belongs to this account.
+  if (was.owner !== is.owner)
+    lines.push(
+      `owner in .standards.json: was ${show(was.owner)} and is ${show(is.owner)}`,
+    )
+  for (const key of ['local', 'references']) {
+    const [old, now] = [was, is].map((config) => asList(config[key]).map(show))
+    for (const entry of old)
+      if (!now.includes(entry))
+        lines.push(`${key} in .standards.json: dropped ${entry}`)
+    for (const entry of now)
+      if (!old.includes(entry))
+        notes.push(`${key} in .standards.json: added ${entry}`)
+  }
+  const entries = ({ profiles }) =>
+    new Map((profiles ?? DEFAULT_PROFILES).map((p) => [p.name ?? p, show(p)]))
+  const old = entries(was)
+  for (const [name, entry] of entries(is))
+    if (old.has(name) && old.get(name) !== entry)
+      lines.push(`profile ${name}: was ${old.get(name)} and is ${entry}`)
+  for (const entry of asList(was.local)) {
+    const path = posix.join(folder, entry.path ?? entry)
+    if (changes.changed.has(path) || trees.after.read(path) === null)
+      notes.push(`${path} changed, and this program does not judge its text`)
+  }
+  return { lines, notes }
+}
+
 // ---- checks and their settings ----
 
 function checkChanges({ before, after }) {
@@ -230,8 +276,11 @@ function settingChanges({ before, after }) {
       if (tightens === 'added' && removed.length === 0) continue
       if (tightens === 'removed' && added.length === 0) continue
       const text = `${name}: setting ${key}${added.length ? `, added ${added.join(', ')}` : ''}${removed.length ? `, removed ${removed.join(', ')}` : ''}`
-      // The check, or this setting of it, came with the release the change adopts.
-      const isNew = !describes(before.manifests[name], key)
+      // The check, or this setting of it, came with the release the change adopts. One
+      // that no check describes is no such setting.
+      const isNew =
+        !describes(before.manifests[name], key) &&
+        describes(after.manifests[name], key)
       ;(isNew ? notes : lines).push(text)
     }
   }
@@ -276,73 +325,90 @@ function sourceOf(file) {
  */
 async function ownFileChanges(input) {
   const { trees, before, after, folder, changes, standard } = input
-  if (before.meta === null) return { lines: [], notes: [] }
   if (after.meta === null)
     return {
-      lines: ['the coding standard is gone: no .standards-version'],
+      lines:
+        before.meta === null
+          ? []
+          : ['the coding standard is gone: no .standards-version'],
       notes: [],
     }
-  const [old, now] = [before.meta.version, after.meta.version]
-  if (isLower(now, old))
-    return {
-      lines: [`the coding standard went from ${old} to ${now}`],
-      notes: [],
-    }
-
-  const own = trees.after.files
-    .filter((file) => file.startsWith(folder))
-    .map((file) => file.slice(folder.length))
-  const vendored = own.filter((file) => sourceOf(file) !== null)
-  const texts = own.filter((file) =>
-    /^CODING_STANDARDS(\.[\w-]+)?\.md$/.test(file),
-  )
-  const approval = trees.after.files.filter((file) => APPROVAL_FILE.test(file))
-  const isUpdate = before.meta.sha !== after.meta.sha
   const lines = []
-  for (const file of trees.before.files)
-    if (
-      (APPROVAL_FILE.test(file) || file === folder + RUNNER) &&
-      !trees.after.files.includes(file)
-    )
-      lines.push(`${file} is gone`)
+  const [old, now] = [before.meta?.version, after.meta.version]
+  if (old && isLower(now, old))
+    lines.push(`the coding standard went from ${old} to ${now}`)
+
+  const ofApp = ({ files }) =>
+    files
+      .filter((file) => file.startsWith(folder))
+      .map((file) => file.slice(folder.length))
+      .filter((file) => sourceOf(file) !== null || TEXT.test(file))
+  const own = ofApp(trees.after)
+  const isUpdate = before.meta?.sha !== after.meta.sha
   const touched = (file) => isUpdate || changes.changed.has(file)
+  // Each file by its path in the repository. The job's own file belongs to no folder.
   const compared = [
-    ...vendored.filter((file) => touched(folder + file)),
-    ...texts.filter((file) => touched(folder + file)),
-    ...approval.filter(touched),
-  ]
-  if (compared.length === 0) return { lines, notes: [] }
+    ...own.map((file) => folder + file),
+    ...trees.after.files.filter((file) => APPROVAL_FILE.test(file)),
+  ].filter(touched)
+  const lost = ofApp(trees.before).filter((file) => !own.includes(file))
+  for (const file of trees.before.files)
+    if (APPROVAL_FILE.test(file) && !trees.after.files.includes(file))
+      lines.push(`${file} is gone`)
+  if (compared.length + lost.length === 0) return { lines, notes: [] }
+
   const release = await standard?.(after.meta)
-  if (!release)
+  const canRead = release !== undefined && !release.problem
+  const checks = Object.keys(after.meta.checks ?? {})
+  // What the app must have: a folder that became a link, for one, has no files here.
+  const wanted = checks.flatMap((name) => {
+    const manifest = canRead && release.read(`checks/${name}/check.json`)
+    if (!manifest) return []
+    const { files } = JSON.parse(manifest)
+    return ['check.json', ...files].map((file) => `standards/${name}/${file}`)
+  })
+  const isWanted = (file) => {
+    if (file === RUNNER || file === 'CODING_STANDARDS.md') return true
+    const [, name] = file.match(/^standards\/([^/]+)\//) ?? []
+    return checks.includes(name) && !canRead
+  }
+  const missing = [...wanted, ...lost.filter(isWanted)].filter(
+    (file) => !own.includes(file),
+  )
+  for (const file of new Set(missing)) lines.push(`${folder}${file} is gone`)
+  if (compared.length === 0) return { lines, notes: [] }
+  if (release === undefined)
     return {
       lines,
       notes: [
         `${compared.length} files of the standard changed, and only the approval job compares them with the release`,
       ],
     }
-  if (release.problem) return { lines: [...lines, release.problem], notes: [] }
-  const differs = (file) =>
-    lines.push(`${file} differs from the standard's release ${now}`)
-  for (const file of compared) {
-    if (APPROVAL_FILE.test(file)) {
-      if (
-        lf(trees.after.read(file)) !== lf(release.read(SHIPPED_APPROVAL_FILE))
+  if (release.problem) lines.push(release.problem)
+
+  const isAsReleased = (path) => {
+    const text = trees.after.read(path)
+    if (APPROVAL_FILE.test(path))
+      return lf(text) === lf(release.read(SHIPPED_APPROVAL_FILE))
+    const file = path.slice(folder.length)
+    if (sourceOf(file)) return lf(text) === lf(release.read(sourceOf(file)))
+    const [, name] = file.match(/^CODING_STANDARDS\.([\w-]+)\.md$/) ?? []
+    const wantedText = name
+      ? release.reference(name)
+      : release.assemble({
+          config: after.config,
+          readApp: (local) => trees.after.read(posix.join(folder, local)),
+        })
+    return body(text) === wantedText
+  }
+  for (const path of compared) {
+    const content = contentOf(trees.after.read(path))
+    if (release.problem)
+      lines.push(`${path} cannot be compared with a release (${content})`)
+    else if (!isAsReleased(path))
+      lines.push(
+        `${path} differs from the standard's release ${now} (${content})`,
       )
-        differs(file)
-    } else if (sourceOf(file)) {
-      const text = trees.after.read(folder + file)
-      if (lf(text) !== lf(release.read(sourceOf(file)))) differs(folder + file)
-    } else {
-      const [, name] = file.match(/^CODING_STANDARDS\.([\w-]+)\.md$/) ?? []
-      const text = body(trees.after.read(folder + file))
-      const wanted = name
-        ? release.reference(name)
-        : release.assemble({
-            config: json(trees.after, `${folder}.standards.json`) ?? {},
-            readApp: (path) => trees.after.read(posix.join(folder, path)),
-          })
-      if (text !== wanted) differs(folder + file)
-    }
   }
   return { lines, notes: [] }
 }
@@ -417,6 +483,7 @@ export async function compare({ before, after, changes, standard }) {
     Object.assign(scripts.before, app.before.scripts)
     Object.assign(scripts.after, app.after.scripts)
     const ofApp = [
+      configChanges(app),
       baselineChanges(app),
       checkChanges(app),
       settingChanges(app),
@@ -444,12 +511,38 @@ export async function compare({ before, after, changes, standard }) {
     }),
   )
   for (const file of before.files.filter(isTestConfig)) {
-    const now = after.read(file)
-    if (now !== null && now !== before.read(file))
+    // The same config under another extension, or where git says it went.
+    const stem = (path) => path.replace(/\.\w+$/, '')
+    const now = after.files.includes(file)
+      ? file
+      : after.files.find(
+          (path) =>
+            isTestConfig(path) &&
+            (stem(path) === stem(file) || changes.renamed.get(path) === file),
+        )
+    if (now === undefined)
+      results.push({
+        lines: [`${file} is gone, with its test settings`],
+        notes: [],
+      })
+    else if (after.read(now) !== before.read(file))
       results.push(
-        testSettingChanges({ file, before: before.read(file), after: now }),
+        testSettingChanges({
+          file: now,
+          before: before.read(file),
+          after: after.read(now),
+        }),
       )
   }
-  const unique = (key) => [...new Set(results.flatMap((found) => found[key]))]
+  const unread = [...changes.changed].filter((file) => UNREAD.test(file))
+  results.push({
+    lines: [],
+    notes: unread.map(
+      (file) => `${file} changed, and this program does not read it`,
+    ),
+  })
+  const unique = (key) => [
+    ...new Set(results.flatMap((found) => found[key]).map(plain)),
+  ]
   return { blocked: unique('lines'), notes: unique('notes') }
 }

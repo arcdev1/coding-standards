@@ -10,6 +10,7 @@
     "release.mjs",
     "standards-approval.yml",
     "test-settings.mjs",
+    "text.mjs",
     "tree.mjs"
   ],
   "packages": ["yaml@2.9.1"],

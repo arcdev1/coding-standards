@@ -126,6 +126,15 @@ function target(words, scripts) {
   }
 }
 
+/** The variables a command is given in front of it: `CI=1 cross-env A=b tool`. */
+function envOf(words) {
+  const isEnv = (word) => /^\w+=/.test(word)
+  const end = words.findIndex(
+    (word) => !isEnv(word) && !Object.hasOwn(WRAPPERS, word),
+  )
+  return words.slice(0, end).filter(isEnv)
+}
+
 function isGate({ tool, args }) {
   if (args.some((arg) => WRITES.test(arg))) return false
   if (Object.hasOwn(CHECKS_WITH, tool))
@@ -157,7 +166,8 @@ export function gateCommands({ text, scripts, readShell = () => null }) {
           inner.splice(-1, 1, { ...last, args: [...last.args, ...args] })
         return mark(inner)
       }
-      if (isGate(run)) return mark([{ ...run, ignored: false }])
+      if (isGate(run))
+        return mark([{ ...run, env: envOf(words), ignored: false }])
       const shell = /\.sh$/.test(run.file ?? '') ? readShell(run.file) : null
       if (shell === null || seen.includes(run.file)) return []
       return mark(walk(shell, [...seen, run.file]))
@@ -224,7 +234,12 @@ export const toolText = ({ tool, file }) =>
   file && !TOOLS.has(tool) ? file.replace(/^.*\//, '') : tool
 
 export const commandText = (command) =>
-  [toolText(command), ...command.args, ...(command.ignored ? ['|| true'] : [])]
+  [
+    ...(command.env ?? []),
+    toolText(command),
+    ...command.args,
+    ...(command.ignored ? ['|| true'] : []),
+  ]
     .join(' ')
     .replace(/\s+/g, ' ')
 
@@ -233,6 +248,7 @@ export const sameCommand = (a, b) => {
     const { flags, paths } = read(command)
     return JSON.stringify([
       command.tool,
+      [...(command.env ?? [])].sort(),
       Object.entries(flags).sort(),
       paths.sort(),
     ])

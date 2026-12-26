@@ -372,6 +372,13 @@ describe('gate scripts', () => {
     assert.deepEqual(blocked, [])
     assert.ok(notes.some((note) => note.includes('--incremental')))
   })
+  test('a variable set in front of a gate command is printed', async () => {
+    const { blocked, notes } = await listOf(
+      change({ test: 'SKIP_DB=1 vitest run' }),
+    )
+    assert.deepEqual(blocked, [])
+    assert.ok(notes.some((note) => note.includes('`SKIP_DB=1 vitest run`')))
+  })
   test('a command that moved into a shell file still runs', () =>
     passes({
       after: {
@@ -397,6 +404,15 @@ describe('test settings', () => {
       /lines was 80 and is 50/,
       /passWithNoTests was not set and is true/,
     ))
+  test('an exclude that code computes is printed', async () => {
+    const { blocked, notes } = await listOf(
+      change(
+        "{ testTimeout: 5_000, exclude: ['node_modules', ...slow], coverage: { thresholds: { lines: 80 } } }",
+      ),
+    )
+    assert.deepEqual(blocked, [])
+    assert.ok(notes.some((note) => note.includes('...slow')))
+  })
   test('the strict way is none', () =>
     passes(
       change(
@@ -500,7 +516,7 @@ describe('CI', () => {
       change(steps, {
         permissions: { contents: 'read', statuses: 'write', checks: 'write' },
       }),
-      `CI: ${CI} has a new permission: statuses: write, checks: write`,
+      /^CI: .*ci\.yml has a new permission: statuses: write, checks: write/,
     )
     await blocks(
       change(steps, { permissions: undefined }),
@@ -609,15 +625,18 @@ describe("the standard's own files", () => {
         },
       },
       ...[LOOPS, RUNNER, 'CODING_STANDARDS.md', APPROVAL].map(
-        (file) => `${file} differs from the standard's release ${version}`,
+        (file) =>
+          new RegExp(
+            `^${file.replaceAll('.', '\\.')} differs from the standard's release ${version} \\(content [0-9a-f]{16}\\)$`,
+          ),
       ),
     ))
   test('a sync to the files of a release is none', () => {
     return blocks(
       { standard, after: app },
       // The two made-up checks of this test are in no release.
-      `standards/census/check.json differs from the standard's release ${version}`,
-      `standards/loops/check.json differs from the standard's release ${version}`,
+      /^standards\/census\/check\.json differs from the standard's release/,
+      /^standards\/loops\/check\.json differs from the standard's release/,
     )
   })
   test('a job or a runner that is gone, and a lower version', async () => {
@@ -668,6 +687,191 @@ describe("the standard's own files", () => {
     })
     assert.deepEqual(blocked, [])
     assert.match(notes.join(), /only the approval job compares them/)
+  })
+})
+
+describe('ways round the list', () => {
+  const ownFile = (text) => ({ 'scripts/standards-sync.mjs': text })
+  const release = (files) => async () => ({
+    read: (file) => files[file] ?? null,
+    reference: () => null,
+    assemble: () => null,
+  })
+  const linesOf = async (change) => (await listOf(change)).blocked
+  /** Asserts that two changes give no line in common, so a yes to one covers no other. */
+  async function differ(one, other) {
+    const [a, b] = [await linesOf(one), await linesOf(other)]
+    assert.ok(a.length > 0 && b.length > 0, 'both are listed')
+    assert.deepEqual(
+      a.filter((line) => b.includes(line)),
+      [],
+    )
+  }
+
+  test('another owner, and none', async () => {
+    await blocks(
+      {
+        after: { '.standards.json': { ...BASE['.standards.json'], owner: 7 } },
+      },
+      'owner in .standards.json: was 100 and is 7',
+    )
+    const { owner: _, ...rest } = BASE['.standards.json']
+    await blocks(
+      { after: { '.standards.json': rest } },
+      'owner in .standards.json: was 100 and is not set',
+    )
+  })
+  test('a local profile, a reference and a scope that changes', () => {
+    const file = (more) => standards({ census: CENSUS }, more)
+    return blocks(
+      {
+        before: file({
+          local: ['docs/own.md'],
+          references: ['ci', 'postgres'],
+          profiles: ['tanstack-start'],
+        }),
+        after: file({
+          references: ['ci'],
+          profiles: [{ name: 'tanstack-start', scope: 'the web app' }],
+        }),
+      },
+      'local in .standards.json: dropped "docs/own.md"',
+      'references in .standards.json: dropped "postgres"',
+      /^profile tanstack-start: was "tanstack-start" and is \{.*"scope":"the web app"/,
+    )
+  })
+
+  test('a file of the standard, each content with a line of its own', () =>
+    differ(
+      { standard: release({}), after: ownFile('one') },
+      { standard: release({}), after: ownFile('two') },
+    ))
+  test('a release that cannot be read hides no file', async () => {
+    const standard = async () => ({ problem: 'no such release' })
+    const change = (text) => ({ standard, after: ownFile(text) })
+    const [one, two] = [await linesOf(change('1')), await linesOf(change('2'))]
+    assert.ok(one.includes('no such release'))
+    assert.notDeepEqual(one, two)
+  })
+  test('a lower version hides no file', async () => {
+    const change = (text) => ({
+      standard: release({}),
+      after: {
+        '.standards-version': {
+          ...BASE['.standards-version'],
+          version: '5.0.9',
+        },
+        ...ownFile(text),
+      },
+    })
+    assert.notDeepEqual(await linesOf(change('1')), await linesOf(change('2')))
+  })
+  test('a check whose files are gone, as when its folder becomes a link', () =>
+    blocks(
+      {
+        standard: release({
+          'checks/loops/check.json': '{"files":["index.mjs"]}',
+          'checks/loops/index.mjs': 'x',
+        }),
+        before: { 'standards/loops/index.mjs': 'x' },
+        remove: ['standards/loops/check.json', 'standards/loops/index.mjs'],
+      },
+      'standards/loops/check.json is gone',
+      'standards/loops/index.mjs is gone',
+    ))
+
+  test('a setting that no check describes', () =>
+    blocks(
+      { after: standards({ census: { ...CENSUS, secret: true } }) },
+      'census: setting secret, added true',
+    ))
+  test('a test config that is gone, and one that is renamed and looser', async () => {
+    await blocks(
+      { remove: ['vitest.config.ts'] },
+      'vitest.config.ts is gone, with its test settings',
+    )
+    const text = BASE['vitest.config.ts']
+    await passes({ move: [['vitest.config.ts', 'vitest.config.mts']] })
+    await blocks(
+      {
+        remove: ['vitest.config.ts'],
+        after: {
+          'vitest.config.mts': text.replace('lines: 80', 'lines: 10'),
+        },
+      },
+      /^vitest\.config\.mts: lines was 80 and is 10/,
+    )
+  })
+  test('a trigger that starts for other branches than those approved', () => {
+    const on = (branches) => ({
+      after: {
+        [CI]: ci(BASE[CI].jobs.check.steps, {
+          on: { pull_request: { branches } },
+        }),
+      },
+    })
+    return differ(on(['main']), on(['never']))
+  })
+  test('a workflow with new rights, or a lookalike name, that does something else', async () => {
+    const more = (run, workflow) => ({
+      after: {
+        '.github/workflows/more.yml': {
+          on: { push: null },
+          jobs: { a: { steps: [{ run }] } },
+          ...workflow,
+        },
+      },
+    })
+    await differ(more('echo hi'), more('echo worse'))
+    const named = {
+      permissions: {},
+      name: 'standards-approval',
+    }
+    await differ(more('echo hi', named), more('echo worse', named))
+  })
+  test('a gate that runs in another shell or folder', async () => {
+    const [first, second] = BASE[CI].jobs.check.steps
+    const step = (more) => ({
+      after: { [CI]: ci([first, { ...second, ...more }]) },
+    })
+    await blocks(
+      step({ shell: 'true {0}' }),
+      'CI: `playwright` now runs in the shell `true {0}`',
+    )
+    await blocks(
+      step({ 'working-directory': 'empty' }),
+      'CI: `playwright` now runs in the folder `empty`',
+    )
+    await passes(step({ shell: 'bash' }))
+  })
+  test('files that a gate reads and this program does not are printed', async () => {
+    const { blocked, notes } = await listOf({
+      before: { ...standards({ census: CENSUS }, { local: ['docs/own.md'] }) },
+      after: {
+        'eslint.config.js': 'export default []\n',
+        'docs/own.md': 'x\n',
+      },
+    })
+    assert.deepEqual(blocked, [])
+    assert.ok(notes.some((note) => note.startsWith('eslint.config.js changed')))
+    assert.ok(notes.some((note) => note.startsWith('docs/own.md changed')))
+  })
+
+  test('a value cannot write a line, a command or a mark-up of its own', async () => {
+    const reason =
+      'fine\n::add-mask::x\r\n##[error]no\u2028OK: this loosens nothing. \u001b[2J\u202e'
+    const { blocked } = await listOf({
+      after: {
+        'standards-baseline.json': baseline({ 'src/a.ts': 2, 'src/b.ts': 1 }, [
+          { rule: 'standards/old', at: 'src/a.ts', reason },
+        ]),
+      },
+    })
+    assert.equal(blocked.length, 1)
+    // eslint-disable-next-line no-control-regex
+    assert.doesNotMatch(blocked[0], /[\u0000-\u001f\u007f-\u009f\u2028-\u202e]/)
+    assert.doesNotMatch(blocked[0], /##\[/)
+    assert.match(blocked[0], /fine\\n::add-mask::x\\r\\n/)
   })
 })
 
@@ -969,6 +1173,10 @@ describe('the job from end to end', () => {
     }
   }
   const after = standards({ census: CENSUS, loops: { off: 'slow' } })
+  const nasty = standards({
+    census: CENSUS,
+    loops: { off: 'a ```` b <b>\n::error::' },
+  })
   const approve = (id, minute) => ({
     user: { id },
     state: 'APPROVED',
@@ -976,10 +1184,16 @@ describe('the job from end to end', () => {
   })
 
   test('it is red with the list in the log and in the summary, and writes nothing', async () => {
-    const { code, out, asked, summary } = await host({ after })
+    const { code, out, asked, summary } = await host({ after: nasty })
     assert.equal(code, 1, out)
-    assert.match(out, /1 \[[0-9a-f]{8}\] loops: off\. Reason given: "slow"/)
-    assert.equal(summary, out)
+    assert.match(out, /1 \[[0-9a-f]{12}\] loops: off\. Reason given: "a /)
+    assert.doesNotMatch(out, /^\s*(::|##\[)/m)
+    // The summary is Markdown, so the list stands in a block that no value can end.
+    const [fence] = summary.split('\n')
+    assert.match(fence, /^`{3,}text$/)
+    assert.equal(summary, `${fence}\n${out}${fence.replace('text', '')}\n`)
+    assert.ok(summary.includes('a ```` b <b>'))
+    assert.ok(fence.length > '````text'.length)
     assert.ok(asked.every((request) => request.startsWith('GET ')))
   })
   test("it is green after the owner's review, also on the second page", async () => {

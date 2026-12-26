@@ -103,9 +103,12 @@ function compareKey({ key, was = [], is = [] }) {
     const real = added.filter(
       (item) => !/^\.\.\.|node_modules|\bdist\b/.test(item),
     )
-    return real.length > 0
-      ? { line: `${key} is new for ${real.join(', ')}` }
-      : {}
+    if (real.length > 0) return { line: `${key} is new for ${real.join(', ')}` }
+    // What a spread holds is elsewhere. The tool's own defaults are known.
+    const spreads = added.filter((item) =>
+      /^\.\.\.(?!configDefaults)/.test(item),
+    )
+    return spreads.length > 0 ? { note: change } : {}
   }
   if (way === 'true' || way === 'false') {
     const loose = (values) => values.includes(way)

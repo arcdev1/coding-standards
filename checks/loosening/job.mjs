@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 
 import { appFolders, compare } from './compare.mjs'
 import { withStandard } from './release.mjs'
+import { plain } from './text.mjs'
 import { changesBetween, git, treeOf, tryGit } from './tree.mjs'
 
 export const LABEL = 'loosening-approved'
@@ -16,7 +17,7 @@ export const codeOf = ({ repository, number, line }) =>
   createHash('sha256')
     .update(`${repository}\n${number}\n${line}`)
     .digest('hex')
-    .slice(0, 8)
+    .slice(0, 12)
 
 /**
  * The owner's review that counts: the last one that approves, asks for changes, or was
@@ -171,6 +172,13 @@ export function ownerOf(tree) {
   return owner
 }
 
+/** The text for the summary, which is Markdown: in a block that no value in it can end. */
+function block(text) {
+  const runs = (text.match(/`+/g) ?? []).map(({ length }) => length)
+  const fence = '`'.repeat(Math.max(2, ...runs) + 1)
+  return `${fence}text\n${text}\n${fence}\n`
+}
+
 async function main() {
   const { env } = process
   const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8'))
@@ -209,7 +217,7 @@ async function main() {
     })
     console.log(text)
     if (env.GITHUB_STEP_SUMMARY)
-      appendFileSync(env.GITHUB_STEP_SUMMARY, `${text}\n`)
+      appendFileSync(env.GITHUB_STEP_SUMMARY, block(text))
     if (!passes) process.exitCode = 1
   })
 }
@@ -219,6 +227,8 @@ const isMain = () =>
   realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)
 if (isMain())
   main().catch((err) => {
-    console.error(`standards-approval could not judge this: ${err.message}`)
+    console.error(
+      `standards-approval could not judge this: ${plain(err.message)}`,
+    )
     process.exitCode = 1
   })

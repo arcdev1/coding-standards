@@ -11,10 +11,14 @@ import {
   sameCommand,
   toolText,
 } from './commands.mjs'
+import { contentOf } from './text.mjs'
 
 const WORKFLOW = /^\.(github|gitea)\/workflows\/[^/]+\.ya?ml$/
 const PULL_REQUEST = ['pull_request', 'pull_request_target']
 const SCANNER = /(gitleaks|trufflehog|codeql|semgrep|trivy|zizmor|actionlint)/i
+
+// A shell that stops at the first command that fails.
+const STRICT_SHELL = /^(bash|sh|bash (?=.*-\w*e)[\w -]+ \{0\})$/
 
 const isMap = (value) =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -77,6 +81,20 @@ const isOn = (value) => value !== undefined && value !== false
 const runsAnyway = (job) =>
   /always\(\)|cancelled\(\)|failure\(\)/.test(String(job.if ?? ''))
 
+/** The shell and the folder that a step, or the defaults of a job, sets. */
+const placeOf = (step, { shell = '', dir = '.' } = {}) => ({
+  shell:
+    step.shell === undefined
+      ? shell
+      : STRICT_SHELL.test(step.shell)
+        ? ''
+        : String(step.shell),
+  dir:
+    step['working-directory'] === undefined
+      ? dir
+      : posix.join(String(step['working-directory']), '.'),
+})
+
 /** Every workflow of the tree, and what each of its jobs runs. */
 export function readCi({ tree, scripts, skip }) {
   const files = tree.files.filter((file) => WORKFLOW.test(file) && !skip(file))
@@ -92,7 +110,14 @@ export function readCi({ tree, scripts, skip }) {
     const on = isMap(content.on)
       ? content.on
       : Object.fromEntries(asList(content.on).map((event) => [event, null]))
-    return { file, content, on, jobs: Object.entries(asMap(content.jobs)) }
+    const text = tree.read(file)
+    return {
+      file,
+      text,
+      content,
+      on,
+      jobs: Object.entries(asMap(content.jobs)),
+    }
   })
   const readShell = (path) => {
     const tail = posix.normalize(path.replace(/\$\{?\w+\}?/g, '.'))
@@ -108,6 +133,7 @@ export function readCi({ tree, scripts, skip }) {
         ...context,
         when: [...context.when, ...conditions(step.if)],
         soft: context.soft || isOn(step['continue-on-error']),
+        ...placeOf(step, context),
       }
       const uses = String(step.uses ?? '')
       if (/^[.$]\//.test(uses) && !seen.includes(uses)) {
@@ -144,6 +170,10 @@ export function readCi({ tree, scripts, skip }) {
         events,
         when: [...when, ...conditions(job.if)],
         soft: soft || isOn(job['continue-on-error']),
+        ...placeOf(
+          asMap(asMap(job.defaults).run),
+          placeOf(asMap(asMap(workflow.content.defaults).run)),
+        ),
       }
       runSteps({ steps: job.steps, context, seen: [] })
       const called = workflows.find(
@@ -213,7 +243,17 @@ function commandChanges({ before, after }) {
       add('may now fail, by `continue-on-error`', was)
       continue
     }
-    const extra = firm
+    const inShell = firm.filter(({ shell }) => shell === was.shell)
+    if (inShell.length === 0) {
+      add(`now runs in the shell \`${firm[0].shell || 'bash'}\``, was)
+      continue
+    }
+    const inPlace = inShell.filter(({ dir }) => dir === was.dir)
+    if (inPlace.length === 0) {
+      add(`now runs in the folder \`${inShell[0].dir}\``, was)
+      continue
+    }
+    const extra = inPlace
       .map((is) => is.when.filter((part) => !was.when.includes(part)))
       .sort((a, b) => a.length - b.length)[0]
     if (extra.length > 0) add(`now runs only if ${extra.join(' && ')}`, was)
@@ -246,7 +286,9 @@ function triggerChanges({ was, is }) {
   return [
     ...['branches', 'paths'].flatMap((key) =>
       fewer(key).length > 0
-        ? [`${was.file}: ${event} starts for fewer ${key} (${key} changed)`]
+        ? [
+            `${was.file}: ${event} starts for fewer ${key}, now ${JSON.stringify(now[key])}`,
+          ]
         : [],
     ),
     ...['branches-ignore', 'paths-ignore'].flatMap((key) =>
@@ -333,12 +375,14 @@ export function ciChanges({ before, after }) {
     const had = was ? writes(was) : new Set()
     const fresh = [...writes(is)].filter((write) => !had.has(write))
     if (fresh.length > 0)
-      lines.push(`${is.file} has a new permission: ${fresh.join(', ')}`)
+      lines.push(
+        `${is.file} has a new permission: ${fresh.join(', ')} (${contentOf(is.text)})`,
+      )
     const known = was ? lookalikes(was) : []
     for (const name of lookalikes(is))
       if (!known.includes(name))
         lines.push(
-          `${is.file}: ${name} can stand under the name of the approval job, ${APPROVAL_NAME}`,
+          `${is.file}: ${name} can stand under the name of the approval job, ${APPROVAL_NAME} (${contentOf(is.text)})`,
         )
   }
   return { lines: lines.map((line) => `CI: ${line}`), notes }

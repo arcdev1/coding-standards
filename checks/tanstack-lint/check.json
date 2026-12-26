@@ -1,7 +1,7 @@
 {
   "name": "tanstack-lint",
   "title": "ESLint rules for TanStack Start",
-  "files": ["index.mjs"],
+  "files": ["index.mjs", "promises.mjs"],
   "packages": ["eslint"],
   "wiring": {
     "kind": "eslint",
@@ -203,6 +203,73 @@
       "id": "standards/async-refine",
       "section": "8",
       "probe": "src/order/order-validators.ts"
+    },
+    {
+      "id": "standards/floating-promise",
+      "section": "2",
+      "probe": "src/order/order.ts",
+      "typed": true
+    },
+    {
+      "id": "standards/misused-promise",
+      "section": "2",
+      "probe": "src/order/order.ts",
+      "typed": true
+    },
+    {
+      "id": "standards/query-other-handle",
+      "section": "7.2",
+      "probe": "src/order/order.ts"
+    },
+    {
+      "id": "standards/list-limit",
+      "section": "7.5",
+      "probe": "src/order/order-repo.ts"
+    },
+    {
+      "id": "standards/list-offset",
+      "section": "7.5",
+      "probe": "src/order/order-repo.ts"
+    },
+    {
+      "id": "standards/positional-parameters",
+      "section": "5.1",
+      "probe": "src/order/order.ts"
+    },
+    {
+      "id": "standards/server-fn-file",
+      "section": "4",
+      "probe": "src/order/order.ts"
+    },
+    {
+      "id": "standards/pool-outside-db",
+      "section": "7.5",
+      "probe": "src/order/order.ts"
+    },
+    {
+      "id": "standards/repo-delete-throws",
+      "section": "7.2",
+      "probe": "src/order/order-repo.ts"
+    },
+    {
+      "id": "standards/repo-error-code",
+      "section": "7.2",
+      "probe": "src/order/order-repo.ts"
+    },
+    {
+      "id": "standards/sql-raw",
+      "section": "7.2",
+      "probe": "src/order/order-repo.ts"
+    },
+    {
+      "id": "standards/source-file",
+      "section": "2",
+      "probe": "src/order/order.mjs"
+    },
+    {
+      "id": "standards/ui-app-code",
+      "section": "4",
+      "probe": "src/components/ui/combobox.tsx"
     }
   ]
 }

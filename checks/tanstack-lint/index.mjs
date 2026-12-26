@@ -12,6 +12,8 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { floatingPromises, misusedPromises, parser } from './promises.mjs'
+
 // This file is <app>/standards/tanstack-lint/index.mjs.
 const APP = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const readJson = (file) =>
@@ -191,24 +193,115 @@ const isAssigned = (node) =>
   (node.parent.type === 'AssignmentExpression' && node.parent.left === node) ||
   (node.parent.type === 'UnaryExpression' && node.parent.operator === 'delete')
 
-/** True for `db`, `tx`, `context.tx`, `conn(…)`, `tx ?? db` and `db.with(…)`. */
-function isDatabase(expression) {
+/** True for an import of the app's `db` folder, but not of the schema, which holds no connection. */
+function isDatabaseModule(from, context) {
+  const path = from.startsWith('.')
+    ? appPath(resolve(dirname(context.filename), from))
+    : from.replace(/^[#@~]\//, 'src/')
+  return (
+    /^src\/(.*\/)?db(\/|\.ts$|$)/.test(path) &&
+    !/(^|[/-])schema(\/|\.ts$|$)/.test(path)
+  )
+}
+
+/** The variable a name stands for, or undefined for a global. */
+function variableOf(node, context) {
+  for (
+    let scope = context.sourceCode.getScope(node);
+    scope;
+    scope = scope.upper
+  ) {
+    const variable = scope.set.get(node.name)
+    if (variable) return variable
+  }
+  return undefined
+}
+
+/** True for a type that names a connection: one from `src/db/`, Drizzle's own, or `typeof db`. */
+function isDatabaseType(type, context) {
+  if (type?.type === 'TSUnionType')
+    return type.types.some((t) => isDatabaseType(t, context))
+  if (type?.type === 'TSTypeQuery') return /^(db|tx)$/.test(type.exprName.name)
+  if (type?.type !== 'TSTypeReference' || type.typeName.type !== 'Identifier')
+    return false
+  const [definition] = variableOf(type.typeName, context)?.defs ?? []
+  if (definition?.type === 'Type')
+    return /\btypeof (db|tx)\b|\bPg(Database|Transaction)\b/.test(
+      context.sourceCode.getText(definition.node),
+    )
+  if (definition?.type !== 'ImportBinding') return false
+  const from = definition.parent.source.value
+  return (
+    isDatabaseModule(from, context) ||
+    (/^drizzle-orm(\/|$)/.test(from) &&
+      /(Database|Transaction)$/.test(definition.node.imported?.name ?? ''))
+  )
+}
+
+/** The declared type of a parameter or variable, through `{ client }: { client: T }`. */
+function declaredType(name) {
+  const own = name.typeAnnotation?.typeAnnotation
+  const target = name.parent.type === 'AssignmentPattern' ? name.parent : name
+  const property = target.parent
+  if (own || property.type !== 'Property') return own
+  const members = property.parent.typeAnnotation?.typeAnnotation.members ?? []
+  return members.find((m) => m.key?.name === property.key.name)?.typeAnnotation
+    ?.typeAnnotation
+}
+
+/** True for a name that holds a connection and is not called `db`, `tx` or `trx`. */
+function isRenamedDatabase(node, context) {
+  const [definition] = variableOf(node, context)?.defs ?? []
+  if (!definition) return false
+  const { name, node: owner, parent } = definition
+  if (definition.type === 'ImportBinding')
+    return (
+      owner.imported?.name === 'db' &&
+      isDatabaseModule(parent.source.value, context)
+    )
+  if (isDatabaseType(declaredType(name), context)) return true
+  if (definition.type === 'Variable')
+    return (
+      owner.id === name &&
+      parent.kind === 'const' &&
+      isDatabase(owner.init, context)
+    )
+  // db.transaction((t) => …) and inTransaction(context, (t) => …)
+  const call = definition.type === 'Parameter' && owner.parent
+  if (call?.type !== 'CallExpression' || owner.params[0] !== name) return false
+  const callee = bare(call.callee)
+  return (
+    callee.name === 'inTransaction' ||
+    (callee.property?.name === 'transaction' &&
+      isDatabase(callee.object, context))
+  )
+}
+
+/**
+ * True for `db`, `tx`, `context.tx`, `conn(…)`, `tx ?? db` and `db.with(…)`. With
+ * `context`, also for a connection under another name.
+ */
+function isDatabase(expression, context) {
   const node = bare(expression)
-  if (node?.type === 'Identifier') return /^(db|tx|trx)$/.test(node.name)
+  if (node?.type === 'Identifier')
+    return (
+      /^(db|tx|trx)$/.test(node.name) ||
+      (context !== undefined && isRenamedDatabase(node, context))
+    )
   if (node?.type === 'MemberExpression')
     return !node.computed && /^(db|tx|trx)$/.test(node.property.name)
   if (node?.type === 'LogicalExpression')
-    return isDatabase(node.left) || isDatabase(node.right)
+    return isDatabase(node.left, context) || isDatabase(node.right, context)
   if (node?.type !== 'CallExpression') return false
   const callee = bare(node.callee)
   return (
     callee.name === 'conn' ||
-    (callee.property?.name === 'with' && isDatabase(callee.object))
+    (callee.property?.name === 'with' && isDatabase(callee.object, context))
   )
 }
 
 /** True for a query, from Drizzle's builder, `db.query` or the driver's `pool`. */
-function isQuery(node) {
+function isQuery(node, context) {
   const callee = bare(node.callee)
   if (callee.type !== 'MemberExpression') return false
   const method = callee.property.name
@@ -226,8 +319,49 @@ function isQuery(node) {
   return (
     /^(select|selectDistinct|insert|update|delete|execute|\$count)$/.test(
       method,
-    ) && isDatabase(callee.object)
+    ) && isDatabase(callee.object, context)
   )
+}
+
+/** The function of the module's top level around a node: the outermost one. */
+const moduleFunctionAround = (node) => functionsAround(node).at(-1)
+
+/** True for a function declared, or assigned to a `const`, in an export. */
+const isExported = (node) =>
+  (node.type === 'FunctionDeclaration' ? node : node.parent.parent)?.parent
+    ?.type === 'ExportNamedDeclaration'
+
+/** True when the text is written in the code: a literal, or a choice between literals. */
+function isConstantText(expression, context) {
+  const node = bare(expression)
+  if (node?.type === 'Literal') return true
+  if (node?.type === 'TemplateLiteral')
+    return node.expressions.every((e) => isConstantText(e, context))
+  if (node?.type === 'ConditionalExpression')
+    return (
+      isConstantText(node.consequent, context) &&
+      isConstantText(node.alternate, context)
+    )
+  if (node?.type === 'ObjectExpression')
+    return node.properties.every((p) => isConstantText(p.value, context))
+  // DIRECTIONS[sort.direction]: whatever the key is, the text is one of the table's.
+  if (node?.type === 'MemberExpression')
+    return isConstantText(node.object, context)
+  if (node?.type !== 'Identifier') return false
+  const [definition] = variableOf(node, context)?.defs ?? []
+  return (
+    definition?.type === 'Variable' &&
+    definition.parent.kind === 'const' &&
+    definition.node.id === definition.name &&
+    isConstantText(definition.node.init, context)
+  )
+}
+
+/** True for a parameter that is `boolean`, or has `true` or `false` as its default. */
+function isBoolean(parameter) {
+  if (typeof parameter.right?.value === 'boolean') return true
+  const type = (parameter.left ?? parameter).typeAnnotation?.typeAnnotation
+  return (type?.types ?? [type]).some((t) => t?.type === 'TSBooleanKeyword')
 }
 
 /** True for `execute(sql`select 1`)` and `query('select 1')`, a health check that reads no table. */
@@ -447,15 +581,7 @@ function submitsForCaller(node, context) {
   let root = bare(attribute?.value?.expression)
   while (root?.type === 'MemberExpression') root = bare(root.object)
   if (root?.type !== 'Identifier') return false
-  for (
-    let scope = context.sourceCode.getScope(node);
-    scope;
-    scope = scope.upper
-  ) {
-    const variable = scope.set.get(root.name)
-    if (variable) return variable.defs[0]?.type === 'Parameter'
-  }
-  return false
+  return variableOf(root, context)?.defs[0]?.type === 'Parameter'
 }
 
 const submitCall = [
@@ -649,16 +775,6 @@ const rules = {
   'db-mock': rule(
     'Run the test on the throwaway PostgreSQL database, with no mock and no in-memory database (§11).',
     ({ context, report }) => {
-      // A module of a `db` folder, but not the schema, which holds no connection.
-      const isDatabaseModule = (from) => {
-        const path = from.startsWith('.')
-          ? appPath(resolve(dirname(context.filename), from))
-          : from.replace(/^[#@~]\//, 'src/')
-        return (
-          /^src\/(.*\/)?db(\/|\.ts$|$)/.test(path) &&
-          !/(^|[/-])schema(\/|\.ts$|$)/.test(path)
-        )
-      }
       const visit = (node) => {
         const from = node.source?.value ?? ''
         if (
@@ -681,7 +797,10 @@ const rules = {
           if (wrapsOriginal(factory, context)) return
           // vi.mock('#/db') and vi.mock(import('#/db'))
           const from = textOf(target) ?? textOf(target?.source) ?? ''
-          if (/^(pg|drizzle-orm)(\/|$)/.test(from) || isDatabaseModule(from))
+          if (
+            /^(pg|drizzle-orm)(\/|$)/.test(from) ||
+            isDatabaseModule(from, context)
+          )
             report(node)
         },
       }
@@ -873,6 +992,202 @@ const rules = {
     'Check uniqueness in the service before the write, and let the unique index decide: between an async refine and the insert, another request can insert the same value (§8).',
     (node) => node.parent.arguments[0] !== node,
   ),
+  'floating-promise': rule(
+    'Nobody handles the failure of this promise: `await` it, or catch the error and show or log it. Write `void` only before a call that cannot fail: it hides the failure and handles nothing (§2).',
+    floatingPromises,
+  ),
+  'misused-promise': rule(
+    'What calls this function ignores the promise it returns, so a failure is lost: catch the error in the function and show it, or call `mutate`, not `mutateAsync` (§2).',
+    misusedPromises,
+  ),
+  'query-other-handle': refuse(
+    'CallExpression',
+    "Move the query to the aggregate's `-repo.ts`, in a function that takes `{ context, query }`, and call that. The connection has another name here than `db` or `tx`, and is one all the same (§7.2).",
+    (node, context) => isQuery(node) || !isQuery(node, context) || isPing(node),
+  ),
+  'list-limit': rule(
+    'Give the query a `.limit()`: this list grows with use. When something else bounds it, write an exempt entry in standards-baseline.json whose reason names that bound (§7.5).',
+    ({ context, report }) => {
+      const functions = new Map()
+      const factsAt = (node) => {
+        const owner = moduleFunctionAround(node)
+        if (!owner) return {}
+        if (!functions.has(owner))
+          functions.set(owner, { name: nameOf(owner), calls: new Set() })
+        return functions.get(owner)
+      }
+      // A helper of the same file may hold the query, or its limit.
+      const has = (fact, facts, seen = new Set()) => {
+        if (facts[fact]) return true
+        seen.add(facts)
+        return [...functions.values()].some(
+          (other) =>
+            !seen.has(other) &&
+            facts.calls.has(other.name) &&
+            has(fact, other, seen),
+        )
+      }
+      return {
+        CallExpression(node) {
+          const facts = factsAt(node)
+          const callee = bare(node.callee)
+          if (callee.type === 'Identifier') facts.calls?.add(callee.name)
+          else if (callee.property?.name === 'limit') facts.limit = true
+          else if (
+            /^(select|selectDistinct|findMany|execute)$/.test(
+              callee.property?.name,
+            ) &&
+            isQuery(node, context)
+          )
+            facts.query = true
+        },
+        "ObjectExpression > Property[key.name='limit']"(node) {
+          factsAt(node).limit = true
+        },
+        TemplateElement(node) {
+          if (/\blimit\b/i.test(node.value.raw)) factsAt(node).limit = true
+        },
+        'Program:exit'() {
+          for (const [node, facts] of functions)
+            if (
+              /^(list|search|page)(?![a-z])/.test(facts.name) &&
+              isExported(node) &&
+              has('query', facts) &&
+              !has('limit', facts)
+            )
+              report(node)
+        },
+      }
+    },
+  ),
+  'list-offset': rule(
+    'Page by the last key read, with `WHERE (key) > (:last)`: the database still reads every row an offset skips. For a list that stays short, write an exempt entry in standards-baseline.json whose reason says why it does (§7.5).',
+    ({ context, report }) => {
+      const isInQuery = (node) => {
+        for (let n = node; n; n = bare(n.object ?? n.callee))
+          if (n.type === 'CallExpression' && isQuery(n, context)) return true
+        return false
+      }
+      return {
+        "CallExpression[callee.property.name='offset']"(node) {
+          if (/-repo\.ts$/.test(context.filename) || isInQuery(node))
+            report(node.callee.property)
+        },
+        "CallExpression > ObjectExpression > Property[key.name='offset']"(
+          node,
+        ) {
+          if (isQuery(node.parent.parent, context)) report(node)
+        },
+        "TaggedTemplateExpression[tag.name='sql'] TemplateElement"(node) {
+          if (/\boffset\s*$/i.test(node.value.raw) && !node.tail) report(node)
+        },
+      }
+    },
+  ),
+  'positional-parameters': rule(
+    'Take one object with named fields: a caller cannot tell the third value, or a bare `true`, by its place. At most two parameters are positional, and a boolean never stands beside another (§5.1).',
+    ({ report }) => {
+      const check = (node) => {
+        // A component and a hook have the signature the framework gives them, and a
+        // `const` with a declared type has that type's.
+        if (/^([A-Z]|use[A-Z])/.test(nameOf(node))) return
+        if (node.parent.id?.typeAnnotation) return
+        const params = node.params.filter((p) => p.name !== 'this')
+        if (
+          params.length > 2 ||
+          (params.length === 2 && params.some(isBoolean))
+        )
+          report(node)
+      }
+      return {
+        'ExportNamedDeclaration > FunctionDeclaration': check,
+        'ExportNamedDeclaration > VariableDeclaration > VariableDeclarator > :matches(ArrowFunctionExpression, FunctionExpression)':
+          check,
+      }
+    },
+  ),
+  'server-fn-file': refuse(
+    "ImportDeclaration[source.value=/^@tanstack\\/(react-)?start/] ImportSpecifier[imported.name='createServerFn'], MemberExpression[property.name='createServerFn']",
+    "Move the server function to the slice's `-fns.ts`: the file name tells a reader, and the checks, where the transport edge is (§4).",
+  ),
+  'pool-outside-db': rule(
+    'Use the pool of `src/db/`: each pool holds connections of its own, and only one place can keep the budget (§7.5).',
+    ({ report }) => {
+      const drivers = new Set()
+      return {
+        ImportDeclaration(node) {
+          if (DATABASE_DRIVER.test(node.source.value))
+            for (const { local } of node.specifiers) drivers.add(local.name)
+        },
+        NewExpression(node) {
+          const { object, property, name } = node.callee
+          if (
+            /^(Pool|Client)$/.test(property?.name ?? '')
+              ? drivers.has(object.name)
+              : drivers.has(name)
+          )
+            report(node)
+        },
+      }
+    },
+  ),
+  'repo-delete-throws': refuse(
+    'ThrowStatement',
+    'A delete of a row that is not there does nothing: return, and throw no error (§7.2).',
+    (node) => {
+      const outermost = moduleFunctionAround(node)
+      return (
+        !outermost ||
+        !/^(delete|remove)(?![a-z])/.test(nameOf(outermost)) ||
+        isCaughtHere(node)
+      )
+    },
+  ),
+  'repo-error-code': refuse(
+    "NewExpression[callee.name='AppError'] > .arguments:first-child, NewExpression[callee.name='AppError'] > ConditionalExpression > Literal",
+    'A data-access module throws `CONFLICT` or `NOT_FOUND` and no other code: the service decides what the rest means (§7.2).',
+    (node) =>
+      textOf(node) === undefined || /^(CONFLICT|NOT_FOUND)$/.test(textOf(node)),
+  ),
+  'sql-raw': refuse(
+    "CallExpression[callee.object.name='sql'][callee.property.name='raw']",
+    'Pass the value as a parameter, `sql`…${value}``, or a name with `sql.identifier()`: `sql.raw()` sends the text as it is, so a value from outside can change the statement. It takes only text written in the code (§7.2).',
+    (node, context) => isConstantText(node.arguments[0], context),
+  ),
+  'source-file': rule(
+    'Lint does not read this file.',
+    ({ context, report }) => ({
+      Program() {
+        const file = appPath(context.filename)
+        const [, folder] =
+          file.match(/^src\/(?:.*\/)?(build|dist|coverage|snap)\//) ?? []
+        report(
+          { line: 1, column: 0 },
+          folder
+            ? `Rename the folder \`${folder}\`: tools take that name for a build, and lint skips it (§2).`
+            : /\.gen\.tsx?$/.test(file)
+              ? 'Lint skips a `.gen.ts` file. Rename one that a person writes. For one that a tool writes, name the tool in an exempt entry of standards-baseline.json (§2).'
+              : 'Write source in a .ts or .tsx file: the compiler and most lint rules skip the others (§2).',
+        )
+      },
+    }),
+  ),
+  'ui-app-code': refuseImport(
+    'Move this component out of `src/components/ui/`: that folder is for the generated primitives, and lint skips it. A primitive imports only from `components/`, `hooks/` and `lib/` (§4).',
+    ({ from, context }) => {
+      if (
+        /^(@tanstack\/react-(start|query|form)|drizzle-orm|pg)(\/|$)/.test(from)
+      )
+        return true
+      const target = from.startsWith('.')
+        ? appPath(resolve(dirname(context.filename), from))
+        : from.replace(/^[#@~]\//, 'src/')
+      return (
+        target.startsWith('src/') &&
+        !/^src\/(components|hooks|lib)(\/|$)/.test(target)
+      )
+    },
+  ),
 }
 
 const plugin = { meta: { name: 'arcnovus-standards' }, rules }
@@ -896,6 +1211,8 @@ const NOT_OURS = [
     '.features-gen',
   ].map((folder) => `**/${folder}/**`),
   '!src/**',
+  // standards/source-file refuses a file here, so no other rule reads it.
+  'src/**/{build,dist,coverage,snap}/**',
   // Written by the router plugin.
   '**/*.gen.ts',
   // Vendored agent skills.
@@ -926,6 +1243,8 @@ const EDGE = [
   'src/router.tsx',
 ]
 const REPO = 'src/**/*-repo.ts'
+// A script that only this parser reads: the app's own config parses .js, .ts and .tsx.
+const OTHER_SCRIPTS = 'src/**/*.{jsx,mjs,cjs,mts,cts}'
 
 const block = ({ files, ignores = [], names, generatedUi = false }) => ({
   name: `standards/${names[0]}`,
@@ -943,6 +1262,18 @@ const block = ({ files, ignores = [], names, generatedUi = false }) => ({
 export default [
   // This folder is checked where it is written, and by hash in the app.
   { name: 'standards/vendored', ignores: ['standards/**'] },
+  // The framework's config skips these names everywhere.
+  {
+    name: 'standards/source-folders',
+    ignores: ['build', 'dist', 'coverage', 'snap'].map(
+      (folder) => `!src/**/${folder}/**`,
+    ),
+  },
+  {
+    name: 'standards/other-scripts',
+    files: [OTHER_SCRIPTS],
+    languageOptions: { parser },
+  },
   block({ files: ['src/**/*.tsx'], names: ['form-submit'] }),
   block({
     files: [SOURCE],
@@ -1069,5 +1400,51 @@ export default [
     ignores: TEST_CODE,
     generatedUi: true,
     names: ['foundation-import'],
+  }),
+  block({
+    files: ['**/*.{ts,tsx}'],
+    generatedUi: true,
+    names: ['floating-promise', 'misused-promise'],
+  }),
+  block({
+    files: [SOURCE],
+    ignores: [REPO, 'src/db/**', ...TEST_CODE],
+    names: ['query-other-handle'],
+  }),
+  block({
+    files: [REPO],
+    ignores: TEST_CODE,
+    names: ['list-limit', 'repo-delete-throws', 'repo-error-code'],
+  }),
+  block({
+    files: [SOURCE],
+    ignores: TEST_CODE,
+    names: ['list-offset', 'positional-parameters', 'sql-raw'],
+  }),
+  block({
+    files: [SOURCE],
+    ignores: ['src/**/*-fns.ts', ...TEST_CODE],
+    names: ['server-fn-file'],
+  }),
+  block({
+    files: [SOURCE],
+    ignores: ['src/db/**', ...TEST_CODE],
+    names: ['pool-outside-db'],
+  }),
+  {
+    ...block({
+      files: [
+        'src/**/*.{js,jsx,mjs,cjs,mts,cts}',
+        'src/**/*.gen.{ts,tsx}',
+        'src/**/{build,dist,coverage,snap}/**/*.{ts,tsx}',
+      ],
+      names: ['source-file'],
+    }),
+    ignores: ['**/routeTree.gen.ts', '**/*.d.{ts,mts,cts}', ...TEST_CODE],
+  },
+  block({
+    files: [`${GENERATED_UI}/*.{ts,tsx}`],
+    generatedUi: true,
+    names: ['ui-app-code'],
   }),
 ]

@@ -71,6 +71,8 @@ END $$;
   ten seconds, and an app that waits for an advisory lock at start can wait longer than three. Run
   `SET statement_timeout = 0` and `SET lock_timeout = 0` on it first, and reset both before it goes
   back to the pool.
+- **`lock_timeout` also ends a wait for an advisory lock.** An app that takes one chooses the value with
+  that wait in mind.
 - **A copy made with `TEMPLATE`, or a restore from a plain dump, does not have the setting.**
 
 `pg` can also send them as pool options. Use the pool options only on a direct connection,

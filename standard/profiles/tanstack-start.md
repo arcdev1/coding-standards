@@ -3,7 +3,7 @@ name: tanstack-start
 title: TanStack Start
 summary: Full-stack React on TanStack Start, with Drizzle over PostgreSQL, Better Auth, shadcn/ui, Vitest and playwright-bdd.
 references: postgres, drizzle, ci, test-harness, tanstack-testing, visual-directions
-checks: tanstack-lint, postgres-schema, import-loops, ci-workflows, migrations, permission-census, app-config, text-entries, bdd-coverage
+checks: tanstack-lint, postgres-schema, import-loops, ci-workflows, migrations, permission-census, app-config, text-entries, bdd-coverage, statement-counts
 ---
 
 <!-- slot: stack -->

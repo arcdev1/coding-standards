@@ -129,6 +129,7 @@ export const PROFILE_CHECKS = {
     'app-config',
     'text-entries',
     'bdd-coverage',
+    'statement-counts',
   ],
 }
 export const REQUIRED_CHECKS = ['import-loops']

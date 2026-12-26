@@ -780,6 +780,7 @@ for (const [profile, names] of Object.entries({
     'app-config',
     'text-entries',
     'bdd-coverage',
+    'statement-counts',
   ],
   'capacitor-pwa': ['import-loops', 'ci-workflows', 'migrations'],
   'python-fastapi': ['ci-workflows'],

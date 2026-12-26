@@ -124,6 +124,7 @@ Fixed:
   found. A tracked file is never taken as ignored, whatever `.gitignore` says.
 - An app only syncs, unless its baseline records a loop among ignored files: then run
   `node scripts/standards-sync.mjs --baseline` once, to drop the entries that no longer count.
+- `migrations` keeps the git settings that a CI container gives in `GIT_CONFIG_*`.
 
 ## 5.1.0 — 2026-12-26
 

@@ -20,8 +20,9 @@ const sync = (app, from = source) => {
   assert.equal(code, 0, out)
   return out
 }
-const RULES = ['tanstack-lint', 'postgres-schema'].flatMap((name) =>
-  readJson(source, `checks/${name}/check.json`).rules.map((r) => r.id),
+const RULES = ['tanstack-lint', 'postgres-schema', 'import-loops'].flatMap(
+  (name) =>
+    readJson(source, `checks/${name}/check.json`).rules.map((r) => r.id),
 )
 const CLEAN = {
   adopted: Object.fromEntries(RULES.map((id) => [id, 0])),
@@ -29,7 +30,12 @@ const CLEAN = {
   exempt: [],
 }
 
-/** An app that has adopted both checks, so --check passes until a test breaks it. */
+const LINT_ALONE = {
+  'postgres-schema': { off: 'none' },
+  'import-loops': { off: 'none' },
+}
+
+/** An app that has adopted every check, so --check passes until a test breaks it. */
 function adopted({ eslint, files, from } = {}) {
   const app = makeApp({
     eslint,
@@ -171,7 +177,9 @@ test('a check is switched off with a reason, and its files go', () => {
   assert.match(off(true).out, /"off" of check postgres-schema is the reason/)
   assert.equal(off('DynamoDB, no PostgreSQL').code, 0)
   assert.ok(!existsSync(join(app, 'standards/postgres-schema')))
-  // Its baseline entries go with it.
+  // The test that called it goes too, and so do its baseline entries.
+  const caller = 'src/db/schema-standard.test.ts'
+  write(app, { [caller]: 'export {}\n' })
   assertCheck(app, /names standards\/schema-boolean, which no check here has/)
   assert.equal(runner(app, ['--baseline']).code, 0)
   assertCheck(app)
@@ -264,7 +272,7 @@ for (const eslint of ESLINTS) {
     const app = makeApp({
       eslint,
       files: {
-        '.standards.json': { checks: { 'postgres-schema': { off: 'none' } } },
+        '.standards.json': { checks: LINT_ALONE },
         'src/a.ts': '// TODO: one\n// TODO: two\nexport const a = 1\n',
       },
     })
@@ -305,7 +313,7 @@ test('an exempt entry written before the first --baseline is not seeded too', ()
   ]
   const app = makeApp({
     files: {
-      '.standards.json': { checks: { 'postgres-schema': { off: 'none' } } },
+      '.standards.json': { checks: LINT_ALONE },
       'standards-baseline.json': { exempt },
       'src/plugin.ts': 'export default function plugin() {}\n',
       'src/order.ts': 'export default function order() {}\n',
@@ -340,7 +348,7 @@ test('--init on a new app syncs, says what to do, and edits nothing of its own',
   )
   for (const line of [
     '"standards:check": "node scripts/standards-sync.mjs --check"',
-    'pnpm add -D eslint pg vitest',
+    'pnpm add -D eslint pg vitest dependency-cruiser@18.9.1 typescript',
     '/standards/',
     "import standards from './standards/tanstack-lint/index.mjs'",
     'await assertSchemaStandard({ client: db.$client })',
@@ -371,7 +379,13 @@ test('--init reports an adopted app as done', () => {
           'standards:sync': 'node scripts/standards-sync.mjs',
           'standards:check': 'node scripts/standards-sync.mjs --check',
         },
-        devDependencies: { eslint: '1', pg: '1', vitest: '1' },
+        devDependencies: {
+          eslint: '1',
+          pg: '1',
+          vitest: '1',
+          'dependency-cruiser': '1',
+          typescript: '1',
+        },
       },
       '.prettierignore':
         'CODING_STANDARDS.md\nCODING_STANDARDS.*.md\n.standards-version\nscripts/standards-sync.mjs\nstandards/\n',
@@ -418,7 +432,7 @@ test('--check runs a check of the "run" kind and holds it to the baseline', () =
   const app = adopted({
     files: {
       '.standards.json': {
-        checks: { words: { prefix: 'x' }, 'postgres-schema': { off: 'none' } },
+        checks: { words: { prefix: 'x' }, ...LINT_ALONE },
       },
       'words.txt': 'a xa xb xb',
     },
@@ -463,7 +477,7 @@ test('a "run" check that breaks its contract fails --check and --baseline', () =
     const app = adopted({
       files: {
         '.standards.json': {
-          checks: { words: {}, 'postgres-schema': { off: 'none' } },
+          checks: { words: {}, ...LINT_ALONE },
         },
       },
       from: withRunCheck({ code: `export const run = () => (${returned})\n` }),
@@ -479,14 +493,14 @@ test('--check fails when a pinned package is missing or of another major', () =>
   const app = adopted({
     files: {
       '.standards.json': {
-        checks: { words: { prefix: 'x' }, 'postgres-schema': { off: 'none' } },
+        checks: { words: { prefix: 'x' }, ...LINT_ALONE },
       },
       'words.txt': 'a',
     },
     from: withRunCheck({ packages: ['@scope/tool@2.1.0'] }),
   })
   const { out } = runner(app, ['--init'])
-  assert.match(out, /pnpm add -D eslint @scope\/tool@2\.1\.0/)
+  assert.match(out, /pnpm add -D eslint .*@scope\/tool@2\.1\.0/)
   runner(app, ['--baseline'])
   assertCheck(app, /words needs @scope\/tool@2\.1\.0, and none is installed/)
   const install = (version) =>

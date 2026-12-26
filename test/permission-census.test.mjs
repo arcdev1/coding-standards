@@ -636,6 +636,50 @@ test('an import of a package is not followed', () => {
   assert.deepEqual(listed(run({ app, settings })), [])
 })
 
+// ---- ways into the server that the census does not read ----
+
+test('a server entry, a script in server/ and a Nitro handler are reported unread', () => {
+  const handler = (name, from) =>
+    `import { ${name} } from '${from}'\nexport default ${name}(() => 1)\n`
+  const files = {
+    '.gitignore': '/server/made/\n',
+    'src/a.ts': IMPORTS + guardedFn,
+    'src/server.ts': `import handler from '@tanstack/react-start/server-entry'\nexport default { fetch: handler.fetch }\n`,
+    'server/routes/orders.ts': 'export default () => 1\n',
+    'src/lib/theme.ts': handler('defineHandler', 'nitro'),
+    'src/lib/feed.ts': handler('defineEventHandler', 'h3'),
+    'src/lib/all.ts': `import * as h3 from 'h3'\nexport default h3.eventHandler(() => 1)\n`,
+    // Nitro can supply the name with no import.
+    'src/lib/auto.ts': 'export default defineEventHandler(() => 1)\n',
+    // None of these answers a request by itself.
+    'src/order/server.ts': 'export const a = 1\n',
+    'src/lib/task.ts': `import { defineTask } from 'nitro/task'\nimport { H3Event } from 'h3'\nexport default defineTask({})\n`,
+    'src/lib/own.ts': `import { defineHandler } from './handlers'\nexport default defineHandler(() => 1)\n`,
+    'src/lib/handlers.ts': `// defineEventHandler(…) in a comment\nexport const defineHandler = (run) => run\n`,
+    'src/lib/on.ts': 'export const on = (eventHandler) => eventHandler(1)\n',
+    'server/orders.test.ts': 'export {}\n',
+    'server/types.d.ts': 'export {}\n',
+    'server/made/out.js': handler('defineHandler', 'nitro'),
+  }
+  const app = makeApp(files)
+  execFileSync('git', ['init', '-q', app])
+  const result = run({ app, settings })
+  assert.deepEqual(listed(result).sort(), [
+    [HIDDEN, 'server/routes/orders.ts#entry'],
+    [HIDDEN, 'src/lib/all.ts#entry'],
+    [HIDDEN, 'src/lib/auto.ts#entry'],
+    [HIDDEN, 'src/lib/feed.ts#entry'],
+    [HIDDEN, 'src/lib/theme.ts#entry'],
+    [HIDDEN, 'src/server.ts#entry'],
+  ])
+  const [entry] = result.explain(
+    result.findings.filter(({ path }) => path === 'src/server.ts'),
+  )
+  assert.match(entry, /^src\/server\.ts:1 /)
+  assert.match(entry, /the census does not read this file/)
+  assert.match(entry, /"at": "src\/server\.ts#entry"/)
+})
+
 // ---- what git ignores ----
 
 test('a build that git ignores is not read, unless the source imports it', () => {

@@ -11,6 +11,8 @@
   },
   "devDependencies": {
     "@typescript-eslint/parser": "8.72.0",
+    "drizzle-kit": "0.31.10",
+    "drizzle-orm": "0.45.2",
     "eslint10": "npm:eslint@10.15.0",
     "eslint9": "npm:eslint@9.39.5",
     "pg": "8.23.0",

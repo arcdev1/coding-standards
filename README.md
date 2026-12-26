@@ -370,6 +370,7 @@ If a generated file such as `routeTree.gen.ts` is not in git, generate it before
 | ------------------- | ----------------------------------------------------- |
 | `postgres-schema`   | the app has no PostgreSQL                             |
 | `ci-workflows`      | CI runs on another service, such as Azure DevOps      |
+| `host-rules`        | the code is on another host, such as Azure DevOps     |
 | `migrations`        | the app has no Drizzle migrations                     |
 | `permission-census` | the app has no sign-in                                |
 | `statement-counts`  | the app has no PostgreSQL                             |
@@ -398,7 +399,7 @@ nothing passes.
 **How the owner approves:**
 
 - **The author has another account, such as the project's GitHub App.** The owner approves the pull
-  request with a review. It counts for the exact list he saw. The next label starts the job
+  request with a review. It counts for the exact list the owner saw. The next label starts the job
   again, for example the one that marks the pull request ready. A label alone approves nothing.
 - **The author uses the owner's account.** A line in the description carries the approval, the label
   `loosening-approved` starts the job again, and the approval rests on trust. The job's output gives the line. On a host where agents have no account of
@@ -419,7 +420,8 @@ Do this in one pull request. An app that still has 5.0 does the steps of the 5.1
 
 1. Copy the 5.2 `scripts/standards-sync.mjs` into the app, then run it with no arguments to sync.
 2. Write the settings in `.standards.json`: `owner`, `legal` for `text-entries`, `production` for
-   `host-rules`, and an `off` with its reason for each check that cannot apply. After you add an `off`, sync again.
+   `host-rules`, and an `off` with its reason for each check that cannot apply. An app whose CI runs only on Azure
+   DevOps writes that as the `off` of `ci-workflows` and `host-rules`. After you add an `off`, sync again.
 3. Run `pnpm standards:check` and add the `source` that it prints to each `values` entry. Read the code
    behind the value first.
 4. With the test database running, run `node scripts/standards-sync.mjs --baseline`. It writes the
@@ -436,9 +438,9 @@ Do this in one pull request. An app that still has 5.0 does the steps of the 5.1
 To try these steps in a copy of the app first, give the copy its own `node_modules` and set a test
 database of its own by hand. `--baseline` starts the app's Vitest, which writes to that database.
 
-These need a pull request of their own, and stand in the baseline until then: the migration that sets
-the database's timeouts, the accessibility check, `requireAssertions`, the ready-mark step, the step for `host-rules`, and the
-tests of representative requests. So do the tag or the scenario of each page that `bdd-coverage` names.
+**A green check is not the end of the adoption.** Some work needs pull requests of its own and stands in
+the baseline until then. The 5.2.0 entry of the [changelog](CHANGELOG.md) lists it under "Still to do
+after the adoption".
 
 ## Changing the standard
 

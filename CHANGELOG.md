@@ -22,6 +22,17 @@ baseline shows the new findings apart.
 Before you take this version, follow "Take 5.2 in an app that has 5.1" in the README, in one pull
 request. `standards:check` fails until it is done. No new package is needed.
 
+Still to do after the adoption. The baseline holds these, so `standards:check` is green without them:
+
+- The migration that sets the three timeouts on the database.
+- The accessibility check in the browser suite.
+- `requireAssertions` in the Vitest config.
+- The ready-mark step, where a label starts the full run.
+- The scheduled step that runs `host-rules`.
+- A test of the statement count for each representative request.
+- The tag or the scenario of each page that `bdd-coverage` names.
+- A guard on each page that should have one.
+
 Added:
 
 - `standards:check` runs the shipped lint rules with their own config. A comment, a later block or an

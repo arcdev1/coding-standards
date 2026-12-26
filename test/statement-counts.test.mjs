@@ -261,6 +261,22 @@ test('a test counts wherever it is, in any usual form', () => {
     'src/order/e.test.ts': inTest(readFn)
       .replace('{ assertStatementCount }', '{ assertStatementCount as budget }')
       .replace('await assertStatementCount', 'await budget'),
+    'src/order/f.test.ts': testFile(
+      `describe('order', () => {
+         it.each([1, 2])('reads %i', async (id) => {
+           if (id > 2) throw new Error('no such order')
+           const ids = [2, 1].sort((a, b) => { return a - b })
+           expect((${call(readFn)}).length).toBe(ids.length)
+         })
+       })`,
+    ),
+    'src/order/h.test.ts': testFile(
+      `for (const id of [1, 2]) it('reads ' + id, async () => { ${call(readFn)} })`,
+    ),
+    'src/order/g.test.ts': testFile(
+      `const load = async () => { ${call(readFn)} }
+       test('reads', { skip: !process.env.DATABASE_URL }, load)`,
+    ),
   }))
     assert.deepEqual(found(makeApp({ [path]: text }), [readFn]), [], path)
 })
@@ -296,6 +312,81 @@ test('a call that proves nothing does not count', () => {
     ...leftovers({ 'order.test.ts': inTest(readFn) }),
   }))
     assert.deepEqual(found(makeApp({ [path]: text }), [readFn]), missing, path)
+})
+
+test('a call whose failure is thrown away does not count, and the message says why', () => {
+  const counts = call(readFn)
+  const inBody = (body) => testFile(`it('reads', async () => { ${body} })`)
+  const plain = /no line of the test itself/
+  const awaited = /nothing awaits it directly/
+  for (const [text, why] of [
+    [inBody(`try { ${counts} } catch {}`), plain],
+    [inBody(`try { setUp() } finally { ${counts} }`), plain],
+    [inBody(`if (process.env.COUNT) { ${counts} }`), plain],
+    [inBody(`if (process.env.COUNT) ${counts}`), plain],
+    [inBody(`process.env.COUNT && (${counts})`), plain],
+    [inBody(`const page = process.env.COUNT ? ${counts} : 1`), plain],
+    [inBody(`for (const id of ids) { ${counts} }`), plain],
+    [inBody(`return\n${counts}`), /return before it/],
+    [inBody(`if (!process.env.COUNT) return\n${counts}`), /return before it/],
+    [inBody(`${counts}.catch(() => {})`), awaited],
+    [inBody(`${counts}.then(show, () => {})`), awaited],
+    [inBody(`await Promise.allSettled([${counts.slice(6)}])`), awaited],
+    [
+      inBody(`await expect(async () => { ${counts} }).rejects.toThrow()`),
+      /function that is not the test/,
+    ],
+    [
+      testFile(
+        `async function load() { ${counts} }\nit('reads', () => load().catch(show))`,
+      ),
+      /function that is not the test/,
+    ],
+    [
+      testFile(
+        `if (process.env.COUNT) { it('reads', async () => { ${counts} }) }`,
+      ),
+      /its test is inside/,
+    ],
+    ...['test.fails', 'it.concurrent.fails', "it['fails']"].map((as) => [
+      testFile(`${as}('reads', async () => { ${counts} })`),
+      /passes when the count is wrong/,
+    ]),
+    [
+      testFile(`it('reads', { fails: true }, async () => { ${counts} })`),
+      /passes when the count is wrong/,
+    ],
+    [testFile(`it.skip('reads', async () => { ${counts} })`), /skipped/],
+    [
+      testFile(
+        `describe('order', { skip: true }, () => { it('reads', async () => { ${counts} }) })`,
+      ),
+      /skipped/,
+    ],
+    ...['vi.mock', 'vi.doMock'].map((mock) => [
+      `${inTest(readFn)}${mock}('../../standards/statement-counts/count.mjs', () => ({}))\n`,
+      /replaces the counter/,
+    ]),
+    [
+      `${inTest(readFn)}vi.mock(import('../../standards/statement-counts/count.mjs'), () => ({}))\n`,
+      /replaces the counter/,
+    ],
+  ]) {
+    const app = makeApp({ 'src/order/order.test.ts': text })
+    const { findings, explain } = run({ app, settings: { requests: [readFn] } })
+    assert.deepEqual(findings, [{ rule: TEST, at: readFn }], text)
+    const [message] = explain(findings)
+    assert.match(message, /src\/order\/order\.test\.ts:\d+ /, text)
+    assert.match(message, why, text)
+  }
+  // Another mock is no concern of the counter, and one good test is enough.
+  const mixed = `${inTest(readFn)}vi.mock('./mail.ts')
+it('never fails', async () => { try { ${counts} } catch {} })
+`
+  assert.deepEqual(
+    found(makeApp({ 'src/order/order.test.ts': mixed }), [readFn]),
+    [],
+  )
 })
 
 test('what it cannot read stops it, with the reason', () => {

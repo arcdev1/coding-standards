@@ -1,7 +1,7 @@
 {
   "name": "app-config",
   "title": "Configuration, names and scripts of a TanStack Start app",
-  "files": ["index.mjs", "read-config.mjs", "tags.mjs"],
+  "files": ["index.mjs", "read-config.mjs", "scripts.mjs", "tags.mjs"],
   "packages": ["typescript"],
   "wiring": {
     "kind": "run"

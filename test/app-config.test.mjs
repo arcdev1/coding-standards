@@ -209,6 +209,42 @@ test('gate-script', async () => {
     scripts({ 'test:e2e': 'bddgen && playwright test --grep @smoke' }),
     at('test:e2e'),
   )
+  for (const lint of [
+    'NODE_OPTIONS="--max-old-space-size=4096" eslint . 2>&1',
+    'cross-env CI=1 pnpm exec eslint --rule "a || b; c"',
+    'node --import ./hook.mjs node_modules/eslint/bin/eslint.js',
+    'dotenv -e .env.test -- eslint',
+    'rm -f out.txt; eslint && echo clean',
+    'eslint;',
+  ])
+    await accepts(scripts({ lint }))
+  for (const lint of [
+    'eslint || echo failed',
+    'eslint ; true',
+    'eslint; exit 0',
+    'eslint | tee out.txt',
+    'eslint &',
+    'eslint && echo clean || true',
+    'echo eslint',
+    'rm -rf node_modules/eslint',
+    'pnpm rules || true',
+    'pnpm rules-quiet',
+    'pnpm rules-behind && echo clean',
+  ])
+    await refuses(
+      scripts({
+        lint,
+        rules: 'eslint',
+        'rules-quiet': 'eslint; true',
+        'rules-behind': 'eslint &',
+      }),
+      at('lint'),
+    )
+  await accepts(scripts({ typecheck: 'tsc --noCheck false' }))
+  await refuses(
+    scripts({ typecheck: 'tsc --noEmit --noCheck' }),
+    at('typecheck'),
+  )
   const hidden = scripts({ typecheck: 'bash scripts/types.sh' })
   await throws(hidden, /"at":"package\.json#scripts\.typecheck"/)
   const stated = (value) => ({
@@ -223,6 +259,11 @@ test('gate-script', async () => {
   })
   await accepts(hidden, stated('tsc'))
   await refuses(hidden, at('typecheck'), stated('nothing'))
+  await refuses(
+    scripts({ typecheck: 'bash scripts/types.sh || true' }),
+    at('typecheck'),
+    stated('tsc'),
+  )
 })
 
 test('typescript-flags', async () => {
@@ -240,6 +281,8 @@ test('typescript-flags', async () => {
     at('verbatimModuleSyntax'),
   )
   await refuses(flags({ strict: false }), at('strict'))
+  await accepts(flags({ noCheck: false }))
+  await refuses(flags({ noCheck: true }), at('noCheck'))
   await refuses(flags({ strictNullChecks: false }), at('strictNullChecks'))
   await refuses(
     {
@@ -507,6 +550,19 @@ export default mergeConfig(base, defineConfig({ test: { maxWorkers: 4 } }))
     ),
     at('environment'),
   )
+  const projects = (body) =>
+    vitestWith(`maxWorkers: 8, ${SHUFFLE}, projects: [${body}]`)
+  await accepts(
+    projects(
+      `{ test: { name: 'a' } }, { extends: true, test: { maxWorkers: 2, ${SHUFFLE} } }`,
+    ),
+  )
+  await refuses(projects('{ test: { maxWorkers: 32 } }'), at('maxWorkers'))
+  await refuses(
+    projects('{ extends: true, test: { sequence: { shuffle: false } } }'),
+    at('sequence.shuffle'),
+  )
+  await throws(projects("'packages/*'"), /"expression":"packages\/\*"/)
   await refuses({ 'vitest.config.ts': null }, [
     at('maxWorkers'),
     at('sequence.shuffle'),

@@ -6,6 +6,7 @@ import { createRequire } from 'node:module'
 import { basename, dirname, join, relative, sep } from 'node:path'
 
 import { createReader } from './read-config.mjs'
+import { commands, failureStops, hidesTool } from './scripts.mjs'
 import { parseTags } from './tags.mjs'
 
 const MAX_WORKERS = 8
@@ -202,45 +203,24 @@ const configFile = (app, stem) =>
 
 // ---- §2 the gate ----
 
+const has = (args, ...flags) => args.some((arg) => flags.includes(arg))
 const GATE = [
   {
     step: 'check',
     tool: 'prettier --check',
-    runs: (line) =>
-      /\bprettier\b/.test(line) &&
-      /(^|\s)(--check|-c|--list-different|-l)(\s|$)/.test(line),
+    runs: ({ program, args }) =>
+      program === 'prettier' &&
+      has(args, '--check', '-c', '--list-different', '-l'),
   },
-  { step: 'lint', tool: 'eslint', runs: (line) => program(line, 'eslint') },
-  { step: 'typecheck', tool: 'tsc', runs: (line) => program(line, 'tsc') },
-  { step: 'test', tool: 'vitest', runs: (line) => program(line, 'vitest') },
+  { step: 'lint', tool: 'eslint', runs: (c) => c.program === 'eslint' },
+  { step: 'typecheck', tool: 'tsc', runs: (c) => c.program === 'tsc' },
+  { step: 'test', tool: 'vitest', runs: (c) => c.program === 'vitest' },
   {
     step: 'test:e2e',
     tool: 'playwright test',
-    runs: (line) => /(^|[\s/])playwright\s+test(\s|$)/.test(line),
+    runs: (c) => c.program === 'playwright' && has(c.args, 'test'),
   },
 ]
-const HIDDEN = /(^|\s)(node|tsx|bash|sh|zsh|turbo|nx|make|just)\s|\.\/|\.sh\b/
-
-const program = (line, name) =>
-  line.split(/\s+/).some((word) => word === name || word.endsWith(`/${name}`))
-
-/** A script's commands, with the app's own scripts it calls put in their place. */
-function commands(scripts, name, seen = []) {
-  return (scripts[name] ?? '')
-    .split(/&&|\|\||;|\||(?<!&)&(?!&)/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .flatMap((line) => {
-      const [, called, rest] =
-        line.match(/^(?:\w+=\S*\s+)*pnpm\s+(?:run\s+)?(\S+)(.*)$/) ?? []
-      if (!called || !(called in scripts) || seen.includes(called))
-        return [line]
-      const inner = commands(scripts, called, [...seen, name])
-      return inner.map((text, i) =>
-        i === inner.length - 1 ? `${text}${rest}` : text,
-      )
-    })
-}
 
 function gateScripts({ pkg, tell, known }) {
   const scripts = pkg.scripts ?? {}
@@ -252,30 +232,38 @@ function gateScripts({ pkg, tell, known }) {
       bad(`is missing. Add it, running \`${tool}\` (§2)`)
       continue
     }
-    const lines = commands(scripts, step)
-    if (/\|\|\s*(true|:|exit 0)(\s|$)/.test(scripts[step]))
-      bad('passes when its tool fails. Remove the `|| true` (§2)')
-    else if (!lines.some(runs)) {
+    const list = commands(scripts, step)
+    let index = list.findIndex(runs)
+    if (index === -1) {
       // The tool may be behind a script file, which only a run could tell.
-      const hidden = lines.find((line) => HIDDEN.test(line))
-      const [stated] = hidden
-        ? known('gate-script', at, [
-            { unknown: true, expression: squeeze(hidden) },
-          ])
-        : []
-      if (!hidden || (stated !== undefined && stated !== tool))
+      index = list.findIndex(hidesTool)
+      const stated =
+        index === -1
+          ? [undefined]
+          : known('gate-script', at, [
+              { unknown: true, expression: squeeze(list[index].text) },
+            ])
+      if (stated.some((value) => value !== tool)) {
         bad(`does not run \`${tool}\`. Make it (§2)`)
-    } else if (
-      step === 'test:e2e' &&
-      lines.some(
-        (line) =>
-          runs(line) && /(^|\s)(--grep|-g|--grep-invert)(=|\s|$)/.test(line),
+        continue
+      }
+    }
+    const { args } = list[index]
+    if (!failureStops(list, index))
+      bad(
+        `passes when \`${tool}\` fails. Put only && after it, never ||, ;, | or & (§2)`,
       )
+    else if (step === 'typecheck' && switchedOn(args, '--nocheck'))
+      bad('passes --noCheck, which switches the type check off. Remove it (§2)')
+    else if (
+      step === 'test:e2e' &&
+      args.some((arg) => /^(--grep|-g|--grep-invert)(=|$)/.test(arg))
     )
       bad('runs only some scenarios. Remove the --grep filter (§11.1)')
     else if (
       step === 'test:e2e' &&
-      !lines.some((line) => program(line, 'bddgen'))
+      runs(list[index]) &&
+      !list.slice(0, index).some(({ program }) => program === 'bddgen')
     )
       bad(
         'does not run `bddgen` first, so Playwright runs old specs or none (§2)',
@@ -283,11 +271,17 @@ function gateScripts({ pkg, tell, known }) {
   }
 }
 
+/** True when tsc gets `flag`, in any case, without the value false. */
+function switchedOn(args, flag) {
+  const at = args.findIndex((arg) => arg.toLowerCase() === flag)
+  return at !== -1 && args[at + 1] !== 'false'
+}
+
 /** The file a gate step passes to its tool with one of `flags`, or undefined. */
 function namedConfig({ app, pkg }, step, flags) {
   const tool = GATE.find((g) => g.step === step)
-  const line = commands(pkg.scripts ?? {}, step).find(tool.runs)
-  const words = line?.split(/[\s=]+/) ?? []
+  const command = commands(pkg.scripts ?? {}, step).find(tool.runs)
+  const words = command?.args.flatMap((arg) => arg.split('=')) ?? []
   const file = words[words.findIndex((word) => flags.includes(word)) + 1]
   if (!words.some((word) => flags.includes(word))) return
   if (!file || !existsSync(join(app, file)))
@@ -386,6 +380,12 @@ function typescript(context) {
           `${file}#${flag}`,
           `${file}: compilerOptions.${flag} is false, which switches off a part of strict. Remove it and fix the code (§1)`,
         )
+    if (options.noCheck)
+      tell(
+        'typescript-flags',
+        `${file}#noCheck`,
+        `${file}: compilerOptions.noCheck switches the type check off. Remove it (§2)`,
+      )
   }
 }
 
@@ -748,45 +748,51 @@ function vitest(context) {
     configFile(app, 'vite')
   const label = file ?? 'vitest.config.ts'
   const config = file ? reader.root(join(app, file)) : [{ absent: true }]
-  const values = (key) =>
-    known(
-      'vitest-config',
-      `${label}#test.${key}`,
-      reader.follow(config, ['test', ...key.split('.')]),
-    )
   const bad = (key, message) =>
     tell('vitest-config', `${label}#test.${key}`, `${label}: ${message}`)
 
-  if (values('maxWorkers').some(tooMany))
+  // A project takes a shared value unless it sets its own.
+  const projects = reader
+    .elements(reader.follow(config, ['test', 'projects']))
+    .map((project) =>
+      typeof reader.literal(project) === 'string'
+        ? { unknown: true, expression: reader.literal(project) }
+        : project,
+    )
+  const ofProjects = (keys) =>
+    projects
+      .flatMap((project) => reader.follow([project], ['test', ...keys]))
+      .filter((ref) => !ref.absent)
+  const values = (keys) =>
+    known('vitest-config', `${label}#test.${keys.join('.')}`, [
+      ...reader.follow(config, ['test', ...keys]),
+      ...ofProjects(keys),
+    ])
+
+  if (values(['maxWorkers']).some(tooMany))
     bad(
       'maxWorkers',
-      `test.maxWorkers is not always a number from 1 to ${MAX_WORKERS}. Set it, never the CPU-based default (§11)`,
+      `test.maxWorkers is not always a number from 1 to ${MAX_WORKERS}. Set it, never the CPU-based default, and no higher in a project (§11)`,
     )
   // `true`, or an object whose `tests` is true: the order inside a file.
-  const shuffle = reader.follow(config, ['test', 'sequence', 'shuffle'])
-  const tests = shuffle.flatMap((ref) =>
+  const sequence = ['sequence', 'shuffle']
+  const shuffle = [
+    ...reader.follow(config, ['test', ...sequence]),
+    ...ofProjects(sequence),
+  ].flatMap((ref) =>
     reader.isObject(ref) ? reader.follow([ref], ['tests']) : [ref],
   )
   if (
-    known('vitest-config', `${label}#test.sequence.shuffle`, tests).some(
-      (v) => v !== true,
+    known('vitest-config', `${label}#test.sequence.shuffle`, shuffle).some(
+      (value) => value !== true,
     )
   )
     bad(
       'sequence.shuffle',
-      'test.sequence.shuffle is not true. Set it, so no test depends on order (§11)',
+      'test.sequence.shuffle is not true, for every project. Set it, so no test depends on order (§11)',
     )
-  const projects = reader.elements(reader.follow(config, ['test', 'projects']))
-  const environments = [
-    ...reader.follow(config, ['test', 'environment']),
-    ...projects.flatMap((project) =>
-      typeof reader.literal(project) === 'string'
-        ? [{ unknown: true, expression: reader.literal(project) }]
-        : reader.follow([project], ['test', 'environment']),
-    ),
-  ]
   if (
-    known('vitest-config', `${label}#test.environment`, environments).some(
+    values(['environment']).some(
       (value) => value !== undefined && value !== 'node',
     )
   )

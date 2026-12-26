@@ -6,8 +6,7 @@ import { createHash } from 'node:crypto'
 // client on purpose. Every other variable is taken for a server value.
 const PUBLIC =
   /^(NODE|LC|XDG|COREPACK|PNPM)_|^(npm|pnpm)_|^(CI|TF_BUILD|VITEST|NITRO_PRESET|NODE|PATH|HOME|PWD|OLDPWD|INIT_CWD|SHELL|SHLVL|USER|LOGNAME|TMPDIR|TMP|TEMP|LANG|LANGUAGE|TZ|TERM|COLORTERM|COLUMNS|LINES|NO_COLOR|FORCE_COLOR|CLICOLOR|DEBUG|LD_LIBRARY_PATH|_)$/
-const SECRET =
-  /TOKEN|SECRET|PASS|KEY|CREDENTIAL|AUTH|PRIVATE|DSN|_UR[IL]$/i
+const SECRET = /TOKEN|SECRET|PASS|KEY|CREDENTIAL|AUTH|PRIVATE|DSN|_UR[IL]$/i
 
 export const isPublic = (name) =>
   name.startsWith('VITE_') || (PUBLIC.test(name) && !SECRET.test(name))

@@ -156,6 +156,10 @@ commit. `test:e2e` must pass before a change merges, or at promotion where
 | `test`      | the unit/integration suite            |
 | `test:e2e`  | the end-to-end suite                  |
 
+**`standards:check` passes on every commit too, on a developer's machine and in CI.** It
+proves that the vendored files are unedited and that each shipped check is in force, and
+it runs the checks that need no test or linter.
+
 The stack rules below name the tool behind each step. If the toolchain combines a step
 with another, the step keeps its name and runs the combined command.
 
@@ -200,10 +204,16 @@ give the layer names.
   list the homes. As soon as one slice owns such a module, move it out of the shared
   home.
 
-**Slices depend downward, toward shared modules, and never on each other in a cycle.** A
-module that wires slices together (a composition root, here the auth singleton) may
-import the slices it wires. If two slices import each other at runtime, one of them is
-in the wrong place.
+**Slices depend downward, toward shared modules, and never on each other in a loop.** A
+loop is a chain of imports that leads back to the slice it started from, directly or
+through other slices. Every import counts, including one that brings in only a type, one
+that runs late, and one that re-exports a name. Why: slices in a loop can only be
+understood, tested, and moved together, and each new import makes the group larger.
+
+- **To remove a loop, move what both slices need into a module below them.** Where that
+  does not fit, pass it in as an argument.
+- **A module that wires slices together may import the slices it wires.** This is the
+  composition root, here the auth singleton. The slices it wires never import it back.
 
 <!-- profile: 4 -->
 

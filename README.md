@@ -139,6 +139,7 @@ to `standards/<name>/`. You import it, and never edit it.
 | ----------------- | -------------------------------------------------------------- | -------------- |
 | `tanstack-lint`   | ESLint rules for a TanStack Start app, on ESLint 9 or 10       | `eslint`       |
 | `postgres-schema` | A test that reads a migrated PostgreSQL 15+ database's catalog | `pg`, `vitest` |
+| `import-loops`    | Refuses a loop of imports between files, types included        | `dependency-cruiser` 18, `typescript`, a `tsconfig.json` |
 
 A check reaches your app in one of three ways, named by `wiring.kind` in its `check.json`:
 

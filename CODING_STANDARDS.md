@@ -236,6 +236,10 @@ commit. `test:e2e` must pass before a change merges, or at promotion where
 | `test`      | the unit/integration suite            |
 | `test:e2e`  | the end-to-end suite                  |
 
+**`standards:check` passes on every commit too, on a developer's machine and in CI.** It
+proves that the vendored files are unedited and that each shipped check is in force, and
+it runs the checks that need no test or linter.
+
 The stack rules below name the tool behind each step. If the toolchain combines a step
 with another, the step keeps its name and runs the combined command.
 
@@ -249,7 +253,7 @@ with another, the step keeps its name and runs the combined command.
 (or set `{ functions: false }` if you enable it), so lint allows the module order in
 [§5](#5-module-organization).
 
-The sync copies two checks into `standards/`, beside this file:
+The sync copies three checks into `standards/`, beside this file:
 
 - **`tanstack-lint`** holds the lint rules this standard needs. They cover forms, the date and
   number wrappers, page waits, suppressions with no reason, `TODO` comments, exports and imports,
@@ -257,6 +261,9 @@ The sync copies two checks into `standards/`, beside this file:
 - **`postgres-schema`** is a test that reads the migrated database. It checks the rules of
   [§7.1](#71-schema-and-data-modeling), [§7.3](#73-optimistic-locking) and
   [§7.5](#75-round-trips-and-connections).
+- **`import-loops`** reads every import and refuses a loop between files
+  ([§4](#4-project-structure)). `standards:check` runs it, so there is nothing to wire in. It
+  needs the `dependency-cruiser` package.
 
 Spread the lint rules last in the config, after the app's own blocks:
 
@@ -343,10 +350,16 @@ give the layer names.
   list the homes. As soon as one slice owns such a module, move it out of the shared
   home.
 
-**Slices depend downward, toward shared modules, and never on each other in a cycle.** A
-module that wires slices together (a composition root, here the auth singleton) may
-import the slices it wires. If two slices import each other at runtime, one of them is
-in the wrong place.
+**Slices depend downward, toward shared modules, and never on each other in a loop.** A
+loop is a chain of imports that leads back to the slice it started from, directly or
+through other slices. Every import counts, including one that brings in only a type, one
+that runs late, and one that re-exports a name. Why: slices in a loop can only be
+understood, tested, and moved together, and each new import makes the group larger.
+
+- **To remove a loop, move what both slices need into a module below them.** Where that
+  does not fit, pass it in as an argument.
+- **A module that wires slices together may import the slices it wires.** This is the
+  composition root, here the auth singleton. The slices it wires never import it back.
 
 Slices are under `src/`, one folder each. Inside a slice, the filename suffix names the layer:
 
@@ -365,6 +378,22 @@ Slices are under `src/`, one folder each. Inside a slice, the filename suffix na
 - **Give each aggregate one client-safe module, the `-validators.ts`.** It is what the browser may
   import from the slice. List the client-safe modules in a manifest the boundary test reads, so
   the test enforces the split.
+
+**No file imports itself back, directly or through other files.** In this stack the rule against
+loops covers files as well as slices, inside one folder and across folders.
+`standards/import-loop` checks it.
+
+- **What counts:** `import`, `import type`, `import()`, and `export … from`, in tests and scripts
+  too. A type-only import in a generated `*.gen.ts` file does not count, because the router's tree
+  names the router's type and nobody edits that file.
+- **To fix a loop, start with the import the failure names.** The message lists the loop file by
+  file and names the import that is cheapest to cut. Move the type or the function it brings in to
+  a file that both can import.
+- **An old loop stays in `standards-baseline.json`, import by import.** A new import inside it
+  fails, and so does one that brings another file into it. A file outside the loop may still import
+  a file in it. After you rename a file in an old loop, change its name in the baseline by hand.
+- **In review, look at `import.meta.glob` and at an `import()` whose path is built at run time.**
+  The check cannot follow either one.
 
 Cross-cutting code has these fixed homes:
 

@@ -196,7 +196,7 @@ test('a new import inside a baselined loop fails, and --baseline does not take i
   })
   const expected = [
     'Cheapest to cut: src/a.ts:1 imports src/c.ts (types only).',
-    'It adds to an old tangle of 3 files. The baseline allows the 3 imports already there',
+    'It adds to an old loop. The baseline allows the 3 imports already there, and no other. With the new ones, 3 files are in the loop.',
   ]
   assertFails(app, ...expected)
   assert.equal(runner(app, ['--baseline']).code, 0)
@@ -209,7 +209,7 @@ test('an import that brings another file into a baselined loop fails', () => {
     'src/c.ts': `import { d } from './d'\nexport const useD = d\n${OLD['src/c.ts']}`,
     'src/d.ts': `import { a } from './a'\nexport const d = () => a\n`,
   })
-  assertFails(app, 'It adds to an old tangle of 4 files')
+  assertFails(app, 'With the new ones, 4 files are in the loop')
 })
 
 test('a baselined loop only shrinks', () => {

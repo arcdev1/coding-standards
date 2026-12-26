@@ -343,7 +343,7 @@ function describe({ app, loop, cut, isNew }) {
       : '  Move what it needs to a file that both can import, or pass it in as an argument.',
     ...(old > 0
       ? [
-          `  It adds to an old tangle of ${files} files. The baseline allows the ${old} imports already there, and no other.`,
+          `  It adds to an old loop. The baseline allows the ${old} imports already there, and no other. With the new ones, ${files} files are in the loop.`,
         ]
       : []),
   ].join('\n')

@@ -20,11 +20,11 @@ Before you take this version:
 
 Added:
 
-- `import-loops`, for the `tanstack-start` and `capacitor-pwa` profiles: it reads every import and refuses a loop
-  between files. It fails when it cannot follow the app's imports. The failure lists the loop file
-  by file and names the import that is cheapest to cut. The baseline records each import inside an
-  old loop, so a new one fails. In a workspace, `packages` in `.standards.json` lists the folders to
-  read.
+- `import-loops`, for the `tanstack-start` and `capacitor-pwa` profiles: it reads every import and
+  refuses a loop between files. It fails when it cannot follow the app's imports. The failure lists
+  the loop file by file and names the import that is cheapest to cut. The baseline records each
+  import inside an old loop, so a new one fails. In a workspace, `packages` in `.standards.json`
+  lists the folders to read.
 - `standards:check` can run a check itself, so the app wires in nothing.
 
 Rules whose meaning changes:

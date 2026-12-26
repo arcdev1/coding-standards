@@ -29,7 +29,13 @@ import { testSupportEnabled, TEST_SUPPORT } from '#/test-support/gate'
 
 function makeApp(files) {
   const app = tempDir('census')
-  write(app, { 'package.json': {}, 'src/auth/middleware.ts': middleware })
+  write(app, {
+    'package.json': {},
+    'tsconfig.json': {
+      compilerOptions: { paths: { '#/*': ['./src/*'], '$lib/*': ['./src/*'] } },
+    },
+    'src/auth/middleware.ts': middleware,
+  })
   write(app, files)
   mkdirSync(join(app, 'node_modules'))
   symlinkSync(
@@ -147,6 +153,57 @@ export const writerFn = authedFn().middleware([requirePermission({ order: ['writ
   assert.deepEqual(found(from('authedFn'), builders), [
     [SIGNED_IN, 'src/a.ts#saveFn'],
   ])
+})
+
+test('a builder is followed through a re-export and an alias', () => {
+  const files = (chain) => ({
+    'src/start/base.ts': `import { createServerFn } from '@tanstack/react-start'
+import { requirePermission } from '$lib/auth/middleware'
+export const baseFn = createServerFn({ method: 'POST' })${chain}
+export default baseFn
+`,
+    'src/start/index.ts': `export { baseFn } from './base'\n`,
+    'src/start/other.ts': `export { baseFn as renamed } from './index'\n`,
+    'src/start/local.ts': `import { baseFn } from './base'\nconst again = baseFn\nexport { again as local }\n`,
+    'src/start/all.ts': `export * from './other'\nexport * from './local'\n`,
+  })
+  for (const [imported, start] of [
+    [`{ baseFn } from '#/start/index'`, 'baseFn'],
+    [`{ baseFn } from '#/start'`, 'baseFn'],
+    [`{ renamed } from '$lib/start/other'`, 'renamed'],
+    [`{ local } from '#/start/local'`, 'local'],
+    [`{ renamed as start } from '#/start/all'`, 'start'],
+    [`{ local } from '#/start/all'`, 'local()'],
+    [`base from '#/start/base'`, 'base'],
+    [`* as base from '#/start/all'`, 'base.renamed'],
+  ]) {
+    const code = `import ${imported}\nexport const saveFn = ${start}.handler(() => 1)\n`
+    assert.deepEqual(found(code, files('.validator(v)')), openFn, code)
+    const guarded = files(`.middleware([requirePermission({ a: ['b'] })])`)
+    assert.deepEqual(found(code, guarded), [], code)
+  }
+})
+
+test('a .handler() chain nobody can trace is reported', () => {
+  for (const code of [
+    `import { authed } from '~lost/a'\nexport const saveFn = authed.handler(() => 1)\n`,
+    `import { authed } from '@acme/server'\nexport const saveFn = authed().validator(v).handler(save)\n`,
+    `import * as all from '~lost/a'\nexport const saveFn = all.authed.handler(save)\n`,
+    `function make(start) { const saveFn = start.handler(save); return saveFn }\n`,
+  ])
+    assert.deepEqual(found(code), openFn, code)
+  assert.deepEqual(
+    found(`export const make = (start) => start.handler(() => 1)\n`),
+    [[OPEN, 'src/a.ts#(unnamed)']],
+  )
+  // Better Auth's handler answers a request. It makes no server function.
+  assert.deepEqual(
+    found(`import { auth } from '~lost/auth'
+export const answer = (request) => auth.handler(request)
+export async function seed() { const res = await auth.handler(new Request(url)); return res }
+${fn('.middleware([requirePermission(request)])')}`),
+    [],
+  )
 })
 
 test('createServerFn used in a way the check cannot follow is reported', () => {

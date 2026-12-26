@@ -7,7 +7,7 @@
 
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { join, posix } from 'node:path'
+import { join, relative, sep } from 'node:path'
 
 const OPEN = 'standards/edge-guard'
 const SIGNED_IN = 'standards/edge-permission'
@@ -39,7 +39,7 @@ export function run({ app, settings }) {
     .flatMap((dir) => sourceFiles(app, dir))
     .sort()
     .map((path) => ({ path, text: read(app, path) }))
-  const edges = findEdges({ ts, files, names })
+  const edges = findEdges({ ts, app, files, names })
   if (edges.length === 0)
     throw new Error(
       `there is no server function and no route handler in ${names.dirs.join(', ')}. Name the app's source folders in "dirs", or switch the check off with the reason`,
@@ -162,7 +162,7 @@ function sourceFiles(app, dir) {
 
 // ---- the edges ----
 
-function findEdges({ ts, files, names }) {
+function findEdges({ ts, app, files, names }) {
   const byPath = new Map(files.map((file) => [file.path, file]))
   const parsed = new Map()
   const parse = (path) => {
@@ -171,7 +171,14 @@ function findEdges({ ts, files, names }) {
     return parsed.get(path)
   }
   const kinds = guardKinds({ ts, files, names, parse })
-  const reader = makeReader({ ts, names, kinds, parse, files })
+  const reader = makeReader({
+    ts,
+    names,
+    kinds,
+    parse,
+    files,
+    fileOf: moduleResolver({ ts, app, byPath }),
+  })
 
   // A builder is a server function without its handler, `const authed =
   // createServerFn().middleware([…])`, which others start from. One can start from
@@ -181,12 +188,11 @@ function findEdges({ ts, files, names }) {
   let known
   do {
     known = builders.size
-    const starts = [
-      'createServerFn',
-      ...[...builders.values()].map(({ name }) => name),
-    ]
     chains = files
-      .filter(({ text }) => starts.some((name) => text.includes(name)))
+      .filter(
+        ({ text }) =>
+          /createServerFn|\bhandler\b/.test(text) || builders.size > 0,
+      )
       .flatMap(({ path }) =>
         reader.serverFns({ source: parse(path), builders }),
       )
@@ -200,6 +206,7 @@ function findEdges({ ts, files, names }) {
 }
 
 function parseFile({ ts, file: { path, text } }) {
+  const { DefaultKeyword } = ts.SyntaxKind
   const node = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true)
   const [error] = node.parseDiagnostics ?? []
   if (error) {
@@ -211,6 +218,9 @@ function parseFile({ ts, file: { path, text } }) {
   // Local name → where it comes from: an import, or the file's own top level.
   const imports = new Map()
   const own = new Map()
+  // Exported name → its local name, or its name in another module.
+  const exports = new Map()
+  const stars = []
   for (const statement of node.statements) {
     if (ts.isImportDeclaration(statement)) {
       const { name, namedBindings } = statement.importClause ?? {}
@@ -231,10 +241,60 @@ function parseFile({ ts, file: { path, text } }) {
       for (const d of statement.declarationList.declarations)
         if (ts.isIdentifier(d.name))
           own.set(d.name.text, isConst ? (d.initializer ?? null) : null)
-    } else if (ts.isFunctionDeclaration(statement) && statement.name)
-      own.set(statement.name.text, statement)
+    } else if (ts.isFunctionDeclaration(statement)) {
+      const name = statement.name?.text ?? 'default'
+      own.set(name, statement)
+      if (statement.modifiers?.some((m) => m.kind === DefaultKeyword))
+        exports.set('default', { name })
+    } else if (ts.isExportAssignment(statement))
+      own.set('default', statement.expression)
+    else if (ts.isExportDeclaration(statement)) {
+      const from = statement.moduleSpecifier?.text
+      if (!statement.exportClause) stars.push(from)
+      else if (ts.isNamedExports(statement.exportClause))
+        for (const el of statement.exportClause.elements)
+          exports.set(el.name.text, {
+            name: (el.propertyName ?? el.name).text,
+            from,
+          })
+    }
   }
-  return { path, node, imports, own }
+  return { path, node, imports, own, exports, stars }
+}
+
+/**
+ * Which of the app's files an import names, by the paths and aliases of its
+ * tsconfig.json. Undefined for a package, and for a name that leads nowhere.
+ */
+function moduleResolver({ ts, app, byPath }) {
+  const { config = {} } = ts.readConfigFile(
+    join(app, 'tsconfig.json'),
+    ts.sys.readFile,
+  )
+  // Only the options are wanted, so no file is listed.
+  const host = { ...ts.sys, readDirectory: () => [] }
+  const options = {
+    ...ts.parseJsonConfigFileContent(config, host, app).options,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    module: ts.ModuleKind.ESNext,
+    allowJs: true,
+    preserveSymlinks: true,
+  }
+  const cache = ts.createModuleResolutionCache(app, (name) => name, options)
+  return (from, importer) => {
+    const { resolvedModule } = ts.resolveModuleName(
+      from,
+      join(app, importer),
+      options,
+      ts.sys,
+      cache,
+    )
+    if (!resolvedModule) return
+    const path = relative(app, resolvedModule.resolvedFileName)
+      .split(sep)
+      .join('/')
+    return byPath.has(path) ? path : undefined
+  }
 }
 
 /**
@@ -262,7 +322,7 @@ function guardKinds({ ts, files, names, parse }) {
   return kinds
 }
 
-function makeReader({ ts, names, kinds, parse, files }) {
+function makeReader({ ts, names, kinds, parse, files, fileOf }) {
   const levels = [
     ...names.testGuards.map((name) => [name, 'testGuards']),
     ...names.guards.map((name) => [name, 'guard']),
@@ -297,49 +357,63 @@ function makeReader({ ts, names, kinds, parse, files }) {
       return node.name.text
   }
 
-  /**
-   * The app's file an import names. An alias (`#/`, `@/`) is not looked up: the one
-   * file whose path ends the same way is meant, and two such files are not followed.
-   */
-  const fileOf = (from, importer) => {
-    if (!/^(\.{1,2}|[#@~])\//.test(from)) return
-    const rest = from.replace(/^((\.{1,2}|[#@~])\/)+/, '')
-    const path = from.startsWith('.')
-      ? posix.join(posix.dirname(importer), from)
-      : undefined
-    const bare = (file) => file.replace(SOURCE, '')
-    const wanted = (file, end) =>
-      path === undefined
-        ? file.endsWith(`/${bare(end)}`)
-        : file === bare(posix.join(path, end.slice(rest.length)))
-    const found = files.filter(({ path: file }) =>
-      [rest, `${rest}/index`].some((end) => wanted(bare(file), end)),
-    )
-    return found.length === 1 ? found[0].path : undefined
+  /** Where a module declares what it exports as `name`, through any re-export. */
+  const exported = (path, name, seen = new Set()) => {
+    if (!path || seen.has(`${path}#${name}`)) return
+    seen.add(`${path}#${name}`)
+    const source = parse(path)
+    const listed = source.exports.get(name)
+    if (listed?.from)
+      return exported(fileOf(listed.from, path), listed.name, seen)
+    const local = listed?.name ?? name
+    if (source.own.has(local)) return { source, name: local }
+    const imported = listed && source.imports.get(local)
+    if (imported)
+      return exported(fileOf(imported.from, path), imported.name, seen)
+    for (const from of source.stars) {
+      const found = exported(fileOf(from, path), name, seen)
+      if (found) return found
+    }
+  }
+
+  /** Where the app declares what a name stands for, or undefined. */
+  const trace = (node, source) => {
+    const seen = new Set()
+    for (;;) {
+      let found
+      if (ts.isIdentifier(node)) {
+        const imported = source.imports.get(node.text)
+        if (source.own.has(node.text)) found = { source, name: node.text }
+        else if (imported)
+          found = exported(fileOf(imported.from, source.path), imported.name)
+      } else if (
+        ts.isPropertyAccessExpression(node) &&
+        ts.isIdentifier(node.expression)
+      ) {
+        const imported = source.imports.get(node.expression.text)
+        if (imported?.name === '*')
+          found = exported(fileOf(imported.from, source.path), node.name.text)
+      }
+      if (!found) return
+      const key = `${found.source.path}#${found.name}`
+      const declared = unwrap(found.source.own.get(found.name))
+      // `const start = authed` is another name for the same thing.
+      if (!declared || !ts.isIdentifier(declared) || seen.has(key))
+        return { ...found, key, declared }
+      seen.add(key)
+      if (!trace(declared, found.source)) return { ...found, key, declared }
+      node = declared
+      source = found.source
+    }
   }
 
   /** What `node` stands for, and the file that says so. The node itself if unknown. */
   const resolve = (node, source) => {
-    const seen = new Set()
     node = unwrap(node)
-    while (node && ts.isIdentifier(node)) {
-      const key = `${source.path}#${node.text}`
-      if (seen.has(key)) break
-      seen.add(key)
-      const imported = source.imports.get(node.text)
-      if (source.own.has(node.text)) {
-        const declared = source.own.get(node.text)
-        if (!declared) break
-        node = unwrap(declared)
-      } else if (imported) {
-        const path = fileOf(imported.from, source.path)
-        const declared = path && parse(path).own.get(imported.name)
-        if (!declared) break
-        source = parse(path)
-        node = unwrap(declared)
-      } else break
-    }
-    return { node, source }
+    const found = trace(node, source)
+    return found?.declared
+      ? { node: found.declared, source: found.source }
+      : { node, source }
   }
 
   /** The strongest guard among `found`, with the near misses as the reason. */
@@ -428,7 +502,11 @@ function makeReader({ ts, names, kinds, parse, files }) {
       )
         return { calls, end: node }
       node = access.parent
-      calls.push({ method: access.name.text, args: node.arguments })
+      calls.push({
+        method: access.name.text,
+        args: node.arguments,
+        call: node,
+      })
     }
   }
 
@@ -446,21 +524,15 @@ function makeReader({ ts, names, kinds, parse, files }) {
         topLevel: source.own.has(up.name.text),
       }
     if (ts.isPropertyAssignment(up)) return { name: up.name.getText() }
-    if (ts.isExportAssignment(up)) return { name: 'default' }
+    if (ts.isExportAssignment(up)) return { name: 'default', topLevel: true }
     return {}
   }
 
   /** Every server function of a file, and every builder of one. */
   const serverFns = ({ source, builders }) => {
     const found = []
-    const builderOf = (node) => {
-      if (!ts.isIdentifier(node)) return
-      if (source.own.has(node.text))
-        return builders.get(`${source.path}#${node.text}`)
-      const imported = source.imports.get(node.text)
-      const path = imported && fileOf(imported.from, source.path)
-      return path && builders.get(`${path}#${imported.name}`)
-    }
+    const builderOf = (node) => builders.get(trace(node, source)?.key)
+    const read = new Set()
     const visit = (node) => {
       ts.forEachChild(node, visit)
       const isName =
@@ -479,7 +551,9 @@ function makeReader({ ts, names, kinds, parse, files }) {
       // `authed()` and `authed` both start from the builder.
       const { calls, end } = chainFrom(called ? node.parent : node)
       const { name = '(unnamed)', topLevel } = nameOf(end, source)
-      const finished = calls.some(({ method }) => method === 'handler')
+      const handler = calls.find(({ method }) => method === 'handler')
+      const finished = Boolean(handler)
+      if (handler) read.add(handler.call)
       const builder = !finished && (calls.length > 0 || called) && topLevel
       if (!finished && !builder) {
         // An import of a builder that is only passed on declares no edge.
@@ -510,6 +584,35 @@ function makeReader({ ts, names, kinds, parse, files }) {
       )
     }
     visit(source.node)
+
+    // A chain that ends in .handler(…) and starts from a name nobody could trace may
+    // be a server function. Start publishes only one that a variable holds, so
+    // `return auth.handler(request)` is something else.
+    const visitUntraced = (node) => {
+      ts.forEachChild(node, visitUntraced)
+      if (
+        !ts.isCallExpression(node) ||
+        !ts.isPropertyAccessExpression(node.expression) ||
+        node.expression.name.text !== 'handler' ||
+        read.has(node)
+      )
+        return
+      const { name, topLevel } = nameOf(chainFrom(node).end, source)
+      const takesFunction = node.arguments.some((arg) =>
+        ts.isFunctionLike(unwrap(arg)),
+      )
+      if (topLevel === undefined && !takesFunction) return
+      found.push(
+        edge({
+          node,
+          source,
+          name: name ?? '(unnamed)',
+          serverFn: true,
+          why: 'it ends in .handler(…), and what it starts from cannot be traced to createServerFn',
+        }),
+      )
+    }
+    visitUntraced(source.node)
     return found
   }
 

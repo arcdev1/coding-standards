@@ -482,7 +482,11 @@ test('the runner holds it to a baseline that unrelated edits leave valid', () =>
   const app = makeApp({
     files: {
       '.standards.json': {
-        checks: { 'ci-workflows': {}, 'postgres-schema': { off: 'none' } },
+        checks: {
+          'ci-workflows': {},
+          'import-loops': { off: 'none' },
+          'postgres-schema': { off: 'none' },
+        },
       },
       [CI]: workflow({ job: 'runs-on: ubuntu-latest' }),
     },

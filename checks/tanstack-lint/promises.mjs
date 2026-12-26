@@ -54,7 +54,10 @@ const SAFE_NAMES = new Set(SAFE_CALLS.flatMap(({ name }) => name))
 
 /** True for `() => navigate(…)`: no-misused-promises has no list of safe calls. */
 function returnsSafeCall(node, { sourceCode }) {
-  const call = node?.type === 'ArrowFunctionExpression' && node.body
+  // In JSX the finding is on the braces around the handler.
+  const handler =
+    node?.type === 'JSXExpressionContainer' ? node.expression : node
+  const call = handler?.type === 'ArrowFunctionExpression' && handler.body
   if (call?.type !== 'CallExpression') return false
   const type = sourceCode.parserServices.getTypeAtLocation(call.callee)
   return SAFE_NAMES.has((type.aliasSymbol ?? type.symbol)?.name)

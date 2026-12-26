@@ -119,7 +119,7 @@ test('the build copies the shared file into a check that lists it, and refuses a
     join(dir, 'scripts/shared/git-ignored.mjs'),
     'utf8',
   )
-  const manifest = join(dir, 'checks/migrations/check.json')
+  const manifest = join(dir, 'checks/postgres-schema/check.json')
   const check = JSON.parse(readFileSync(manifest, 'utf8'))
   check.files.push('git-ignored.mjs')
   writeFileSync(manifest, JSON.stringify(check))
@@ -128,15 +128,15 @@ test('the build copies the shared file into a check that lists it, and refuses a
   assert.equal(before.code, 1)
   assert.match(
     before.out,
-    /checks\/migrations\/check\.json lists .*git-ignored/,
+    /checks\/postgres-schema\/check\.json lists .*git-ignored/,
   )
   assert.equal(build().code, 0)
-  const copy = join(dir, 'checks/migrations/git-ignored.mjs')
+  const copy = join(dir, 'checks/postgres-schema/git-ignored.mjs')
   assert.equal(readFileSync(copy, 'utf8'), shared)
   assert.equal(build('--check').code, 0)
 
   writeFileSync(copy, `${shared}// mine\n`)
   const { code, out } = build('--check')
   assert.equal(code, 1)
-  assert.match(out, /checks\/migrations\/git-ignored\.mjs.*stale/)
+  assert.match(out, /checks\/postgres-schema\/git-ignored\.mjs.*stale/)
 })

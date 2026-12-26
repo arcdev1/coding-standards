@@ -1,7 +1,15 @@
 // The CI workflow check: for each rule, workflows it must refuse and near misses it must
 // accept, then the ways it refuses to judge.
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, rmSync, symlinkSync } from 'node:fs'
+import { execFileSync, spawn } from 'node:child_process'
+import {
+  chmodSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+} from 'node:fs'
+import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
@@ -29,12 +37,16 @@ function repo(files) {
   return dir
 }
 
-/** The findings of these files, as "rule thing" with the file left out. */
-const found = (files) =>
-  run({ app: repo(files) }).findings.map(
+/** The findings of exactly these files, as "rule thing" with the file left out. */
+const foundIn = (files, owner) =>
+  run({ app: repo(files), owner }).findings.map(
     ({ rule, at }) =>
       `${rule.replace('standards/', '')} ${at.slice(at.indexOf('#') + 1)}`,
   )
+
+/** The same, beside a workflow that gives each pull request its gate. */
+const found = (files, owner) =>
+  foundIn({ '.github/workflows/gate.yml': workflow(), ...files }, owner)
 
 const GOOD = {
   on: 'pull_request:',
@@ -44,26 +56,32 @@ concurrency:
   group: ci-\${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true`,
   job: 'runs-on: ubuntu-24.04',
-  steps: `- uses: actions/checkout@${SHA} # v7.0.1`,
+  limit: 'timeout-minutes: 5',
+  steps: `- uses: actions/checkout@${SHA} # v7.0.1
+- run: gitleaks git --redact`,
+  jobs: '',
 }
 
 const indent = (text, by) => text.replace(/^(?=.)/gm, ' '.repeat(by))
 
 /** A workflow that keeps every rule, with the parts given replaced. */
 function workflow(parts = {}) {
-  const { on, top, job, steps } = { ...GOOD, ...parts }
+  const { on, top, job, limit, steps, jobs } = { ...GOOD, ...parts }
   return `on:
 ${indent(on, 2)}
 ${top}
 jobs:
   build:
 ${indent(job, 4)}
+${indent(limit, 4)}
     steps:
 ${indent(steps, 6)}
+${indent(jobs, 2)}
 `
 }
 
-const inCi = (parts) => found({ [CI]: workflow(parts) })
+const inCi = ({ files, owner, ...parts }) =>
+  found({ [CI]: workflow(parts), ...files }, owner)
 
 const accepts = (name, cases) =>
   test(`accepts ${name}`, () => {
@@ -415,6 +433,704 @@ accepts('a pull request whose old run is cancelled', [
   { on: 'pull_request:\n  types: [closed]', top: cancel('') },
 ])
 
+// ---- ci-tool-range ----
+
+refuses('a Node or pnpm version that can change by itself', [
+  [{ steps: node("'>=20'") }, 'ci-tool-range Node >=20'],
+  [{ steps: node("'*'") }, 'ci-tool-range Node *'],
+  [
+    {
+      job: matrix("node: ['^22']", 'ubuntu-24.04'),
+      steps: node('${{ matrix.node }}'),
+    },
+    'ci-tool-range Node ^22',
+  ],
+  [{ steps: pnpm("'>=10'") }, 'ci-tool-range pnpm >=10'],
+  [{ steps: '- run: npm install -g pnpm' }, 'ci-tool-range pnpm latest'],
+  [{ steps: "- run: npm i -g 'pnpm@>=10'" }, 'ci-tool-range pnpm >=10'],
+  [
+    { steps: '- run: curl -fsSL https://get.pnpm.io/install.sh | sh -' },
+    'ci-tool-range pnpm latest',
+  ],
+])
+
+accepts('an install that names pnpm for another reason', [
+  { steps: '- run: npm i -g "pnpm@$(node -p version)"' },
+  { steps: '- run: pnpm install --frozen-lockfile' },
+  { steps: '- run: |\n    # npm i -g pnpm\n    corepack enable pnpm' },
+])
+
+// ---- ci-image-version ----
+
+const service = (image) => `${GOOD.job}\nservices:\n  db:\n    image: ${image}`
+
+refuses('an image that can change by itself', [
+  [{ job: service('postgres:latest') }, 'ci-image-version postgres:latest'],
+  [{ job: service('postgres') }, 'ci-image-version postgres'],
+  [
+    { job: service('localhost:5000/postgres') },
+    'ci-image-version localhost:5000/postgres',
+  ],
+  [{ job: `${GOOD.job}\ncontainer: node` }, 'ci-image-version node'],
+  [
+    { job: `${GOOD.job}\ncontainer: { image: "node:latest" }` },
+    'ci-image-version node:latest',
+  ],
+  [
+    { steps: '- run: docker run --rm alpine:latest true' },
+    'ci-image-version alpine:latest',
+  ],
+])
+
+accepts('an image with a version', [
+  { job: service('postgres:18') },
+  { job: service(`postgres@sha256:${'a'.repeat(64)}`) },
+  { job: service('${{ vars.IMAGE }}') },
+  { job: `${GOOD.job}\ncontainer: node:22-slim` },
+  // The workflow builds this one itself.
+  { steps: '- run: docker build -t app:latest .' },
+  { steps: '- run: docker run -p 5432:5432 -v a:/b postgres:18' },
+])
+
+// ---- ci-job-permissions ----
+
+refuses('a job that asks for every permission', [
+  [{ job: `permissions: write-all\n${GOOD.job}` }, 'ci-job-permissions build'],
+  [
+    { top: top(''), job: `permissions: write-all\n${GOOD.job}` },
+    'ci-job-permissions build',
+  ],
+])
+
+// ---- ci-secret-detour ----
+
+const after = (names) =>
+  `workflow_run:\n  workflows: [${names}]\n  types: [completed]`
+const named = (name, on) => ({
+  '.github/workflows/first.yml': `name: ${name}\n${workflow({ on })}`,
+})
+
+refuses('a secret that a pull request reaches by a detour', [
+  [
+    {
+      on: after('CI'),
+      steps: reads('${{ secrets.A }}'),
+      files: named('CI', 'pull_request:'),
+    },
+    'ci-secret-detour secrets.A',
+  ],
+  // Nothing here has that name.
+  [
+    { on: after('Elsewhere'), steps: reads('${{ secrets.A }}') },
+    'ci-secret-detour secrets.A',
+  ],
+  [
+    { on: 'pull_request_review:', steps: reads('${{ secrets.A }}') },
+    'ci-secret-detour secrets.A',
+  ],
+])
+
+accepts('a secret after a workflow that no pull request starts', [
+  {
+    on: after('Release'),
+    steps: reads('${{ secrets.A }}'),
+    files: named('Release', 'push:'),
+  },
+  { on: after('Elsewhere') },
+])
+
+// ---- ci-timeout ----
+
+refuses('a job with no time limit', [
+  [{ limit: '' }, 'ci-timeout build'],
+  [{ limit: 'timeout-minutes: 360' }, 'ci-timeout build'],
+  [{ on: 'push:', limit: '' }, 'ci-timeout build'],
+])
+
+accepts('a time limit', [
+  { limit: 'timeout-minutes: 180' },
+  { limit: 'timeout-minutes: ${{ matrix.minutes }}' },
+])
+
+// ---- ci-gate-step and ci-secret-scan ----
+
+const SCRIPTS = {
+  check: 'prettier --check .',
+  lint: 'eslint',
+  typecheck: 'tsc --noEmit',
+  test: 'vitest run',
+  'test:coverage': 'vitest run --coverage',
+  'test:e2e': 'playwright test',
+  'standards:check': 'node scripts/standards-sync.mjs --check',
+  verify:
+    'pnpm check && pnpm lint && pnpm typecheck && pnpm test && pnpm standards:check',
+}
+const SCAN = '- run: gitleaks git --redact'
+const steps = (...lines) => [SCAN, ...lines].join('\n')
+const GATE = Object.fromEntries(
+  ['check', 'lint', 'typecheck', 'test', 'standards:check'].map((name) => [
+    name,
+    `- run: pnpm ${name}`,
+  ]),
+)
+/** The gate's steps, with those given in place of their own. */
+const gateSteps = (parts = {}) =>
+  steps(...Object.values({ ...GATE, ...parts }).filter(Boolean))
+
+/** The findings of an app whose only workflow is this one. */
+const gated = ({ files, scripts = SCRIPTS, ...parts }) =>
+  foundIn({
+    [CI]: workflow({ steps: gateSteps(), ...parts }),
+    'package.json': { scripts },
+    ...files,
+  })
+
+test('a gate that runs passes, in each way to write it', () => {
+  for (const parts of [
+    {},
+    { steps: steps('- run: pnpm verify') },
+    { steps: gateSteps({ test: '- run: pnpm test:coverage' }) },
+    { steps: gateSteps({ lint: '- run: pnpm exec eslint .' }) },
+    { steps: gateSteps({ lint: '- run: pnpm -C app --silent run lint' }) },
+    { steps: gateSteps({ lint: '- run: node --run lint' }) },
+    {
+      steps: gateSteps({
+        lint: '- run: |\n    set -o pipefail\n    pnpm lint | tee log',
+      }),
+    },
+    { steps: gateSteps({ lint: '- shell: bash\n  run: pnpm lint | tee log' }) },
+    // Runs after a failure too, which is how the push lane shows every failure at once.
+    {
+      steps: gateSteps({
+        lint: "- if: ${{ !cancelled() && steps.a.outcome == 'success' }}\n  run: pnpm lint",
+      }),
+    },
+    {
+      steps: gateSteps({
+        lint: '- run: bash -c "pnpm lint > log 2>&1; echo \\$? > status" &',
+      }),
+    },
+    // One good run is enough.
+    {
+      steps: `${gateSteps()}\n- run: pnpm lint\n  continue-on-error: true`,
+    },
+    { scripts: {}, steps: SCAN },
+    { files: { 'package.json': {} }, steps: SCAN },
+    {
+      steps: steps('- run: ci/gate.sh'),
+      files: { 'ci/gate.sh': '#!/bin/sh\npnpm verify\n' },
+    },
+    {
+      steps: steps('- uses: ./.github/actions/gate'),
+      files: {
+        '.github/actions/gate/action.yml': `runs:\n  using: composite\n  steps:\n    - run: pnpm verify\n      shell: bash\n`,
+      },
+    },
+  ])
+    assert.deepEqual(gated(parts), [], JSON.stringify(parts))
+})
+
+test('a workflow that the pull request’s own calls holds the gate', () => {
+  assert.deepEqual(
+    foundIn({
+      [CI]: workflow().replace(
+        / {4}runs-on[^]*/,
+        '    uses: ./.github/workflows/gate.yml\n',
+      ),
+      '.github/workflows/gate.yml': workflow({
+        on: 'workflow_call:',
+        steps: gateSteps(),
+      }),
+      'package.json': { scripts: SCRIPTS },
+    }),
+    [],
+  )
+})
+
+test('a gate step that is gone, or cannot fail the run, is refused', () => {
+  const missing = 'ci-gate-step lint'
+  const idle = 'ci-gate-step lint cannot fail'
+  for (const [lint, expected] of [
+    ['', missing],
+    ['- run: echo "pnpm lint"', missing],
+    ['- run: |\n    # pnpm lint\n    true', missing],
+    ['- run: pnpm test:e2e', missing],
+    ['- run: pnpm lint\n  continue-on-error: true', idle],
+    ['- run: pnpm lint\n  continue-on-error: ${{ matrix.free }}', idle],
+    ['- run: pnpm lint\n  if: false', idle],
+    ['- run: pnpm lint\n  if: ${{ false }}', idle],
+    ['- run: pnpm lint\n  if: success() && false', idle],
+    ["- run: pnpm lint\n  if: github.event_name == 'push'", idle],
+    ["- run: pnpm lint\n  if: github.event_name != 'pull_request'", idle],
+    ['- run: pnpm lint || true', idle],
+    ['- run: pnpm lint || echo failed', idle],
+    ['- run: pnpm lint; true', idle],
+    ['- run: pnpm lint | tee log', idle],
+    ['- run: bash ci/lint.sh || exit 0', idle],
+  ])
+    assert.deepEqual(
+      gated({
+        steps: gateSteps({ lint }),
+        files: { 'ci/lint.sh': 'pnpm lint\n' },
+      }),
+      [expected],
+      lint,
+    )
+  const whole = (name) => [
+    ...Object.keys(GATE).map((gate) => `ci-gate-step ${gate} ${name}`),
+    `ci-secret-scan secret scan ${name}`,
+  ]
+  for (const job of ['if: false', 'continue-on-error: true'])
+    assert.deepEqual(
+      gated({ job: `${job}\n${GOOD.job}` }),
+      whole('cannot fail'),
+      job,
+    )
+})
+
+test('a gate that no commit of a pull request starts is refused', () => {
+  const NONE = 'ci-gate-step pull_request'
+  assert.deepEqual(gated({ on: 'push:' }), [NONE])
+  assert.deepEqual(gated({ on: 'pull_request:\n  types: [closed]' }), [NONE])
+  assert.deepEqual(gated({ on: 'pull_request:\n  paths: [src/**]' }), [
+    'ci-path-filter pull_request.paths',
+    NONE,
+  ])
+})
+
+test('a pull request with no secret scan is refused', () => {
+  const scan = (step) =>
+    foundIn({ [CI]: workflow({ steps: step }), 'ci/scan.sh': 'gitleaks dir .' })
+  const NONE = 'ci-secret-scan secret scan'
+  for (const [step, ...expected] of [
+    ['- run: \'"$RUNNER_TEMP/gitleaks" git --no-banner --redact\''],
+    ['- run: |\n    gitleaks \\\n      --redact git'],
+    ["- run: ./ci/scan.sh\n  if: github.event_name == 'pull_request'"],
+    [`- uses: gitleaks/gitleaks-action@${SHA}`],
+    ['- run: trufflehog git file://. --fail'],
+    ['- run: echo ok', NONE],
+    ['- run: gitleaks version', NONE],
+    ['- run: gitleaks git --exit-code 0', `${NONE} cannot fail`],
+    ['- run: gitleaks git || true', `${NONE} cannot fail`],
+    [
+      "- run: ci/scan.sh\n  if: github.event_name == 'push'",
+      `${NONE} cannot fail`,
+    ],
+  ])
+    assert.deepEqual(scan(step), expected, step)
+})
+
+// ---- ci-smoke-check ----
+
+const deploy = (...last) => ({
+  on: 'push:\n  branches: [prod]',
+  steps: ['- run: ci/deploy.sh', ...last].join('\n'),
+  files: { 'ci/deploy.sh': 'set -eu\naws s3 sync dist "s3://$BUCKET"\n' },
+})
+
+refuses('a deploy that no smoke check ends', [
+  [deploy(), 'ci-smoke-check build'],
+  [deploy('- run: curl -f https://x.example'), 'ci-smoke-check build'],
+  [
+    deploy('- name: Smoke check\n  run: ci/smoke.sh', '- run: echo done'),
+    'ci-smoke-check build',
+  ],
+  [
+    deploy(
+      '- name: Smoke check\n  run: ci/smoke.sh\n  continue-on-error: true',
+    ),
+    'ci-smoke-check build',
+  ],
+  [
+    deploy('- name: Smoke check\n  run: ci/smoke.sh || true'),
+    'ci-smoke-check build',
+  ],
+  [
+    deploy('- name: Smoke check\n  if: false\n  run: ci/smoke.sh'),
+    'ci-smoke-check build',
+  ],
+  [
+    { on: 'push:', job: `environment: prod\n${GOOD.job}` },
+    'ci-smoke-check build',
+  ],
+  [
+    { on: 'push:', steps: `- uses: azure/webapps-deploy@${SHA}` },
+    'ci-smoke-check build',
+  ],
+])
+
+accepts('a deploy that a smoke check ends, and a job that deploys nothing', [
+  deploy('- name: Smoke check\n  run: ci/smoke.sh'),
+  deploy(
+    '- name: Smoke check\n  run: |\n    for i in 1 2 3; do\n      code=$(curl -s https://x.example || true)\n    done\n    test "$code" = 200',
+  ),
+  { on: 'push:', steps: '- run: wrangler deploy --dry-run' },
+  { on: 'push:', steps: '- name: Deploy build (dry run)\n  run: pnpm build' },
+])
+
+test('a deploy job of an Azure pipeline ends in a smoke check too', () => {
+  const pipeline = (last, job = 'deployment') => `pr: none
+jobs:
+  - \${{ if eq(variables['Build.SourceBranch'], 'refs/heads/prod') }}:
+      - ${job}: ship
+        environment: prod
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+${indent(last, 16)}
+  - \${{ if ne(variables['Build.SourceBranch'], 'refs/heads/prod') }}:
+      - job: dry_run
+        steps:
+          - bash: echo
+`
+  const inPipeline = (text, file = 'infra/azure-pipelines.yml') =>
+    found({ [file]: text })
+  const REFUSED_SHIP = ['ci-smoke-check ship']
+  const smoke = '- bash: ci/smoke.sh\n  displayName: Smoke check'
+  assert.deepEqual(inPipeline(pipeline(smoke)), [])
+  assert.deepEqual(
+    inPipeline(pipeline(`- \${{ if true }}:\n${indent(smoke, 4)}`)),
+    [],
+  )
+  for (const last of [
+    '- bash: echo',
+    '- bash: ci/smoke.sh\n  displayName: Test the page',
+    `${smoke}\n  continueOnError: true`,
+    '- template: steps.yml',
+  ])
+    assert.deepEqual(inPipeline(pipeline(last)), REFUSED_SHIP, last)
+  // An ordinary job does not say whether it deploys.
+  assert.deepEqual(inPipeline(pipeline('- bash: echo', 'job')), [])
+  // Not a pipeline, and not a file of the app.
+  for (const file of ['infra/other.yml', 'node_modules/a/azure-pipelines.yml'])
+    assert.deepEqual(inPipeline(pipeline('- bash: echo'), file), [])
+  assert.throws(() => inPipeline('jobs: ['), /azure-pipelines\.yml:\d+ is not/)
+})
+
+test('a pipeline that git ignores is not read', () => {
+  const app = repo({
+    [CI]: workflow(),
+    '.gitignore': 'out/\n',
+    'out/azure-pipelines.yml': 'jobs:\n  - deployment: ship\n',
+  })
+  rmSync(join(app, '.git'), { recursive: true })
+  execFileSync('git', ['init', '-q'], { cwd: app })
+  assert.deepEqual(run({ app }).findings, [])
+})
+
+// ---- ci-ready-mark, the check ----
+
+const MARK = `- id: mark
+  run: node standards/ci-workflows/ready-mark.mjs
+  env: { GITHUB_TOKEN: "\${{ github.token }}" }`
+const PICK = `- id: pick
+  run: scripts/pick.sh
+  env: { READY: "\${{ steps.mark.outputs.ready }}" }`
+const PAYLOAD =
+  "contains(github.event.pull_request.labels.*.name, 'ready-to-merge')"
+const BY_FULL =
+  "\${{ needs.build.outputs.full == 'true' && 'ci-ok' || 'push-ok' }}"
+const RESULT = 'env: { BUILD: "\${{ needs.build.result }}" }'
+
+/** A workflow whose first job reads the mark and whose last job is named by it. */
+const marked = ({
+  name = BY_FULL,
+  last = 'if: always()',
+  result = RESULT,
+  ...parts
+} = {}) => ({
+  on: 'pull_request:\n  types: [opened, synchronize, labeled]',
+  job: `permissions: { contents: read, pull-requests: write }
+outputs: { full: "\${{ steps.pick.outputs.full }}" }
+${GOOD.job}`,
+  steps: `${MARK}\n${PICK}`,
+  jobs: `ci-ok:
+  name: ${JSON.stringify(name)}
+  needs: build
+  ${last}
+  runs-on: ubuntu-24.04
+  timeout-minutes: 5
+  steps:
+    - run: x
+      ${result}`,
+  owner: 7,
+  ...parts,
+})
+
+accepts('a ready mark that its step guards', [
+  marked(),
+  marked({ steps: `${MARK.replace('standards/', 'app/standards/')}\n${PICK}` }),
+  // Named by an output alone. With none, no job can be called ci-ok.
+  marked({
+    name: "\${{ needs.build.outputs.full || 'no-lane' }}",
+    last: "if: needs.build.outputs.full != ''",
+    result: '',
+  }),
+  marked({ result: 'env: { ALL: "\${{ toJSON(needs) }}" }' }),
+  // The group only decides which run is cancelled.
+  marked({
+    top: cancel(
+      `\n  group: "ci-\${{ github.ref }}-\${{ ${PAYLOAD} }}"\n  cancel-in-progress: true`,
+    ),
+  }),
+  // No label starts this one.
+  { on: 'pull_request:' },
+])
+
+const UNMARKED = 'ci-ready-mark ready mark name'
+refuses('a ready mark that nothing guards, or not all the way', [
+  [marked({ steps: '- run: x' }), 'ci-ready-mark ready mark'],
+  [
+    marked({ steps: `${MARK}\n  continue-on-error: true\n${PICK}` }),
+    'ci-ready-mark ready mark',
+  ],
+  [
+    marked({ steps: `${MARK}\n  if: false\n${PICK}` }),
+    'ci-ready-mark ready mark',
+  ],
+  [
+    marked({ steps: `${MARK.replace('.mjs', '.mjs || true')}\n${PICK}` }),
+    'ci-ready-mark ready mark',
+  ],
+  [
+    marked({ job: marked().job.replace(/^permissions.*\n/, '') }),
+    'ci-ready-mark ready mark permission',
+  ],
+  [
+    marked({ on: 'pull_request:\n  types: [labeled]' }),
+    'ci-ready-mark ready mark synchronize',
+  ],
+  [marked({ owner: undefined }), 'ci-ready-mark ready mark owner'],
+  // The label can be on without a mark for this run, whatever the event.
+  ...[PAYLOAD, `github.event.action != 'synchronize' && ${PAYLOAD}`].map(
+    (code) => [
+      marked({
+        steps: `${MARK}\n${PICK}\n- run: x\n  env: { ON: "\${{ ${code} }}" }`,
+      }),
+      'ci-ready-mark ready mark labels',
+    ],
+  ),
+  [
+    marked({ steps: `${MARK}\n${PICK}\n- run: x\n  if: ${PAYLOAD}` }),
+    'ci-ready-mark ready mark labels',
+  ],
+])
+
+refuses('a run that is not ready and can still pass as ci-ok', [
+  // The same name for every run, whether the job runs or is skipped.
+  [marked({ name: 'ci-ok' }), UNMARKED],
+  [
+    marked({ name: 'ci-ok', last: "if: needs.build.outputs.full == 'true'" }),
+    UNMARKED,
+  ],
+  // A name that does not follow from the mark, and no such name at all.
+  [marked({ name: "\${{ github.actor && 'ci-ok' || 'push-ok' }}" }), UNMARKED],
+  [
+    marked({
+      steps: `${MARK}\n${PICK.replace('steps.mark.outputs.ready', 'github.actor')}`,
+    }),
+    UNMARKED,
+  ],
+  [marked({ name: 'Gate' }), UNMARKED],
+  // The first job refused the mark, its outputs are empty, and the name reads ci-ok.
+  [marked({ result: '' }), UNMARKED],
+  [marked({ last: '' }), UNMARKED],
+  // It reads how another job ended, and that one is skipped.
+  [marked({ result: 'env: { E2E: "\${{ needs.e2e.result }}" }' }), UNMARKED],
+])
+
+// ---- ci-ready-mark, the step ----
+
+/** Runs the step against a host of its own, as a workflow would. */
+async function mark({ event, status = 200, api = '', owner, token = 't0ken' }) {
+  const calls = []
+  const server = createServer((request, response) => {
+    calls.push(
+      `${request.method} ${request.url} ${request.headers.authorization}`,
+    )
+    response.writeHead(status).end('{}')
+  })
+  await new Promise((done) => server.listen(0, '127.0.0.1', done))
+  const app = tempDir('mark')
+  const step = 'standards/ci-workflows/ready-mark.mjs'
+  write(app, {
+    [step]: readFileSync(
+      join(ROOT, 'checks/ci-workflows/ready-mark.mjs'),
+      'utf8',
+    ),
+    '.standards.json': { owner, checks: {} },
+    'event.json': event,
+    output: '',
+  })
+  const child = spawn(process.execPath, [join(app, step)], {
+    env: {
+      PATH: process.env.PATH,
+      GITHUB_EVENT_PATH: join(app, 'event.json'),
+      GITHUB_OUTPUT: join(app, 'output'),
+      GITHUB_REPOSITORY: 'o/r',
+      GITHUB_API_URL: `http://127.0.0.1:${server.address().port}${api}`,
+      GITHUB_TOKEN: token,
+    },
+  })
+  let out = ''
+  for (const stream of [child.stdout, child.stderr])
+    stream.on('data', (text) => (out += text))
+  const code = await new Promise((done) => child.on('close', done))
+  server.close()
+  return {
+    code,
+    out,
+    calls,
+    ready: readFileSync(join(app, 'output'), 'utf8').trim(),
+  }
+}
+
+const READY = { id: 31, name: 'ready-to-merge' }
+const BUG = { id: 32, name: 'bug' }
+const AUTHOR = { id: 1 }
+const REVIEWER = { id: 2 }
+const pull = (event, { labels = [READY, BUG] } = {}) => ({
+  sender: REVIEWER,
+  pull_request: { number: 5, user: AUTHOR, labels },
+  ...event,
+})
+const REMOVED = 'DELETE /repos/o/r/issues/5/labels/ready-to-merge token t0ken'
+
+const GIVES = [
+  { action: 'labeled', label: READY },
+  { action: 'label_updated', changes: { added_labels: [READY] } },
+  // Gitea tells of two labels set at once in one event.
+  { action: 'label_updated', changes: { added_labels: [BUG, READY] } },
+]
+const COMMITS = ['synchronize', 'synchronized', 'reopened']
+const OTHERS = [
+  // The author sets two labels at once: this is the run of the second.
+  { action: 'labeled', label: BUG },
+  { action: 'label_updated', changes: { added_labels: [BUG] } },
+  { action: 'label_updated', changes: { removed_labels: [BUG] } },
+  { action: 'label_updated' },
+  { action: 'unlabeled', label: BUG },
+  { action: 'label_cleared' },
+  { action: 'opened' },
+  { action: 'ready_for_review' },
+  { action: 'converted_to_draft' },
+  { action: 'edited' },
+  { action: 'assigned' },
+  { action: 'review_requested' },
+  { action: 'auto_merge_enabled' },
+  { action: 'something_new' },
+  {},
+]
+
+for (const event of GIVES)
+  test(`the mark counts from a reviewer and not from the author: ${JSON.stringify(event)}`, async () => {
+    const good = await mark({ event: pull(event) })
+    assert.deepEqual([good.code, good.calls, good.ready], [0, [], 'ready=true'])
+    const bad = await mark({ event: pull({ ...event, sender: AUTHOR }) })
+    assert.deepEqual(
+      [bad.code, bad.calls, bad.ready],
+      [1, [REMOVED], 'ready=false'],
+    )
+    assert.match(bad.out, /::error::The author .* Whoever reviews it marks it/)
+  })
+
+for (const event of OTHERS)
+  test(`a run that the mark did not start is not ready: ${JSON.stringify(event)}`, async () => {
+    // The owner too: trust does not make another event a mark.
+    for (const [sender, owner] of [
+      [AUTHOR, undefined],
+      [REVIEWER, undefined],
+      [AUTHOR, 1],
+    ]) {
+      const { code, out, calls, ready } = await mark({
+        event: pull({ ...event, sender }),
+        owner,
+      })
+      assert.deepEqual([code, calls, ready], [0, [], 'ready=false'])
+      assert.match(out, /started by something else.*off and sets it again/)
+    }
+  })
+
+for (const action of COMMITS)
+  test(`a new commit takes the mark off, whoever sends it: ${action}`, async () => {
+    for (const sender of [AUTHOR, REVIEWER]) {
+      const { code, calls, ready } = await mark({
+        event: pull({ action, sender }),
+        owner: 1,
+      })
+      assert.deepEqual([code, calls, ready], [0, [REMOVED], 'ready=false'])
+    }
+  })
+
+test('the owner’s own pull request rests on trust, and says so', async () => {
+  const event = pull({ action: 'labeled', label: READY, sender: AUTHOR })
+  const { code, out, calls, ready } = await mark({ event, owner: 1 })
+  assert.deepEqual([code, calls, ready], [0, [], 'ready=true'])
+  assert.match(out, /rests on trust/)
+  // Another account that marks its own is refused all the same.
+  assert.equal((await mark({ event, owner: 9 })).code, 1)
+})
+
+test('Gitea is asked by the number of the label, and a label that is gone is fine', async () => {
+  const event = pull({ action: 'synchronized' })
+  const { calls } = await mark({ event, api: '/api/v1' })
+  assert.deepEqual(calls, [
+    'DELETE /api/v1/repos/o/r/issues/5/labels/31 token t0ken',
+  ])
+  const gone = await mark({ event, status: 404 })
+  assert.deepEqual([gone.code, gone.ready], [0, 'ready=false'])
+})
+
+test('with no mark, or no pull request, nothing is ready', async () => {
+  for (const event of [
+    pull({ action: 'synchronize' }, { labels: [] }),
+    pull({ action: 'label_cleared' }, { labels: [BUG] }),
+    { schedule: '0 7 * * *' },
+  ]) {
+    const { code, calls, ready } = await mark({ event })
+    assert.deepEqual([code, calls, ready], [0, [], 'ready=false'])
+  }
+})
+
+test('a step that cannot do its work fails', async () => {
+  const event = pull({ action: 'synchronize' })
+  for (const [parts, expected] of [
+    [
+      { event, status: 403 },
+      /refused to take .* \(403\).*pull-requests: write/,
+    ],
+    [{ event, token: '' }, /has no token/],
+    [{ event: pull({ ...GIVES[0], sender: null }) }, /does not say who/],
+  ]) {
+    const { code, out, ready } = await mark(parts)
+    assert.deepEqual([code, ready], [1, 'ready=false'])
+    assert.match(out, expected)
+  }
+})
+
+// ---- the approval job ----
+
+test('the approval job is left out only while it equals the shipped file', () => {
+  const file = '.github/workflows/standards-approval.yml'
+  const shipped = 'app/standards/loosening/standards-approval.yml'
+  const text = workflow({ on: 'pull_request_target:' })
+  const judge = (files) =>
+    run({
+      app: join(repo({ [CI]: workflow(), 'app/x': '', ...files }), 'app'),
+    }).findings.map(({ rule }) => rule)
+  assert.deepEqual(judge({ [file]: text, [shipped]: text }), [])
+  const TARGET = ['standards/ci-pull-request-target']
+  assert.deepEqual(judge({ [file]: `${text}\n`, [shipped]: text }), TARGET)
+  assert.deepEqual(judge({ [file]: text }), TARGET)
+  // Its contents under another name are any other workflow.
+  assert.deepEqual(
+    judge({ '.github/workflows/other.yml': text, [shipped]: text }),
+    TARGET,
+  )
+})
+
 // ---- where it looks, and when it refuses to judge ----
 
 test('what a test run or a build leaves behind is not read', () => {
@@ -452,7 +1168,7 @@ test('a message names the file, the line, the rule and the fix', () => {
   const [message] = explain(findings)
   assert.match(
     message,
-    /^\.github\/workflows\/ci\.yml:12 standards\/ci-action-/,
+    /^\.github\/workflows\/ci\.yml:13 standards\/ci-action-/,
   )
   assert.match(message, /Use the full commit SHA/)
 })
@@ -518,14 +1234,17 @@ test('the runner holds it to a baseline that unrelated edits leave valid', () =>
   )
   write(app, {
     [CI]: `# A new comment\nname: CI\n${workflow({
-      job: 'timeout-minutes: 5\nruns-on: ubuntu-latest',
+      job: 'name: Build\nruns-on: ubuntu-latest',
     })}`,
   })
   passes(['--check'])
   write(app, {
-    [CI]: workflow({ job: 'runs-on: ubuntu-latest', steps: '- uses: a/b@v1' }),
+    [CI]: workflow({
+      job: 'runs-on: ubuntu-latest',
+      steps: `- uses: a/b@v1\n${GOOD.steps}`,
+    }),
   })
   const { code, out } = runner(app, ['--check'])
   assert.equal(code, 1)
-  assert.match(out, /ci\.yml:12 standards\/ci-action-pin: a\/b@v1/)
+  assert.match(out, /ci\.yml:13 standards\/ci-action-pin: a\/b@v1/)
 })

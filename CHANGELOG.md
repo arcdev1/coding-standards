@@ -65,6 +65,8 @@ Added:
   `repo-delete-throws`, `repo-error-code`, `sql-raw`, `source-file` and `ui-app-code`. The two promise
   rules need type information, which `@tanstack/eslint-config` gives. Without it, lint stops and says what
   to set.
+- `tanstack-lint` has three new rules for tests: `step-database-import`, `test-sleep` and
+  `test-elapsed-time`. Each has its own ID, so no adopted count rises.
 - `import-loops` refuses an import that points up the layers: `shared-home-import`, `repo-layer-import`
   and `slice-logic-import`. It has the settings `sharedHomes` and `compositionRoots`. It finds loops
   through `import.meta.glob`, a computed `import()`, and folders under `src/` named like a build

@@ -1550,7 +1550,7 @@ The mechanics of both checks are in
   - **Never race the clock.** A test never asserts that work took less than a fixed time
     and never sleeps to let time pass. It never relies on a burst of requests being fast
     enough to beat a refill or slow enough to span a window. It moves the clock, holds a
-    queue, or asserts order and counts.
+    queue, or asserts order and counts. A delay of 0 and a sleep on a test clock are fine.
   - **Move the clock.** A unit test may use the test runner's fake timers. A test that
     drives a built server moves the server's clock through a test-only entry point,
     built like a seeding endpoint ([§11.1](#111-end-to-end-coverage)). It trips a limit
@@ -1698,7 +1698,8 @@ path. The tagged set finishes in two minutes on one runner.
 - **A scenario that starts signed in reuses a saved session** where the runner supports
   one. It signs in through the interface only in the features that specify signing in.
 - **A `Then` step still asserts through the interface.** Seeding changes how a scenario
-  reaches its starting state. It does not change what the scenario must observe.
+  reaches its starting state. It does not change what the scenario must observe. Code in
+  `features/` never imports the database client, the schema or a data-access file.
 - **A seeding endpoint is test-only and proves it.**
   - Each one is behind one shared guard. The guard requires both a flag that no deployed
     environment sets and a database whose name is in the test family.

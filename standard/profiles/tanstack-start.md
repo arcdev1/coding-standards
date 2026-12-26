@@ -90,7 +90,8 @@ The sync copies these checks into `standards/`, beside this file:
 
 - **`tanstack-lint`** holds the lint rules this standard needs. They cover forms, the date and
   number wrappers, page waits, suppressions with no reason, `TODO` comments, exports and imports,
-  and the shape of the data-access module.
+  the shape of the data-access module, clock and environment reads in services, lost error causes,
+  mocked databases, session reads, and literal colors.
 - **`postgres-schema`** is a test that reads the migrated database. It checks the rules of
   [§7.1](#71-schema-and-data-modeling), [§7.3](#73-optimistic-locking) and
   [§7.5](#75-round-trips-and-connections).
@@ -163,10 +164,9 @@ Slices are under `src/`, one folder each. Inside a slice, the filename suffix na
 | `<slice>-fns.ts`        | The transport edge: server functions over the service ([§6](#6-server--client-boundary))         |
 | `<slice>-queries.ts`    | TanStack Query options over the server functions ([§0](#0-first-principle-idiomatic-stack-first)) |
 
-- **Put no `index.ts` in a slice folder.** Import the specific module instead
-  ([§6](#6-server--client-boundary)). A slice holds server-only modules (`-repo`, the service)
-  beside its one client-safe module (`-validators`). A barrel (an `index.ts` that re-exports them)
-  would pull server code into any client importer.
+- **Put no `index.ts` in a slice folder.** Import the specific module instead. A barrel (an `index.ts`
+  that re-exports the slice's modules) pulls its server-only ones into any client importer
+  ([§6](#6-server--client-boundary)).
 - **Give each aggregate one client-safe module, the `-validators.ts`.** It is what the browser may
   import from the slice. List the client-safe modules in a manifest the boundary test reads, so
   the test enforces the split.
@@ -353,7 +353,7 @@ pooler.
   - The one call is a guard function. It returns every fact the guard needs: session, second factor,
     account state, terms owed, role.
   - Read it through `queryClient.query(guardQueryOptions())` with a `staleTime` of a minute to a
-    few. Never use `ensureQueryData`, which is deprecated and returns invalidated data.
+    few. Never use `ensureQueryData`.
   - Keep only an answer that admits the person. The guard removes the query before it redirects.
     Sign-out and a tenant switch remove or invalidate it.
   - Pass the answer down through route context, so no component calls `authClient.useSession()`.
@@ -377,6 +377,10 @@ pooler.
 <!-- /slot -->
 
 <!-- slot: 8 -->
+`standards/service-clock` and `standards/service-random` fail a direct read of the clock or of
+`Math.random()` in service code. The clock module is `src/context/clock.ts`, or the one the
+`clockModules` setting names.
+
 The shared schema is Zod, with **no `.transform()`**. The one schema then works in both the
 server-function validator and the form's `validators`:
 

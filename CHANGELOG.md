@@ -16,7 +16,7 @@ code is held to the check. `standards:check` still fails between the sync and th
 ## 5.1.0 — 2026-12-26
 
 `standards:check` now enforces more of the standard. Five new checks read an app's imports, CI
-workflows, migrations, server edges, and configuration.
+workflows, migrations, server edges, and configuration, and the lint check gains 20 rules.
 
 Before you take this version, do these steps in one pull request. `standards:check` fails until they
 are done. The README has the details under "Take 5.1 in an app that has 5.0".
@@ -25,7 +25,9 @@ are done. The README has the details under "Take 5.1 in an app that has 5.0".
   checks, and fails with a message that says so.
 - Run `pnpm add -D dependency-cruiser@18.9.1 yaml@2.9.1`.
 - Write the settings in `.standards.json` before the first `--baseline`, because that run fixes each
-  rule's total. `permission-census` needs the names of your guards.
+  rule's total. `permission-census` needs the names of your guards. `tanstack-lint` needs
+  `clockModules` and `configModules` when your clock is not `src/context/clock.ts` or your
+  environment is read outside `src/config/`.
 - Set `fetch-depth: 0` on the checkout of the CI job that runs `standards:check`. `migrations` reads
   the git history.
 - Run `node scripts/standards-sync.mjs --baseline`, with the test database running.
@@ -51,6 +53,15 @@ Added:
   settings, file names, `components.json`, the root route's boundaries, CSRF, `DESIGN.md`, superseded
   ADRs, skipped scenarios, and the package manager. An app can turn off one of its rules with a
   reason.
+- `tanstack-lint` gains 20 rules. Section by section:
+  - §0, §1, §4, §5.2, §6: a second primitive foundation or a Result library, `../` into another slice,
+    a barrel in a slice, production code that imports test support, a function that returns a tuple,
+    and a database client or auth instance with no `server-only` marker
+  - §7.2, §7.5: a query outside a repository, a repository read that throws, a repository that imports
+    the permissions, `ensureQueryData`, and `useSession()`
+  - §8, §9: a direct read of the clock, `Math.random()`, `process.env` inside a function, an async
+    `.refine()`, a branch on an error's message, and a new `AppError` that drops the caught error
+  - §10.1, §11: a literal color, a mocked database, and unseeded randomness in a test
 - The runner has a `run` kind of check, which `standards:check` runs itself, so the app wires in
   nothing. A check can also be `required`: the runner then refuses to switch it off.
 
@@ -73,7 +84,8 @@ Rules whose meaning changes:
 Shortened, because a check now holds the detail and its message says what to correct:
 
 - Profile `tanstack-start` §0 (`components.json`), §2 (the scripts), §3 (the dot suffixes), §4 (how
-  to fix a loop), §8.1 (how to write the census), and §11.1 (`@pending`). Each rule is still stated,
+  to fix a loop, and barrels), §7.5 (`ensureQueryData`), §8.1 (how to write the census), and §11.1
+  (`@pending`). Each rule is still stated,
   because an app that turns a check off still follows it.
 
 ## 5.0.0 — 2026-12-25

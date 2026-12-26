@@ -199,7 +199,11 @@ Each `check.json` holds the full list. This example has every check that takes s
 ```json
 {
   "checks": {
-    "tanstack-lint": { "submitHelpers": ["submitForm"] },
+    "tanstack-lint": {
+      "submitHelpers": ["submitForm"],
+      "clockModules": ["src/lib/clock.ts"],
+      "configModules": ["src/lib/config.ts"]
+    },
     "postgres-schema": {
       "notOwned": [{ "tables": ["user"], "reason": "Better Auth generates it" }]
     },
@@ -224,6 +228,9 @@ Each `check.json` holds the full list. This example has every check that takes s
 }
 ```
 
+- **`tanstack-lint`** takes the clock from `src/context/clock.ts` and the environment from
+  `src/config/`. Set `clockModules` or `configModules` when yours are elsewhere. A list that names a
+  missing file stops the lint.
 - **`migrations`** needs `config` only when the Drizzle config is not `drizzle.config.ts` beside
   `.standards.json`, and `base` only when the trunk is not `main`.
 - **`permission-census`** needs `guards` or `signedIn`. Under `signedIn`, list only middleware that

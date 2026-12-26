@@ -328,6 +328,19 @@ test('a merged migration that was removed is reported, and a branch that is behi
   assert.deepEqual(found(app), [`${CHANGED} drizzle/0002_third.sql`])
 })
 
+test('a migration removed in one merge and added again has to be the first one', () => {
+  const { repo, app } = makeApp()
+  const file = join(app, 'drizzle/0001_second.sql')
+  const original = readFileSync(file, 'utf8')
+  rmSync(file)
+  commitAll(repo)
+  writeFileSync(file, `${original}\n-- edited`)
+  commitAll(repo)
+  assert.deepEqual(found(app), [`${CHANGED} drizzle/0001_second.sql`])
+  writeFileSync(file, original)
+  assert.deepEqual(found(app), [])
+})
+
 test('a checkout without the full history, or the base branch, is not judged', () => {
   const { repo, app } = makeApp()
   write(app, { 'note.txt': 'a second commit\n' })

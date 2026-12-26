@@ -1,6 +1,12 @@
 // Checks the Drizzle migrations of an app against §7.4 of the standard. It opens no
 // database, makes no network call, reads no .env file and writes only to a temporary
 // folder: the Drizzle config is read as text, and `drizzle-kit generate` runs on a copy.
+//
+// Two things it cannot see:
+// - Moving the whole migrations folder starts its history anew, so an edit made in the
+//   same commit as the move is not reported.
+// - A snapshot edited by hand to match the schema hides drift, because no database runs
+//   the SQL to compare the two.
 import { execFileSync, spawnSync } from 'node:child_process'
 import {
   copyFileSync,
@@ -506,7 +512,8 @@ function changedFindings({ cwd, out, base, place }) {
       posix.dirname(path) !== posix.normalize(slashes(out)).replace(/\/$/, '')
     )
       continue
-    arrived.set(file, { path, commit, hash })
+    // Removed and added again, it still has to match what databases ran the first time.
+    if (!arrived.has(file)) arrived.set(file, { path, commit, hash })
   }
 
   const here = [...arrived].filter(([, { path }]) =>

@@ -139,18 +139,13 @@ function rootScripts({ app, others }) {
   )
 }
 
-/**
- * Whether git ignores the whole package in `folder`: its package.json and every script
- * in it, outside the other packages.
- */
-function isIgnoredPackage({ app, folder, others, ignores }) {
-  const skip = others
-    .filter((other) => other.startsWith(`${folder}/`))
-    .map((other) => posix.relative(folder, other))
-  return [
-    'package.json',
-    ...filesIn({ app: join(app, folder), wanted: SCRIPT, skip }),
-  ].every((file) => ignores(posix.join(folder, file)))
+/** Whether git ignores every script in `folder`, outside the other packages. */
+function ignoresScripts({ app, folder, others, ignores }) {
+  return filesIn({
+    app: join(app, folder),
+    wanted: SCRIPT,
+    skip: others.map((other) => posix.relative(folder, other)),
+  }).every((file) => ignores(posix.join(folder, file)))
 }
 
 /**
@@ -194,8 +189,10 @@ function packageFolders({ app, settings, ignores }) {
   const extra = others.filter((folder) => !named.includes(folder))
   // Ignored as a whole, so the settings need not name it. A file that counts may not
   // import from it: see `refuseUnnamed`.
-  const unnamed = extra.filter((folder) =>
-    isIgnoredPackage({ app, folder, others, ignores }),
+  const unnamed = extra.filter(
+    (folder) =>
+      ignores(`${folder}/package.json`) &&
+      ignoresScripts({ app, folder, others, ignores }),
   )
   const missed = extra.filter((folder) => !unnamed.includes(folder))
   if (missed.length > 0)
@@ -211,14 +208,22 @@ function packageFolders({ app, settings, ignores }) {
     if (scripts.length > 0 || unnamed.length > 0)
       assertConfigsStayOut({ app, others, unnamed, ignores })
   }
-  // The settings name an ignored package on purpose, so all of it is the app's.
-  const kept = packages.filter((folder) => ignores(`${folder}/package.json`))
+  // The settings name such a package on purpose, so all of it is the app's: an ignored
+  // one, or one whose scripts are all generated. A package inside it is judged alone.
+  const kept = packages.filter(
+    (folder) =>
+      ignores(`${folder}/package.json`) ||
+      ignoresScripts({ app, folder, others, ignores }),
+  )
+  const packageOf = (path) =>
+    others
+      .filter((folder) => path.startsWith(`${folder}/`))
+      .sort((a, b) => b.length - a.length)[0]
   return {
     packages,
     present,
     unnamed,
-    ignores: (path) =>
-      ignores(path) && !kept.some((folder) => path.startsWith(`${folder}/`)),
+    ignores: (path) => ignores(path) && !kept.includes(packageOf(path)),
   }
 }
 

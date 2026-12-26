@@ -776,6 +776,66 @@ test('an ignored package that the settings name is still read', () => {
   assertFails(app, 'a loop of 2 files')
 })
 
+/** A tracked package `gen` whose scripts are all generated and ignored. */
+function appWithGenerated({ tracked, leftOut, inner = [] }) {
+  const app = appWith(
+    {
+      ...WORKSPACE,
+      'gen/package.json': { name: 'gen', main: 'dist/i.js' },
+      'gen/tsconfig.json': TSCONFIG,
+      ...tracked,
+    },
+    {
+      settings: { packages: [...PACKAGES.packages, 'gen', ...inner], leftOut },
+    },
+  )
+  commitWith(app, '/gen/src/\ndist/\nout.js')
+  write(app, {
+    'gen/src/i.ts': `import './j'\n`,
+    'gen/src/j.ts': 'export const j = 1\n',
+    'gen/dist/i.js': '',
+  })
+  symlinkSync(join(app, 'gen'), join(app, 'node_modules/gen'))
+  return app
+}
+
+test('a named package whose scripts are all generated is read, whoever imports it', () => {
+  const uses = `import 'gen'\n`
+  for (const setup of [
+    { tracked: { 'apps/web/src/a.ts': uses } },
+    {
+      tracked: { 'old/package.json': { name: 'old' }, 'old/a.ts': uses },
+      leftOut: [{ folders: ['old'], reason: 'It goes away next month.' }],
+    },
+    {},
+  ]) {
+    const app = appWithGenerated(setup)
+    assertPasses(app)
+    write(app, { 'gen/src/j.ts': `import './i'\n` })
+    assertFails(app, 'gen/src/i.ts:1 imports gen/src/j.ts')
+  }
+})
+
+test('a named package with one tracked script is not read in full', () => {
+  // Read in full, this build would fail the check.
+  const build = { 'out.js': `import './gone.js'\n` }
+  const app = appWithGenerated({ tracked: { 'gen/tracked.ts': '' } })
+  write(app, inEach(['gen'], build))
+  assertPasses(app)
+
+  // Also when it lies inside a package that is.
+  const outer = appWithGenerated({
+    tracked: {
+      'gen/inner/package.json': { name: 'inner' },
+      'gen/inner/tsconfig.json': TSCONFIG,
+      'gen/inner/tracked.ts': '',
+    },
+    inner: ['gen/inner'],
+  })
+  write(outer, inEach(['gen/inner'], build))
+  assertPasses(outer)
+})
+
 test('a report in a workspace is no source of its root', () => {
   const app = appWith(
     { ...WORKSPACE, ...leftovers({ ...LOOP, 'package.json': {} }) },

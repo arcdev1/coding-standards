@@ -25,10 +25,10 @@ export const PAGE_COUNT = 13
 `
 const settings = {
   texts: ['src/**/*-copy.ts'],
-  legal: ['src/terms/terms-copy.ts'],
+  legal: ['src/legal/agreement.ts'],
 }
 const OTHER = [
-  { text: 'src/terms/terms-copy.ts', reason: 'not under test in this case' },
+  { text: 'src/legal/agreement.ts', reason: 'not under test in this case' },
 ]
 const none = { none: 'the app has no terms and no privacy page' }
 
@@ -37,7 +37,7 @@ function makeApp(files) {
   write(app, {
     'package.json': {},
     'tsconfig.json': { compilerOptions: { paths: { '#/*': ['./src/*'] } } },
-    'src/terms/terms-copy.ts': terms,
+    'src/legal/agreement.ts': terms,
     'src/order/order-copy.ts': `export const ORDER = { title: 'Your order' }\n`,
     'features/steps/fixtures.ts': `import { test } from 'playwright-bdd'
 export { expect } from '@playwright/test'
@@ -57,7 +57,7 @@ const judge = (files, own = settings) =>
 const listed = ({ findings }) => findings.map(({ rule, at }) => [rule, at])
 
 const STEP = `import { Then, expect } from './fixtures'
-import { TERMS, attestation, PAGE_COUNT } from '../../src/terms/terms-copy'
+import { TERMS, attestation, PAGE_COUNT } from '../../src/legal/agreement'
 `
 const A = 'features/steps/a.steps.ts'
 /** The findings of one step file whose step has this body. */
@@ -133,7 +133,7 @@ test('a step that asserts or finds by a legal entry is reported', () => {
       'TERMS.body',
     ],
     [
-      `const { TERMS: late } = await import('../../src/terms/terms-copy')\nawait expect(p).toHaveText(late.body)`,
+      `const { TERMS: late } = await import('../../src/legal/agreement')\nawait expect(p).toHaveText(late.body)`,
       'TERMS.body',
     ],
     [
@@ -162,7 +162,7 @@ test('each legal text in one assertion counts, under its own name', () => {
 test('the check follows a legal entry through the helpers of the steps', () => {
   const helpers = {
     'features/support/shows.ts': `import { expect } from '@playwright/test'
-import { TERMS } from '#/terms/terms-copy'
+import { TERMS } from '#/legal/agreement'
 export const shows = async (page, { text }) => { await sees(page, text) }
 async function sees(page, words) { await expect(page.getByText(words)).toBeVisible() }
 export const clause = () => TERMS.body
@@ -199,7 +199,7 @@ test('a helper outside the steps folder is read when a step imports it', () => {
       `await seesTerms(page)`,
       {
         'e2e/terms.ts': `import { expect } from '@playwright/test'
-import { TERMS } from '../src/terms/terms-copy'
+import { TERMS } from '../src/legal/agreement'
 export const seesTerms = (page) => expect(page.getByText(TERMS.body)).toBeVisible()
 `,
       },
@@ -211,12 +211,12 @@ export const seesTerms = (page) => expect(page.getByText(TERMS.body)).toBeVisibl
 
 test('legal text that another file of the app passes on is still legal', () => {
   const more = {
-    'src/terms/index.ts': `export * from './terms-copy'\n`,
-    'src/order/checkout-copy.ts': `import { TERMS } from '#/terms'
+    'src/legal/index.ts': `export * from './agreement'\n`,
+    'src/order/checkout-copy.ts': `import { TERMS } from '#/legal'
 export const CHECKOUT = { clause: TERMS.body, title: 'Check out now' }
 `,
   }
-  const head = `import { TERMS as T } from '#/terms'
+  const head = `import { TERMS as T } from '#/legal'
 import { CHECKOUT } from '#/order/checkout-copy'`
   assert.deepEqual(
     step(`await expect(p).toHaveText(T.body)`, more, head),
@@ -310,8 +310,8 @@ test('an entry with words passes', () => {
     // The fallback stands in for an empty name.
     `export const who = (name: string) => name.trim() || 'this person'`,
     `export const line = (a?: string) => ['Sent', a].filter(Boolean).join(' · ')`,
-    `export const T = defineCopy({ name: 'order', messages: { a: { text: 'Hello {name}', note: 'On top' } } })`,
-    `export const T = defineCopy({ messages: { a: { text: '{count, plural, one {# order} other {# orders}}' } } })`,
+    `export const T = makeCopy({ name: 'order', messages: { a: { text: 'Hello {name}', note: 'On top' } } })`,
+    `export const T = makeCopy({ messages: { a: { text: '{count, plural, one {# order} other {# orders}}' } } })`,
     `export const SEPARATOR = '·'`,
     // Another function puts the words in.
     "const end = () => 'Write to us.'\nconst both = (a: string, b: string) => `${a.trimEnd()} ${b}`\nexport const said = (a: string) => both(a, end())",
@@ -340,12 +340,12 @@ test('an entry that is empty, or can be, is reported', () => {
       's',
     ],
     [
-      `export const T = defineCopy({ messages: { a: { text: '' }, b: { text: '{name}' } } })`,
+      `export const T = makeCopy({ messages: { a: { text: '' }, b: { text: '{name}' } } })`,
       'T.messages.a.text',
       'T.messages.b.text',
     ],
     [
-      `export const T = defineCopy({ messages: { a: { text: '{n, select, x {} other {Hello}}' } } })`,
+      `export const T = makeCopy({ messages: { a: { text: '{n, select, x {} other {Hello}}' } } })`,
       'T.messages.a.text',
     ],
   ])
@@ -423,7 +423,7 @@ const net = (files, own = { texts: [], legal: none }) =>
     judge(
       {
         [A]: '',
-        'src/terms/terms-copy.ts': `export const A = 'Hi'\n`,
+        'src/legal/agreement.ts': `export const A = 'Hi'\n`,
         ...files,
       },
       own,
@@ -486,8 +486,8 @@ export const c = 'We confirmed your order and sent it to you.'
 `,
       'src/a.test.ts': `export const T = '${CLAUSE}'`,
       'src/test/data.ts': `export const T = '${CLAUSE}'`,
-      'src/terms/terms-version.ts': `export const TERMS_VERSION = 'v1'`,
-      'src/terms/terms-repo.ts': `export const read = () => db.select().from(terms)`,
+      'src/legal/agreement-date.ts': `export const TERMS_VERSION = 'v1'`,
+      'src/legal/agreement-store.ts': `export const read = () => db.select().from(terms)`,
     }),
     [],
   )
@@ -512,12 +512,12 @@ test('a text in "legal" or "notLegal" is settled, by export or by file', () => {
 
 test('a text with the mark must be in "legal"; a listed one needs no mark', () => {
   const files = {
-    'src/a-copy.ts': `export const smsCopy = defineCopy({ legalGroup: 'sms', messages: { a: { text: 'Hello there' } } })
-const row = { legalGroup: group }
+    'src/a-copy.ts': `export const smsCopy = makeCopy({ legalKind: 'sms', messages: { a: { text: 'Hello there' } } })
+const row = { legalKind: group }
 `,
     'src/b-copy.ts': `export const B = 'Something short'\n`,
   }
-  const own = { legalMark: 'legalGroup', texts: ['src/*-copy.ts'] }
+  const own = { legalMark: 'legalKind', texts: ['src/*-copy.ts'] }
   assert.deepEqual(net(files, { ...own, legal: ['src/b-copy.ts#B'] }), [
     [UNLISTED, 'src/a-copy.ts#smsCopy'],
   ])
@@ -544,8 +544,8 @@ test('settings that say nothing, or name what is not there, stop the check', () 
     [{ legal: { none: 'TODO write this later' } }, /reason/],
     [{ ...settings, legals: [] }, /no setting "legals"/],
     [{ legal: ['src/gone.ts'] }, /src\/gone\.ts/],
-    [{ legal: ['src/terms/terms-copy.ts#GONE'] }, /GONE/],
-    [{ legal: ['src/terms/*.ts'] }, /pattern/],
+    [{ legal: ['src/legal/agreement.ts#GONE'] }, /GONE/],
+    [{ legal: ['src/legal/*.ts'] }, /pattern/],
     [{ ...settings, texts: 'src' }, /"texts"/],
     [{ ...settings, texts: ['src/**/*.copy.ts'] }, /matches no file/],
     [{ ...settings, notLegal: ['src/a.ts'] }, /"notLegal"/],

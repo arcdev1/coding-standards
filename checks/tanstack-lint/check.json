@@ -1,7 +1,7 @@
 {
   "name": "tanstack-lint",
   "title": "ESLint rules for TanStack Start",
-  "files": ["index.mjs", "promises.mjs"],
+  "files": ["index.mjs", "git-ignored.mjs", "promises.mjs"],
   "packages": ["eslint"],
   "wiring": {
     "kind": "eslint",

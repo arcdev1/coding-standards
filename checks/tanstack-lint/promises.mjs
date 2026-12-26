@@ -50,6 +50,16 @@ const SAFE_CALLS = [
   },
 ]
 
+const SAFE_NAMES = new Set(SAFE_CALLS.flatMap(({ name }) => name))
+
+/** True for `() => navigate(…)`: no-misused-promises has no list of safe calls. */
+function returnsSafeCall(node, { sourceCode }) {
+  const call = node?.type === 'ArrowFunctionExpression' && node.body
+  if (call?.type !== 'CallExpression') return false
+  const type = sourceCode.parserServices.getTypeAtLocation(call.callee)
+  return SAFE_NAMES.has((type.aliasSymbol ?? type.symbol)?.name)
+}
+
 /** The visitor of a typescript-eslint rule, whose findings go to `report`. */
 function visitorOf({ name, options, messages = {}, context, report }) {
   if (!context.sourceCode.parserServices?.program)
@@ -60,8 +70,10 @@ function visitorOf({ name, options, messages = {}, context, report }) {
     Object.create(context, {
       options: { value: options },
       report: {
-        value: ({ node, loc, messageId }) =>
-          report(loc ?? node, messages[messageId]),
+        value: ({ node, loc, messageId }) => {
+          if (!returnsSafeCall(node, context))
+            report(loc ?? node, messages[messageId])
+        },
       },
     }),
   )

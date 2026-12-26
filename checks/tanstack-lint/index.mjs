@@ -12,6 +12,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { gitIgnored } from './git-ignored.mjs'
 import { floatingPromises, misusedPromises, parser } from './promises.mjs'
 
 // This file is <app>/standards/tanstack-lint/index.mjs.
@@ -347,8 +348,16 @@ function isConstantText(expression, context) {
   // DIRECTIONS[sort.direction]: whatever the key is, the text is one of the table's.
   if (node?.type === 'MemberExpression')
     return isConstantText(node.object, context)
+  if (node?.type === 'CallExpression')
+    return (
+      node.callee.name === 'String' &&
+      isConstantText(node.arguments[0], context)
+    )
   if (node?.type !== 'Identifier') return false
   const [definition] = variableOf(node, context)?.defs ?? []
+  // A constant of another file is one by its name: KIND_PREDICATES.
+  if (definition?.type === 'ImportBinding')
+    return /^[A-Z][A-Z0-9_]*$/.test(node.name)
   return (
     definition?.type === 'Variable' &&
     definition.parent.kind === 'const' &&
@@ -1093,6 +1102,13 @@ const rules = {
         if (/^([A-Z]|use[A-Z])/.test(nameOf(node))) return
         if (node.parent.id?.typeAnnotation) return
         const params = node.params.filter((p) => p.name !== 'this')
+        // f(a, b, { named }) has the named form from the third value on.
+        const last = params.at(-1)?.left ?? params.at(-1)
+        if (
+          last?.type === 'ObjectPattern' ||
+          /^(options|opts)$/.test(last?.name)
+        )
+          params.pop()
         if (
           params.length > 2 ||
           (params.length === 2 && params.some(isBoolean))
@@ -1195,6 +1211,9 @@ const plugin = { meta: { name: 'arcnovus-standards' }, rules }
 const SOURCE = 'src/**/*.{ts,tsx}'
 // Written by the shadcn generator.
 const GENERATED_UI = 'src/components/ui/**'
+const git = gitIgnored(APP)
+// What a build writes beside the source, or in a folder of any other name.
+const IGNORED_BY_GIT = (file) => git.ignores(appPath(file))
 const NOT_OURS = [
   // What a test run or a build leaves behind. Under src/ such a name is the app's own.
   ...[
@@ -1211,6 +1230,7 @@ const NOT_OURS = [
     '.features-gen',
   ].map((folder) => `**/${folder}/**`),
   '!src/**',
+  IGNORED_BY_GIT,
   // standards/source-file refuses a file here, so no other rule reads it.
   'src/**/{build,dist,coverage,snap}/**',
   // Written by the router plugin.
@@ -1262,6 +1282,11 @@ const block = ({ files, ignores = [], names, generatedUi = false }) => ({
 export default [
   // This folder is checked where it is written, and by hash in the app.
   { name: 'standards/vendored', ignores: ['standards/**'] },
+  // A disable comment that hides nothing is left from code that is gone.
+  {
+    name: 'standards/unused-disables',
+    linterOptions: { reportUnusedDisableDirectives: 'error' },
+  },
   // The framework's config skips these names everywhere.
   {
     name: 'standards/source-folders',
@@ -1440,7 +1465,12 @@ export default [
       ],
       names: ['source-file'],
     }),
-    ignores: ['**/routeTree.gen.ts', '**/*.d.{ts,mts,cts}', ...TEST_CODE],
+    ignores: [
+      IGNORED_BY_GIT,
+      '**/routeTree.gen.ts',
+      '**/*.d.{ts,mts,cts}',
+      ...TEST_CODE,
+    ],
   },
   block({
     files: [`${GENERATED_UI}/*.{ts,tsx}`],

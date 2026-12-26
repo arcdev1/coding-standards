@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
@@ -39,6 +41,24 @@ test('every shipped rule has an example it accepts and one it refuses', async ()
   }
 })
 
+// What the promise examples call, with the types that the rule tells apart.
+const typed = (name, types) => ({
+  [`node_modules/${name}/package.json`]: { name, types: 'index.d.ts' },
+  [`node_modules/${name}/index.d.ts`]: types,
+})
+const libraries = {
+  'src/promise/save.ts':
+    'export async function save(): Promise<boolean> {\n  return true\n}\n',
+  ...typed(
+    '@tanstack/router-core',
+    'export type NavigateFn = (to: { to: string }) => Promise<void>\n',
+  ),
+  ...typed(
+    '@tanstack/query-core',
+    'export declare class QueryClient {\n  invalidateQueries(): Promise<void>\n  resetQueries(): Promise<void>\n}\n',
+  ),
+}
+
 for (const eslint of ESLINTS) {
   test(`${eslint}: each rule reports its refused examples and nothing else`, () => {
     const all = Object.entries(examples).flatMap(([name, { pass, fail }]) => [
@@ -51,6 +71,7 @@ for (const eslint of ESLINTS) {
       eslint,
       files: {
         ...Object.fromEntries(all.map((e) => [e.file, e.code])),
+        ...libraries,
         '.standards.json': {
           checks: {
             'tanstack-lint': {
@@ -91,6 +112,68 @@ for (const eslint of ESLINTS) {
       files.filter((at) => !at.startsWith('src/test-results/a.ts:')),
       [],
     )
+  })
+
+  test(`${eslint}: a file that git ignores is not read`, () => {
+    const code = '// TODO later\nexport const s = (n) => n.toFixed(2)\n'
+    const app = synced({
+      eslint,
+      files: {
+        '.gitignore': '/orders/\n/src/bundle/\n/e2e/built/\n',
+        'orders/index.js': code,
+        'src/bundle/index.js': code,
+        'src/order/order.ts': code,
+        'e2e/built/x.ts': 'export const s = (p) => p.waitForTimeout(500)\n',
+      },
+    })
+    const files = () =>
+      Object.entries(lint(app)).flatMap(([rule, at]) =>
+        rule.startsWith('standards/') ? at : [],
+      )
+    assert.ok(files().some((at) => at.startsWith('orders/')))
+    spawnSync('git', ['init', '-q'], { cwd: app })
+    assert.deepEqual(files(), ['src/order/order.ts:1', 'src/order/order.ts:2'])
+  })
+
+  test(`${eslint}: a source file in a folder that the app's config skips is refused`, () => {
+    const code = 'export const s = (n) => n.toFixed(2)\n'
+    const config = readFileSync(join(synced(), 'eslint.config.js'), 'utf8')
+    const app = synced({
+      eslint,
+      files: {
+        'eslint.config.js': config.replace(
+          'export default [',
+          "export default [\n  { ignores: ['**/build/**', '**/dist/**', '**/coverage/**', '**/snap/**'] },",
+        ),
+        'src/build/a.ts': code,
+        'src/order/snap/b.ts': code,
+        'dist/c.ts': code,
+      },
+    })
+    assert.deepEqual(lint(app), {
+      'standards/source-file': ['src/build/a.ts:1', 'src/order/snap/b.ts:1'],
+    })
+  })
+
+  test(`${eslint}: a config without type information stops the lint and says what to set`, () => {
+    const config = readFileSync(join(synced(), 'eslint.config.js'), 'utf8')
+    const app = synced({
+      eslint,
+      files: { 'eslint.config.js': config.replace('project: true,', '') },
+    })
+    assert.throws(() => lint(app), /needs type information.*projectService/s)
+  })
+
+  test(`${eslint}: a disable comment that hides nothing is an error`, () => {
+    const app = synced({
+      eslint,
+      files: {
+        'src/order/order.ts':
+          '// eslint-disable-next-line no-console -- the CLI entry prints\nexport const a = 1\n',
+      },
+    })
+    // ESLint gives the finding no rule.
+    assert.deepEqual(lint(app), { null: ['src/order/order.ts:1'] })
   })
 
   test(`${eslint}: a baseline entry allows its count, and no more or fewer`, () => {

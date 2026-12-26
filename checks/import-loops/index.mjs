@@ -47,12 +47,31 @@ function filesIn({ app, wanted, skip = [] }) {
   return walk(app)
 }
 
+// Set by a git hook for its own repository. GIT_CONFIG_* stays: it can hold the
+// `safe.directory` that git needs.
+const OTHER_REPOSITORY = [
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_INDEX_FILE',
+  'GIT_COMMON_DIR',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_NAMESPACE',
+  'GIT_PREFIX',
+]
+
 /**
- * Tells whether git ignores a path, given from `app` with forward slashes. A tracked
- * file is never ignored, whatever .gitignore says. Where git gives no answer (no
- * repository, or an app inside a folder that git ignores) no path is.
+ * What git ignores: `ignores(path)` for a path from `app` with forward slashes, and
+ * `silence`, why git gave no answer. A tracked file is never ignored, whatever
+ * .gitignore says. No path is where git gives no answer, or where git ignores the app's
+ * own folder.
  */
-function gitIgnores(app) {
+function askGit(app) {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([name]) => !OTHER_REPOSITORY.includes(name),
+    ),
+  )
   let listed
   try {
     listed = execFileSync(
@@ -64,27 +83,58 @@ function gitIgnores(app) {
       {
         cwd: app,
         encoding: 'utf8',
-        // A git hook sets GIT_DIR and the like, for the repository of the hook.
-        env: Object.fromEntries(
-          Object.entries(process.env).filter(
-            ([name]) => !name.startsWith('GIT_'),
-          ),
-        ),
+        env,
         maxBuffer: 1024 ** 3,
-        stdio: ['ignore', 'pipe', 'ignore'],
+        stdio: ['ignore', 'pipe', 'pipe'],
       },
     )
-  } catch {
-    return () => false
+  } catch (err) {
+    const [reason] = (err.stderr || err.message).trim().split('\n')
+    return { ignores: () => false, silence: reason }
   }
   const paths = new Set(listed.split('\0').filter(Boolean))
-  if (paths.has('./')) return () => false
-  // Git names a folder it ignores as a whole once, with a slash at the end.
-  return (path) =>
-    paths.has(path) ||
-    path
-      .split('/')
-      .some((_, i, parts) => paths.has(`${parts.slice(0, i).join('/')}/`))
+  if (paths.has('./')) return { ignores: () => false }
+  // A repository of its own inside the app tracks files that this one ignores.
+  const nested = new Map()
+  const isNested = (folder) => {
+    if (!nested.has(folder))
+      nested.set(folder, existsSync(join(app, folder, '.git')))
+    return nested.get(folder)
+  }
+  return {
+    ignores(path) {
+      const parts = path.split('/')
+      const above = parts
+        .slice(1)
+        .map((_, i) => parts.slice(0, i + 1).join('/'))
+      // Git names a folder it ignores as a whole once, with a slash at the end.
+      return (
+        (paths.has(path) || above.some((folder) => paths.has(`${folder}/`))) &&
+        !above.some(isNested)
+      )
+    },
+  }
+}
+
+/**
+ * Corrects an import that dependency-cruiser led to an ignored `b.js` with the app's own
+ * `b.ts` beside it. TypeScript takes `b.ts`, also for './b.js'.
+ */
+function preferSource({ modules, ignores }) {
+  const own = new Set(modules.map((m) => m.source).filter((f) => !ignores(f)))
+  const sourceOf = (path) =>
+    ignores(path)
+      ? ['ts', 'tsx']
+          .map((ending) => path.replace(/\.([cm]?)jsx?$/, `.$1${ending}`))
+          .find((file) => file !== path && own.has(file))
+      : undefined
+  return modules.map(({ source, dependencies }) => ({
+    source,
+    dependencies: dependencies.map((d) => ({
+      ...d,
+      resolved: sourceOf(d.resolved) ?? d.resolved,
+    })),
+  }))
 }
 
 /**
@@ -103,17 +153,30 @@ function strayFiles({ modules, ignores }) {
   return (path) => ignores(path) && !reached.has(path)
 }
 
+const isConfig = (file) => /^[^/]+\.config\./.test(file)
+
 /**
- * Whether the root package holds code of the app: a script outside the other packages
- * that is no config file of a tool, and not the vendored runner.
+ * The scripts of the root package: those outside the other packages, without the config
+ * files of tools and the vendored runner.
  */
-function rootHasSource({ app, others, ignores }) {
-  return filesIn({ app, wanted: SCRIPT, skip: others }).some(
-    (file) =>
-      !ignores(file) &&
-      file !== 'scripts/standards-sync.mjs' &&
-      !/^[^/]+\.config\./.test(file),
+function rootScripts({ app, others }) {
+  return filesIn({ app, wanted: SCRIPT, skip: others }).filter(
+    (file) => file !== 'scripts/standards-sync.mjs' && !isConfig(file),
   )
+}
+
+/**
+ * Whether git ignores the whole package in `folder`: its package.json and every script
+ * in it, outside the other packages.
+ */
+function isIgnoredPackage({ app, folder, others, ignores }) {
+  const skip = others
+    .filter((other) => other.startsWith(`${folder}/`))
+    .map((other) => posix.relative(folder, other))
+  return [
+    'package.json',
+    ...filesIn({ app: join(app, folder), wanted: SCRIPT, skip }),
+  ].every((file) => ignores(posix.join(folder, file)))
 }
 
 /**
@@ -141,10 +204,9 @@ function packageFolders({ app, settings, ignores }) {
       '.standards.json: "leftOut" names the root package, which every app reads. Put "." in "packages", or name it nowhere if it holds no source file. To record the loops it already has, run `node scripts/standards-sync.mjs --baseline`',
     )
   const named = [...packages, ...leftOut.flatMap(({ folders }) => folders)]
-  const others = filesIn({ app, wanted: /\/package\.json$/ })
-    .map((file) => ({ file, folder: posix.dirname(file) }))
-    .filter(({ file, folder }) => named.includes(folder) || !ignores(file))
-    .map(({ folder }) => folder)
+  const others = filesIn({ app, wanted: /\/package\.json$/ }).map((file) =>
+    posix.dirname(file),
+  )
   // The root counts also when it has no package.json.
   const present = ['.', ...others]
   for (const folder of named) {
@@ -155,23 +217,72 @@ function packageFolders({ app, settings, ignores }) {
         `.standards.json names ${folder}, and ${existsSync(join(app, folder)) ? 'it holds no package.json, or is not written as a plain path from the root' : 'there is no such folder'}`,
       )
   }
-  const missed = others.filter((folder) => !named.includes(folder))
+  // Ignored as a whole, so the settings need not name it. A file that counts may not
+  // import from it: see `assertAllHeld`.
+  const unnamed = others.filter(
+    (folder) =>
+      !named.includes(folder) &&
+      isIgnoredPackage({ app, folder, others, ignores }),
+  )
+  const missed = others.filter(
+    (folder) => !named.includes(folder) && !unnamed.includes(folder),
+  )
   if (missed.length > 0)
     throw new Error(
       `.standards.json does not name the package ${missed.join(', ')}: add it to "packages", or to "leftOut" with a reason`,
     )
-  if (!named.includes('.') && rootHasSource({ app, others, ignores }))
-    throw new Error(
-      '.standards.json does not name the root package, and it holds source files: add "." to "packages"',
-    )
+  if (!named.includes('.')) {
+    const scripts = rootScripts({ app, others })
+    if (scripts.some((file) => !ignores(file))) throw new Error(ROOT_UNNAMED)
+    if (scripts.length > 0 || unnamed.length > 0)
+      assertConfigsStayOut({ app, others, unnamed, ignores })
+  }
   // The settings name an ignored package on purpose, so all of it is the app's.
   const kept = packages.filter((folder) => ignores(`${folder}/package.json`))
   return {
     packages,
     present,
+    unnamed,
     ignores: (path) =>
       ignores(path) && !kept.some((folder) => path.startsWith(`${folder}/`)),
   }
+}
+
+const ROOT_UNNAMED =
+  '.standards.json does not name the root package, and it holds source files: add "." to "packages"'
+
+/** Throws for an import by `source` of a file in a package that git ignores. */
+function refuseUnnamed({ source, resolved, unnamed }) {
+  const [folder] = unnamed
+    .filter((name) => resolved.startsWith(`${name}/`))
+    .sort((a, b) => b.length - a.length)
+  if (folder)
+    throw new Error(
+      `${source} imports ${resolved}, and .standards.json does not name the package ${folder}: add it to "packages", or to "leftOut" with a reason`,
+    )
+}
+
+/**
+ * Throws when a config file in the root leads to an ignored script there, or to an
+ * ignored package. Nothing else reads the root when the settings do not name it.
+ */
+function assertConfigsStayOut({ app, others, unnamed, ignores }) {
+  const configs = filesIn({ app, wanted: SCRIPT, skip: others }).filter(
+    (file) => isConfig(file) && !ignores(file),
+  )
+  if (configs.length === 0) return
+  const read = preferSource({
+    modules: cruise({ app, others, start: configs }),
+    ignores,
+  }).filter(({ source }) => !others.some((o) => source.startsWith(`${o}/`)))
+  for (const { source, dependencies } of read)
+    for (const { resolved, module, couldNotResolve } of dependencies) {
+      refuseUnnamed({ source, resolved, unnamed })
+      const leadsToScript =
+        SCRIPT.test(resolved) && !NOT_SOURCE.test(resolved) && ignores(resolved)
+      const isLost = couldNotResolve && mustResolve({ app, specifier: module })
+      if (leadsToScript || isLost) throw new Error(ROOT_UNNAMED)
+    }
 }
 
 const inFolder = (folder) =>
@@ -179,12 +290,14 @@ const inFolder = (folder) =>
 
 /**
  * What dependency-cruiser reads in `folder`: [{ source, dependencies }]. In a
- * workspace, it names a file of another package and does not open it.
+ * workspace, it names a file of another package and does not open it. `start` holds
+ * files to begin at, in place of all of them; then a tsconfig.json is optional.
  */
-function cruise({ app, folder = '.', others }) {
+function cruise({ app, folder = '.', others, start }) {
   const home = join(app, 'node_modules/dependency-cruiser')
   const cwd = join(app, folder)
-  if (!existsSync(join(cwd, 'tsconfig.json')))
+  const hasTsconfig = existsSync(join(cwd, 'tsconfig.json'))
+  if (!hasTsconfig && !start)
     throw new Error('there is no tsconfig.json, so no alias can be followed')
   const { bin } = JSON.parse(readFileSync(join(home, 'package.json'), 'utf8'))
   const out = execFileSync(
@@ -198,12 +311,12 @@ function cruise({ app, folder = '.', others }) {
             ['^\\.\\./', ...others.map(inFolder)].join('|'),
           ]
         : ['--no-config']),
-      ...['--ts-config', 'tsconfig.json'],
+      ...(hasTsconfig ? ['--ts-config', 'tsconfig.json'] : []),
       // Type-only imports count too.
       '--ts-pre-compilation-deps',
       ...['--exclude', NOT_SOURCE.source],
       ...['--output-type', 'json'],
-      '.',
+      ...(start ?? ['.']),
     ],
     {
       cwd,
@@ -294,7 +407,7 @@ function assertComplete({ app, modules, skip, isStray }) {
 }
 
 /** What was read in each package, as one list with paths from the app's root. */
-function readPackages({ app, packages, present, ignores }) {
+function readPackages({ app, packages, present, unnamed, ignores }) {
   const inPackage = (folder, work) => {
     try {
       return work()
@@ -319,7 +432,7 @@ function readPackages({ app, packages, present, ignores }) {
     }
   })
 
-  const all = read.flatMap(({ folder, modules }) => {
+  const found = read.flatMap(({ folder, modules }) => {
     const fromRoot = (path) => posix.join(folder, path)
     return modules.map(({ source, dependencies }) => ({
       source: fromRoot(source),
@@ -329,6 +442,7 @@ function readPackages({ app, packages, present, ignores }) {
       })),
     }))
   })
+  const all = preferSource({ modules: found, ignores })
   // One package can import what a build wrote in another, so this looks at them all.
   const isStray = strayFiles({ modules: all, ignores })
   for (const { folder, others, modules } of read) {
@@ -343,7 +457,7 @@ function readPackages({ app, packages, present, ignores }) {
     )
   }
   const own = all.filter(({ source }) => !isStray(source))
-  assertAllHeld({ modules: own, packages, present, ignores })
+  assertAllHeld({ modules: own, packages, present, unnamed, ignores })
   return own
 }
 
@@ -351,28 +465,23 @@ function readPackages({ app, packages, present, ignores }) {
  * Throws when a file imports an ignored one that is in no package the settings name.
  * The settings need not account for an ignored file until then.
  */
-function assertAllHeld({ modules, packages, present, ignores }) {
-  const holder = (path) =>
-    present
-      .filter((folder) => folder === '.' || path.startsWith(`${folder}/`))
-      .sort((a, b) => b.length - a.length)[0]
+function assertAllHeld({ modules, packages, present, unnamed, ignores }) {
+  const inRoot = (path) =>
+    !present.some((folder) => folder !== '.' && path.startsWith(`${folder}/`))
   for (const { source, dependencies } of modules)
-    for (const { resolved } of dependencies)
-      if (
-        SCRIPT.test(resolved) &&
-        !NOT_SOURCE.test(resolved) &&
-        ignores(resolved) &&
-        holder(resolved) === '.' &&
-        !packages.includes('.')
-      )
+    for (const { resolved } of dependencies) {
+      if (!SCRIPT.test(resolved) || NOT_SOURCE.test(resolved)) continue
+      refuseUnnamed({ source, resolved, unnamed })
+      if (ignores(resolved) && inRoot(resolved) && !packages.includes('.'))
         throw new Error(
           `${source} imports ${resolved}, which no package in .standards.json holds: add "." to "packages"`,
         )
+    }
 }
 
 /** What was read in an app that is one package. */
 function readApp({ app, ignores }) {
-  const modules = cruise({ app })
+  const modules = preferSource({ modules: cruise({ app }), ignores })
   const isStray = strayFiles({ modules, ignores })
   const own = modules.filter(({ source }) => !isStray(source))
   assertComplete({ app, modules: own, isStray })
@@ -515,12 +624,21 @@ function describe({ app, loop, cut, isNew }) {
  * baseline does not allow. Throws when it cannot vouch for what it read.
  */
 export function run({ app, settings = {} }) {
-  const ignores = gitIgnores(app)
-  const workspace = packageFolders({ app, settings, ignores })
-  const modules = workspace
-    ? readPackages({ app, ...workspace })
-    : readApp({ app, ignores })
-  const imports = importsOf(modules)
+  const { ignores, silence } = askGit(app)
+  const note = silence
+    ? `\n  Git did not say which files it ignores, so a build counts as source here: ${silence}`
+    : ''
+  let imports
+  try {
+    const workspace = packageFolders({ app, settings, ignores })
+    imports = importsOf(
+      workspace
+        ? readPackages({ app, ...workspace })
+        : readApp({ app, ignores }),
+    )
+  } catch (err) {
+    throw new Error(`${err.message}${note}`)
+  }
   return {
     findings: loopsIn(imports)
       .flat()
@@ -535,7 +653,7 @@ export function run({ app, settings = {} }) {
         const loop = loopsIn(left).find((l) => l.some(isNew))
         if (!loop) return messages
         const cut = cheapestCut({ loop, isNew })
-        messages.push(describe({ app, loop, cut, isNew }))
+        messages.push(`${describe({ app, loop, cut, isNew })}${note}`)
         left = left.filter((i) => i !== cut)
       }
     },

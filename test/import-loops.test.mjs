@@ -589,6 +589,167 @@ test('in a workspace, an ignored build needs no setting until a file imports it'
   )
 })
 
+const WEB_AND_API = { packages: ['apps/web', 'apps/api'] }
+const NO_ROOT = 'does not name the root package'
+
+/** A workspace whose root holds no source, with `files` written after the commit. */
+function workspaceWith({ tracked = {}, ignored, files }) {
+  const app = appWith({ ...WORKSPACE, ...tracked }, { settings: WEB_AND_API })
+  rmSync(join(app, 'src'), { recursive: true })
+  commitWith(app, ignored)
+  write(app, files)
+  return app
+}
+
+test('a root config file that leads to an ignored root script stops the check', () => {
+  const tracked = { 'tool.config.ts': `import './seed'\n` }
+  const looped = {
+    tracked: {
+      ...tracked,
+      'apps/web/src/a.ts': `import '../../../tool.config'\n`,
+    },
+    ignored: '/seed.ts\n/deep/',
+  }
+  const seed = { 'seed.ts': `import './apps/web/src/a'\n` }
+  assertFails(workspaceWith({ ...looped, files: seed }), NO_ROOT)
+
+  // With no tsconfig.json in the root, and by way of a second ignored file.
+  const deep = workspaceWith({
+    ...looped,
+    files: { 'seed.ts': `import './deep/b'\n`, 'deep/b.ts': '' },
+  })
+  rmSync(join(deep, 'tsconfig.json'))
+  assertFails(deep, NO_ROOT)
+
+  // An import that leads nowhere can hide one.
+  assertFails(
+    workspaceWith({
+      tracked: { 'tool.config.ts': `import '@/seed'\n` },
+      ignored: '/seed.ts',
+      files: seed,
+    }),
+    NO_ROOT,
+  )
+
+  // A config file that leads to none of them does not.
+  assertPasses(
+    workspaceWith({
+      tracked: { 'tool.config.ts': `import './apps/web/src/main'\n` },
+      ignored: '/seed.ts',
+      files: seed,
+    }),
+  )
+})
+
+test('a package counts unless git ignores its package.json and every script', () => {
+  const pkg = {
+    'apps/new/package.json': { name: 'new' },
+    'apps/new/tsconfig.json': TSCONFIG,
+  }
+  const unnamed = 'does not name the package apps/new: add it'
+  const loop = inEach(['apps/new/src'], {
+    'a.ts': `import './b'\n`,
+    'b.ts': `import './a'\n`,
+  })
+  for (const ignored of [
+    '/apps/new/package.json',
+    '/apps/new/src/',
+    '/apps/new/package.json\n/apps/new/src/a.ts',
+  ])
+    assertFails(workspaceWith({ ignored, files: { ...pkg, ...loop } }), unnamed)
+  assertPasses(
+    workspaceWith({ ignored: '/apps/new/', files: { ...pkg, ...loop } }),
+  )
+})
+
+test('a file that imports from an ignored package has to name it', () => {
+  const gen = {
+    'package.json': { name: 'gen', exports: { './x': './src/x.ts' } },
+    'tsconfig.json': TSCONFIG,
+    'src/x.ts': `import '../../src/a'\n`,
+  }
+  const unnamed = 'does not name the package apps/web/gen: add it to "packages"'
+  const app = workspaceWith({
+    tracked: { 'apps/web/src/a.ts': `import '../gen/src/x'\n` },
+    ignored: '/apps/web/gen/',
+    files: inEach(['apps/web/gen'], gen),
+  })
+  assertFails(app, 'apps/web/src/a.ts imports apps/web/gen/src/x.ts', unnamed)
+
+  // By its name, and from a root config file.
+  write(app, { 'apps/web/src/a.ts': `import 'gen/x'\n` })
+  symlinkSync(join(app, 'apps/web/gen'), join(app, 'node_modules/gen'))
+  assertFails(app, unnamed)
+  write(app, {
+    'apps/web/src/a.ts': '',
+    'tool.config.ts': `import './apps/web/gen/src/x'\n`,
+  })
+  assertFails(app, 'tool.config.ts imports apps/web/gen/src/x.ts', unnamed)
+})
+
+test('a repository of its own inside the app is not ignored', () => {
+  const app = appWith(CLEAN)
+  commitWith(app, '/src/nest/\n/vendor/')
+  for (const folder of ['src/nest', 'vendor/deep/nest']) {
+    write(
+      app,
+      inEach([folder], { 'x.ts': `import './y'\n`, 'y.ts': `import './x'\n` }),
+    )
+    assertPasses(app)
+    execFileSync('git', ['-C', join(app, folder), 'init', '-q'])
+    assertFails(app, `${folder}/x.ts:1 imports ${folder}/y.ts`)
+    rmSync(join(app, folder), { recursive: true })
+  }
+
+  const mobile = workspaceWith({
+    ignored: '/apps/mob/',
+    files: { 'apps/mob/package.json': { name: 'mob' }, 'apps/mob/a.ts': '' },
+  })
+  assertPasses(mobile)
+  execFileSync('git', ['-C', join(mobile, 'apps/mob'), 'init', '-q'])
+  assertFails(mobile, 'does not name the package apps/mob')
+})
+
+test('an ignored build beside its source hides no loop of the source', () => {
+  for (const [kind, ending] of [
+    ['import type {}', ''],
+    ['import type {}', '.js'],
+    ['import {}', ''],
+  ]) {
+    const app = appWith(CLEAN)
+    commitWith(app, '/src/*.js')
+    write(app, {
+      'src/a.ts': `${kind} from './b${ending}'\n`,
+      'src/b.tsx': `${kind} from './a${ending}'\n`,
+      'src/a.js': '',
+      'src/b.js': '',
+    })
+    assertFails(
+      app,
+      'src/a.ts:1 imports src/b.tsx',
+      'src/b.tsx:1 imports src/a.ts',
+    )
+  }
+})
+
+test('the failure says that git gave no answer, and why', () => {
+  const app = appWith(CLEAN)
+  commitWith(app, '/orders/')
+  write(app, inEach(['orders'], BUNDLE))
+  // Git's own switch for its tests: the folder belongs to somebody else.
+  const refused = { GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' }
+  const { code, out } = runner(app, ['--check'], refused)
+  assert.equal(code, 1)
+  assert.match(out, /@not\/installed\n.*Git did not say .*dubious ownership/)
+  const trusted = runner(app, ['--check'], {
+    ...refused,
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: 'safe.directory',
+    GIT_CONFIG_VALUE_0: app,
+  })
+  assert.equal(trusted.code, 0, trusted.out)
+})
+
 test('an ignored package that the settings name is still read', () => {
   const app = appWith(WORKSPACE, { settings: PACKAGES })
   commitWith(app, '/other/')

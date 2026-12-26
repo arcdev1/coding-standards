@@ -170,7 +170,17 @@ under `ios/` or `android/`.
 
 `import-loops` also leaves out a file that git ignores, such as a bundle a build writes beside its
 source, unless a file of the app imports it. A generated file that the source imports, such as a route
-tree, is read like any other. With no git repository, it reads every file outside those folders.
+tree, counts like any other.
+
+- **In a workspace,** the settings need not name a package when git ignores its `package.json` and every
+  script in it. A file that imports from such a package fails the check, which then says to name it.
+  In the same way, an ignored script in the root needs no "." until a file imports it, a root config
+  file included.
+- **When git gives no answer,** because there is no repository or git refuses the folder's owner, every
+  file counts, and a failure says why.
+- **Two kinds of ignored build still count:** one behind an ignored symlink to a folder, and one inside
+  a submodule or another repository in the app.
+- **An ignored build is still opened,** so one that `dependency-cruiser` cannot parse stops the check.
 
 **Adopt the checks in one pull request** that holds the sync, the wiring and the
 baseline. `standards:check` fails until all three are in place, so a pull request with

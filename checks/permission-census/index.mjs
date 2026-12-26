@@ -5,21 +5,20 @@
 // resolves no type: what it cannot follow is reported, never passed.
 // A finding's `at` is `<file>#<server function or method>`, which no other line moves.
 
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { join, relative, sep } from 'node:path'
+import { join } from 'node:path'
+import { ROUTE_TREE, read, sourceFiles } from './files.mjs'
+import { pageReader } from './pages.mjs'
 
 const OPEN = 'standards/edge-guard'
 const SIGNED_IN = 'standards/edge-permission'
+const GUARD_SOURCE = 'standards/guard-source'
+const HIDDEN = 'standards/hidden-edge'
+const TEST_ENDPOINT = 'standards/test-endpoint'
+const PAGE = 'standards/page-guard'
 const BASELINE = 'standards-baseline.json'
 const SETTINGS = ['guards', 'signedIn', 'testGuards', 'dirs']
-const SOURCE = /(?<!\.d)\.[cm]?[jt]sx?$/
-// What a test run or a build leaves behind, when "dirs" names a folder that holds it.
-// Under src/ such a name is the app's own.
-const LEFTOVER =
-  /^(?!src\/|.*\/src\/)(.*\/|)(playwright-report|test-results|blob-report|storybook-static|dist|(dist|coverage)-[^/]*)\//
-const ROUTE_TREE = /(^|\/)routeTree\.gen\.[jt]s$/
-const TEST = /\.(test|spec)\.[cm]?[jt]sx?$/
 const ROUTES = [
   'createFileRoute',
   'createRoute',
@@ -39,36 +38,118 @@ export function run({ app, settings }) {
   const names = readSettings(settings)
   refuseEmptyReasons(app)
   const ts = appTypeScript(app)
-  const files = names.dirs
-    .flatMap((dir) => sourceFiles(app, dir))
-    .sort()
-    .map((path) => ({ path, text: read(app, path) }))
-  const edges = findEdges({ ts, app, files, names })
-  if (edges.length === 0)
+  const { files, fileOf, silence } = sourceFiles({ ts, app, dirs: names.dirs })
+  const parsed = new Map()
+  const texts = new Map(files.map((file) => [file.path, file]))
+  const parse = (path) => {
+    if (!parsed.has(path))
+      parsed.set(path, parseFile({ ts, file: texts.get(path) }))
+    return parsed.get(path)
+  }
+  const survey = (only, homes) => {
+    const known = new Set(only.map(({ path }) => path))
+    return findEdges({
+      ts,
+      files: only,
+      names,
+      parse,
+      homes,
+      fileOf: (from, importer) => {
+        const path = fileOf(from, importer)
+        return known.has(path) ? path : undefined
+      },
+    })
+  }
+
+  // The first two rules read the plain files and know a guard by its name. An app has
+  // recorded what they find, so what a closer look adds has rules of its own.
+  const first = survey(files.filter(({ plain }) => plain))
+  const homes = guardHomes({ files, names, parse })
+  const closer = survey(files, homes)
+  if (closer.edges.length === 0)
     throw new Error(
       `there is no server function and no route handler in ${names.dirs.join(', ')}. Name the app's source folders in "dirs", or switch the check off with the reason`,
     )
-  const findings = edges
-    .filter((edge) => !edge.level)
-    .map((edge) => ({ ...edge, rule: OPEN }))
-    .concat(
-      edges
-        .filter((edge) => edge.level === 'signedIn')
-        .map((edge) => ({ ...edge, rule: SIGNED_IN })),
-    )
-  return { findings, explain: (fresh) => fresh.map(explain(names)) }
+  const findings = [
+    ...first.edges
+      .filter(({ level }) => !level)
+      .map((edge) => ({ ...edge, rule: OPEN })),
+    ...first.edges
+      .filter(({ level }) => level === 'signedIn')
+      .map((edge) => ({ ...edge, rule: SIGNED_IN })),
+    ...addedBy({ first: first.edges, closer: closer.edges, texts }),
+    ...closer.pages().map((page) => ({ ...page, rule: PAGE })),
+  ]
+  const note = silence
+    ? ` Git did not say which files it ignores, so a build counts as source here: ${silence}`
+    : ''
+  return {
+    findings,
+    explain: (fresh) => fresh.map((one) => explain(names)(one) + note),
+  }
 }
 
-const explain =
-  ({ guards, signedIn }) =>
-  ({ rule, at, path, line, name, serverFn, why }) => {
-    const problem =
-      rule === OPEN
-        ? 'names no guard in its middleware'
-        : 'names a sign-in guard and no permission'
-    const list = serverFn ? '.middleware([…])' : "the route's server.middleware"
-    return `${path}:${line} ${name} ${problem} (${rule}, §8.1)${why ? `: ${why}` : ''}. Add ${guards[0] ?? signedIn[0]} to ${list}. If it needs none, add { "rule": "${rule}", "at": "${at}", "reason": "…" } to "exempt" in ${BASELINE}.`
+const STRENGTH = { signedIn: 1, guard: 2, testGuards: 2 }
+const strength = ({ level }) => STRENGTH[level] ?? 0
+
+/** What the closer look finds at an edge where the first look found less wrong. */
+function addedBy({ first, closer, texts }) {
+  const seen = new Map(first.map((edge) => [edge.key, edge]))
+  return closer.flatMap((edge) => {
+    const before = seen.get(edge.key)
+    if (before && strength(edge) < strength(before))
+      return [{ ...edge, rule: GUARD_SOURCE }]
+    if (!before && strength(edge) < STRENGTH.guard)
+      return [
+        { ...edge, rule: texts.get(edge.path).plain ? GUARD_SOURCE : HIDDEN },
+      ]
+    return edge.forTests && edge.level === 'guard'
+      ? [{ ...edge, rule: TEST_ENDPOINT }]
+      : []
+  })
+}
+
+const explain = (names) => (finding) => {
+  const { rule, at, path, line } = finding
+  const { problem, fix } =
+    rule === PAGE ? aboutPage(finding) : aboutEdge(finding, names)
+  const section = rule === TEST_ENDPOINT ? '11.1' : '8.1'
+  return `${path}:${line} ${problem.replace('RULE', `(${rule}, §${section})`)}. ${fix}, add { "rule": "${rule}", "at": "${at}", "reason": "…" } to "exempt" in ${BASELINE}.`
+}
+
+const because = (why) => (why ? `: ${why}` : '')
+
+function aboutPage({ why }) {
+  return {
+    problem: `this page has no guard, on itself or on a parent route RULE${because(why)}`,
+    fix: 'Give it or a parent route a beforeLoad that throws a redirect or notFound(). If everyone may open it',
   }
+}
+
+function aboutEdge(
+  { rule, name, level, serverFn, forTests, why },
+  { guards, signedIn, testGuards },
+) {
+  if (forTests)
+    return {
+      problem: `${name} is a test endpoint, and no guard for tests closes it RULE${because(why)}`,
+      fix: `${
+        testGuards.length > 0
+          ? `Put ${testGuards[0].name} in the route's server.middleware, or refuse by it in the first statement of the handler`
+          : `Name in "testGuards" in .standards.json what keeps it closed outside tests`
+      }. If it has to stay open`,
+    }
+  const problem =
+    level === 'signedIn'
+      ? 'names a sign-in guard and no permission'
+      : 'names no guard in its middleware'
+  const list = serverFn ? '.middleware([…])' : "the route's server.middleware"
+  const guard = (guards[0] ?? signedIn[0]).name
+  return {
+    problem: `${name} ${rule === GUARD_SOURCE ? 'has a guard that is not in force' : problem} RULE${because(why)}`,
+    fix: `${rule === HIDDEN ? 'Move it to a file of its own slice in src/, not named as a test. ' : ''}Add ${guard} to ${list}. If it needs none`,
+  }
+}
 
 // ---- settings, files ----
 
@@ -90,17 +171,30 @@ function readSettings(settings) {
     testGuards,
     dirs,
   }))
-    if (!Array.isArray(list) || !list.every((n) => n && typeof n === 'string'))
+    if (
+      !Array.isArray(list) ||
+      !list.every((n) => typeof n === 'string' && /[^#]$/.test(n))
+    )
       throw new Error(`its setting "${key}" is a list of names`)
   if (guards.length + signedIn.length === 0)
     throw new Error(
       'name the middleware that asks for a permission in .standards.json, as "permission-census": { "guards": ["requirePermission"] }. If the app has no sign-in, switch the check off with the reason',
     )
   if (dirs.length === 0) throw new Error('its setting "dirs" is empty')
-  const all = [...guards, ...signedIn, ...testGuards]
+  // "src/auth/middleware.ts#requirePermission" also says which file declares it.
+  const guard = (written) => {
+    const [name, file] = written.split('#').reverse()
+    return { name, file }
+  }
+  const named = {
+    guards: guards.map(guard),
+    signedIn: signedIn.map(guard),
+    testGuards: testGuards.map(guard),
+  }
+  const all = Object.values(named).flatMap((list) => list.map((g) => g.name))
   const twice = all.find((name, i) => all.indexOf(name) !== i)
   if (twice) throw new Error(`its settings name ${twice} twice`)
-  return { guards, signedIn, testGuards, dirs }
+  return { ...named, dirs }
 }
 
 /** --check refuses a blank reason. This refuses one that says nothing. */
@@ -109,7 +203,9 @@ function refuseEmptyReasons(app) {
   const { exempt = [] } = JSON.parse(read(app, BASELINE))
   const vague = exempt.filter(
     ({ rule, reason }) =>
-      [OPEN, SIGNED_IN].includes(rule) &&
+      [OPEN, SIGNED_IN, GUARD_SOURCE, HIDDEN, TEST_ENDPOINT, PAGE].includes(
+        rule,
+      ) &&
       (/^\W*(todo|tbd|fixme)\b/i.test(reason) ||
         (String(reason ?? '').match(/[\p{L}\p{N}]+/gu) ?? []).length < 3),
   )
@@ -135,55 +231,11 @@ function appTypeScript(app) {
   return ts
 }
 
-function read(app, path) {
-  try {
-    return readFileSync(join(app, path), 'utf8')
-  } catch (err) {
-    throw new Error(`${path} cannot be read (${err.code})`)
-  }
-}
-
-function sourceFiles(app, dir) {
-  let names
-  try {
-    names = readdirSync(join(app, dir))
-  } catch (err) {
-    throw new Error(`${dir} cannot be read (${err.code})`)
-  }
-  return names.flatMap((name) => {
-    if (name === 'node_modules' || name.startsWith('.')) return []
-    const path = `${dir}/${name}`
-    let stat
-    try {
-      stat = statSync(join(app, path))
-    } catch (err) {
-      throw new Error(`${path} cannot be read (${err.code})`)
-    }
-    if (stat.isDirectory())
-      return LEFTOVER.test(`${path}/`) ? [] : sourceFiles(app, path)
-    return SOURCE.test(name) && !TEST.test(name) ? [path] : []
-  })
-}
-
 // ---- the edges ----
 
-function findEdges({ ts, app, files, names }) {
-  const byPath = new Map(files.map((file) => [file.path, file]))
-  const parsed = new Map()
-  const parse = (path) => {
-    if (!parsed.has(path))
-      parsed.set(path, parseFile({ ts, file: byPath.get(path) }))
-    return parsed.get(path)
-  }
-  const kinds = guardKinds({ ts, files, names, parse })
-  const reader = makeReader({
-    ts,
-    names,
-    kinds,
-    parse,
-    files,
-    fileOf: moduleResolver({ ts, app, byPath }),
-  })
+function findEdges({ ts, files, names, parse, homes, fileOf }) {
+  const kinds = guardKinds({ ts, files, names, parse, homes })
+  const reader = makeReader({ ts, names, kinds, parse, files, fileOf, homes })
 
   // A builder is a server function without its handler, `const authed =
   // createServerFn().middleware([…])`, which others start from. One can start from
@@ -207,7 +259,10 @@ function findEdges({ ts, app, files, names }) {
   const routes = files
     .filter(({ text }) => /\bcreate\w*Route/.test(text))
     .flatMap(({ path }) => reader.routes(parse(path)))
-  return [...chains.filter(({ builder }) => !builder), ...routes]
+  return {
+    edges: [...chains.filter(({ builder }) => !builder), ...routes],
+    pages: reader.pages,
+  }
 }
 
 function parseFile({ ts, file: { path, text } }) {
@@ -267,54 +322,47 @@ function parseFile({ ts, file: { path, text } }) {
   return { path, node, imports, own, exports, stars }
 }
 
+const allNames = ({ guards, signedIn, testGuards }) => [
+  ...guards,
+  ...signedIn,
+  ...testGuards,
+]
+
 /**
- * Which of the app's files an import names, by the paths and aliases of its
- * tsconfig.json. Undefined for a package, and for a name that leads nowhere.
+ * The file that declares each guard. None for a guard of a package and for a constant
+ * of the build, which the app does not declare. Throws when the settings leave it open.
  */
-function moduleResolver({ ts, app, byPath }) {
-  const { config = {} } = ts.readConfigFile(
-    join(app, 'tsconfig.json'),
-    ts.sys.readFile,
+function guardHomes({ files, names, parse }) {
+  return new Map(
+    allNames(names).map(({ name, file }) => {
+      const declared = files
+        .filter(({ text }) => text.includes(name))
+        .map(({ path }) => path)
+        .filter((path) => parse(path).own.has(name))
+      if (file && !declared.includes(file))
+        throw new Error(
+          `its settings name ${file}#${name}, and ${declared.length > 0 ? `${declared.join(' and ')} declares it` : 'no file it reads declares that'}`,
+        )
+      if (!file && declared.length > 1)
+        throw new Error(
+          `${name} is declared in ${declared.join(' and ')}. Say in .standards.json which one is the guard, as ${declared.map((path) => `"${path}#${name}"`).join(' or ')}, or give the other another name`,
+        )
+      return [name, file ?? declared[0]]
+    }),
   )
-  // Only the options are wanted, so no file is listed.
-  const host = { ...ts.sys, readDirectory: () => [] }
-  const options = {
-    ...ts.parseJsonConfigFileContent(config, host, app).options,
-    moduleResolution: ts.ModuleResolutionKind.Bundler,
-    module: ts.ModuleKind.ESNext,
-    allowJs: true,
-    preserveSymlinks: true,
-  }
-  const cache = ts.createModuleResolutionCache(app, (name) => name, options)
-  return (from, importer) => {
-    const { resolvedModule } = ts.resolveModuleName(
-      from,
-      join(app, importer),
-      options,
-      ts.sys,
-      cache,
-    )
-    if (!resolvedModule) return
-    const path = relative(app, resolvedModule.resolvedFileName)
-      .split(sep)
-      .join('/')
-    return byPath.has(path) ? path : undefined
-  }
 }
 
 /**
  * Whether each guard is a middleware ("value") or a function that makes one
  * ("factory"), from its declaration. Unknown when the app does not declare it once.
  */
-function guardKinds({ ts, files, names, parse }) {
+function guardKinds({ ts, files, names, parse, homes }) {
   const kinds = new Map()
-  for (const name of [
-    ...names.guards,
-    ...names.signedIn,
-    ...names.testGuards,
-  ]) {
+  for (const { name } of allNames(names)) {
     const found = files
-      .filter(({ text }) => text.includes(name))
+      .filter(({ path, text }) =>
+        homes ? path === homes.get(name) : text.includes(name),
+      )
       .flatMap(({ path }) => {
         const declared = parse(path).own.get(name)
         if (!declared) return []
@@ -327,11 +375,15 @@ function guardKinds({ ts, files, names, parse }) {
   return kinds
 }
 
-function makeReader({ ts, names, kinds, parse, files, fileOf }) {
+/**
+ * Reads the edges of a file. With `homes`, the file that declares each guard, a guard
+ * counts only when its name leads there. Without, any guard of that name counts.
+ */
+function makeReader({ ts, names, kinds, parse, files, fileOf, homes }) {
   const levels = [
-    ...names.testGuards.map((name) => [name, 'testGuards']),
-    ...names.guards.map((name) => [name, 'guard']),
-    ...names.signedIn.map((name) => [name, 'signedIn']),
+    ...names.testGuards.map(({ name }) => [name, 'testGuards']),
+    ...names.guards.map(({ name }) => [name, 'guard']),
+    ...names.signedIn.map(({ name }) => [name, 'signedIn']),
   ]
   const levelOf = new Map(levels)
 
@@ -381,8 +433,11 @@ function makeReader({ ts, names, kinds, parse, files, fileOf }) {
     }
   }
 
-  /** Where the app declares what a name stands for, or undefined. */
-  const trace = (node, source) => {
+  /**
+   * Where the app declares what a name stands for, or undefined. `path` receives each
+   * place on the way there.
+   */
+  const trace = (node, source, path = []) => {
     const seen = new Set()
     for (;;) {
       let found
@@ -401,6 +456,7 @@ function makeReader({ ts, names, kinds, parse, files, fileOf }) {
       }
       if (!found) return
       const key = `${found.source.path}#${found.name}`
+      path.push(key)
       const declared = unwrap(found.source.own.get(found.name))
       // `const start = authed` is another name for the same thing.
       if (!declared || !ts.isIdentifier(declared) || seen.has(key))
@@ -419,6 +475,38 @@ function makeReader({ ts, names, kinds, parse, files, fileOf }) {
     return found?.declared
       ? { node: found.declared, source: found.source }
       : { node, source }
+  }
+
+  /** Whether a file gives `name` a meaning below its top level, or by destructuring. */
+  const redeclares = ({ node: file, own }, name) => {
+    const visit = (node) => {
+      const isDeclared =
+        (ts.isVariableDeclaration(node) ||
+          ts.isBindingElement(node) ||
+          ts.isParameter(node) ||
+          ts.isFunctionDeclaration(node) ||
+          ts.isClassDeclaration(node)) &&
+        node.name &&
+        ts.isIdentifier(node.name) &&
+        node.name.text === name
+      const isOwn =
+        own.has(name) &&
+        (node.parent === file || node.parent?.parent?.parent === file)
+      return (isDeclared && !isOwn) || ts.forEachChild(node, visit) || false
+    }
+    return file.text.includes(name) && visit(file)
+  }
+
+  /** Why a name is not the guard it says it is, or undefined. */
+  const isAnother = (node, source, name) => {
+    if (!homes) return
+    const home = homes.get(name)
+    const path = []
+    trace(node, source, path)
+    const isIt = home ? path.includes(`${home}#${name}`) : path.length === 0
+    const written = ts.isIdentifier(node) ? node : node.expression
+    if (isIt && !redeclares(source, written.text)) return
+    return `${name} here is not the one that ${home ? `${home} declares` : 'the settings mean, which the app does not declare'}`
   }
 
   /** The strongest guard among `found`, with the near misses as the reason. */
@@ -457,6 +545,8 @@ function makeReader({ ts, names, kinds, parse, files, fileOf }) {
         ? readGuard(target.node, target.source)
         : {}
     }
+    const other = isAnother(called ? node.expression : node, source, name)
+    if (other) return { why: other }
     const { kind, takes } = kinds.get(name) ?? {}
     if (kind === 'factory' && !called)
       return { why: `${name} is named but never called` }
@@ -489,6 +579,7 @@ function makeReader({ ts, names, kinds, parse, files, fileOf }) {
   const edge = ({ node, source, name, ...rest }) => ({
     at: `${source.path}#${name}`,
     name,
+    key: `${source.path}:${node.getStart(source.node)}#${name}`,
     ...place(node, source),
     ...rest,
   })
@@ -696,42 +787,67 @@ function makeReader({ ts, names, kinds, parse, files, fileOf }) {
     return ts.isObjectLiteralExpression(node) ? { node, source } : undefined
   }
 
-  /** Whether a handler starts by refusing every call outside tests. */
+  /** A value that is always true, so that `!value` closes nothing. */
+  const isAlwaysTrue = (name) => {
+    const home = homes?.get(name)
+    if (!home) return false
+    let node = unwrap(parse(home).own.get(name))
+    if (!node) return false
+    if (
+      node.kind === ts.SyntaxKind.TrueKeyword ||
+      ts.isObjectLiteralExpression(node) ||
+      ts.isArrayLiteralExpression(node)
+    )
+      return true
+    while (ts.isCallExpression(node) || ts.isPropertyAccessExpression(node))
+      node = node.expression
+    return originalName(node, parse(home)) === 'createMiddleware'
+  }
+
+  /** The guard for tests that a handler starts with, as `best` takes it, if any. */
   const refusesOutsideTests = ({ node: fn, source }) => {
-    if (!ts.isFunctionLike(fn) || !fn.body) return false
+    if (!ts.isFunctionLike(fn) || !fn.body) return
     // `({ request }) => shiftNow(request)` starts where shiftNow does.
     const call = returnedBy(fn)
     if (call && ts.isCallExpression(call) && ts.isIdentifier(call.expression)) {
       const target = resolve(call.expression, source)
-      return target.node !== fn && refusesOutsideTests(target)
+      return target.node === fn ? undefined : refusesOutsideTests(target)
     }
     const first = ts.isBlock(fn.body) ? fn.body.statements[0] : undefined
-    if (!first || !ts.isIfStatement(first)) return false
+    if (!first || !ts.isIfStatement(first)) return
     const then = ts.isBlock(first.thenStatement)
       ? first.thenStatement.statements[0]
       : first.thenStatement
     if (!then || !(ts.isReturnStatement(then) || ts.isThrowStatement(then)))
-      return false
-    const closes = (written) => {
-      const node = unwrap(written)
+      return
+    const closes = (condition) => {
+      const node = unwrap(condition)
       if (
         ts.isBinaryExpression(node) &&
         node.operatorToken.kind === ts.SyntaxKind.BarBarToken
       )
-        return closes(node.left) || closes(node.right)
+        return [closes(node.left), closes(node.right)].reduce((a, b) =>
+          a?.level ? a : (b ?? a),
+        )
       if (
         !ts.isPrefixUnaryExpression(node) ||
         node.operator !== ts.SyntaxKind.ExclamationToken
       )
-        return false
+        return
       const flag = unwrap(node.operand)
       const called = ts.isCallExpression(flag)
-      const name = originalName(called ? flag.expression : flag, source)
+      const written = called ? flag.expression : flag
+      const name = originalName(written, source)
       // `!enabled` is never true when `enabled` is a function nobody called.
-      return (
-        levelOf.get(name) === 'testGuards' &&
-        !(kinds.get(name)?.kind === 'factory' && !called)
+      if (
+        levelOf.get(name) !== 'testGuards' ||
+        (kinds.get(name)?.kind === 'factory' && !called)
       )
+        return
+      if (!called && isAlwaysTrue(name))
+        return { why: `!${name} is never true, so it closes nothing` }
+      const why = isAnother(written, source, name)
+      return why ? { why } : { level: 'testGuards' }
     }
     return closes(first.expression)
   }
@@ -769,16 +885,16 @@ function makeReader({ ts, names, kinds, parse, files, fileOf }) {
   }
 
   /**
-   * Start runs a parent route's server.middleware before a child's handler. The
-   * generated route tree says which route is whose parent.
+   * Each route file's place in the generated route tree: { parent, address }, where a
+   * layout with no address of its own has none.
    */
-  const parentPaths = new Map()
+  const tree = new Map()
   for (const { path } of files.filter((f) => ROUTE_TREE.test(f.path))) {
-    const tree = parse(path)
+    const generated = parse(path)
     const importOf = (name) => {
-      const imported = tree.imports.get(name)
+      const imported = generated.imports.get(name)
       if (imported) return fileOf(imported.from, path)
-      let node = tree.own.get(name)
+      let node = generated.own.get(name)
       while (
         node &&
         (ts.isCallExpression(node) ||
@@ -790,32 +906,51 @@ function makeReader({ ts, names, kinds, parse, files, fileOf }) {
         ? importOf(node.text)
         : undefined
     }
-    for (const [name, node] of tree.own) {
-      const child = node && importOf(name)
+    // A route with a lazy file alone: `.lazy(() => import('./routes/a.lazy'))`.
+    const lazyFile = (node) => {
+      const visit = (n) =>
+        ts.isCallExpression(n) &&
+        n.expression.kind === ts.SyntaxKind.ImportKeyword &&
+        n.arguments[0]
+          ? fileOf(n.arguments[0].text, path)
+          : ts.forEachChild(n, visit)
+      return node ? visit(node) : undefined
+    }
+    const routeFile = (name) =>
+      importOf(name) ?? lazyFile(generated.own.get(name))
+    for (const [name, node] of generated.own) {
+      const child = node && routeFile(name)
       const visit = (n) => {
         if (ts.isPropertyAssignment(n) && keyOf(n) === 'getParentRoute') {
           const parent = ts.isFunctionLike(n.initializer)
             ? returnedBy(n.initializer)
             : undefined
           if (parent && ts.isIdentifier(parent))
-            parentPaths.set(child, importOf(parent.text))
+            tree.set(child, {
+              parent: routeFile(parent.text),
+              address: property(n.parent, 'path')?.initializer.text,
+            })
         } else ts.forEachChild(n, visit)
       }
       if (child) visit(node)
     }
   }
 
+  /**
+   * Start runs a parent route's server.middleware before a child's handler, so a child
+   * has the guards of its parents.
+   */
   const inherited = (path) => {
     const guards = []
     const seen = new Set([path])
     for (
-      let up = parentPaths.get(path);
+      let up = tree.get(path)?.parent;
       up && !seen.has(up);
-      up = parentPaths.get(up)
+      up = tree.get(up)?.parent
     ) {
       seen.add(up)
       const source = parse(up)
-      for (const options of routeOptions(source)) {
+      for (const { options } of routeOptions(source)) {
         const { block } = serverBlock(options, source) ?? {}
         if (block) guards.push(...middlewareOf(block))
       }
@@ -824,12 +959,36 @@ function makeReader({ ts, names, kinds, parse, files, fileOf }) {
     return guards.map(({ level }) => ({ level }))
   }
 
-  const routeEdges = (options, source) => {
+  /** Whether a route's address, or else its file, is under /api/test. */
+  const isForTests = (address, path) => {
+    const written =
+      address ??
+      path
+        .replace(/^.*\broutes\//, '')
+        .replace(/\.[^./]*$/, '')
+        .replaceAll('.', '/')
+    // `_layout` and `(group)` are no part of the address.
+    const parts = written
+      .split('/')
+      .filter((part) => part && !/^(_|\(.*\)$)/.test(part))
+    return parts[0] === 'api' && parts[1] === 'test'
+  }
+
+  const routeEdges = ({ options, address }, source) => {
+    const forTests = isForTests(address, source.path)
     const read = serverBlock(options, source)
     if (!read) return []
     const { block } = read
     if (!block)
-      return [edge({ node: read.at, source, name: 'server', why: read.why })]
+      return [
+        edge({
+          node: read.at,
+          source,
+          name: 'server',
+          forTests,
+          why: read.why,
+        }),
+      ]
     const shared = [...middlewareOf(block), ...inherited(source.path)]
     const handlers = property(block.node, 'handlers')
     if (!handlers && isPlain(block.node)) return []
@@ -841,6 +1000,7 @@ function makeReader({ ts, names, kinds, parse, files, fileOf }) {
           node: options,
           source,
           name: 'handlers',
+          forTests,
           level,
           why: why ?? 'its handlers cannot all be followed',
         }),
@@ -858,16 +1018,23 @@ function makeReader({ ts, names, kinds, parse, files, fileOf }) {
         }
         if (ts.isCallExpression(handler.node))
           guards.push(readGuard(handler.node, handler.source))
-        if (refusesOutsideTests(handler)) guards.push({ level: 'testGuards' })
+        const refusal = refusesOutsideTests(handler)
+        if (refusal) guards.push(refusal)
         const { line } = place(p, methods.source)
         return {
-          ...edge({ node: options, source, name: keyOf(p), ...best(guards) }),
+          ...edge({
+            node: options,
+            source,
+            name: keyOf(p),
+            forTests,
+            ...best(guards),
+          }),
           ...(methods.source === source ? { line } : {}),
         }
       })
   }
 
-  /** The options object of every route a file creates. */
+  /** Every route a file creates, as { options, name, address }. */
   const routeOptions = (source) => {
     const found = []
     const visit = (node) => {
@@ -883,10 +1050,19 @@ function makeReader({ ts, names, kinds, parse, files, fileOf }) {
       )
         call = call.parent
       const direct = name === 'createRoute' || name === 'createRootRoute'
+      const [first] = node.arguments
+      const route = {
+        name,
+        address:
+          !direct && first && ts.isStringLiteralLike(first)
+            ? first.text
+            : undefined,
+      }
       if (call.arguments[0] && (direct || call !== node))
-        found.push(call.arguments[0])
+        found.push({ ...route, options: call.arguments[0] })
       for (const { method, args } of chainFrom(call).calls)
-        if (method === 'update' && args[0]) found.push(args[0])
+        if (method === 'update' && args[0])
+          found.push({ ...route, options: args[0] })
     }
     visit(source.node)
     return found
@@ -912,5 +1088,28 @@ function makeReader({ ts, names, kinds, parse, files, fileOf }) {
     return found
   }
 
-  return { serverFns, routes }
+  const pages = pageReader({
+    ts,
+    files,
+    parse,
+    tree,
+    reader: {
+      resolve,
+      trace,
+      valueOf,
+      keyOf,
+      returnedBy,
+      originalName,
+      routeOptions,
+      place,
+      isTree: (path) => ROUTE_TREE.test(path),
+      /** Whether a call hands a list with a guard in force to .middleware(). */
+      namesGuard: (call, source) =>
+        ts.isPropertyAccessExpression(call.expression) &&
+        call.expression.name.text === 'middleware' &&
+        Boolean(best(readMiddleware(call.arguments[0], source)).level),
+    },
+  })
+
+  return { serverFns, routes, pages }
 }

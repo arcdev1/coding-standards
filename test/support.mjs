@@ -112,7 +112,8 @@ import standards from './standards/tanstack-lint/index.mjs'
 export default [
   {
     files: ['**/*.{ts,tsx}'],
-    languageOptions: { parser, parserOptions: { ecmaFeatures: { jsx: true } } },
+    // Types too: standards/floating-promise and standards/misused-promise read them.
+    languageOptions: { parser, parserOptions: { project: true, ecmaFeatures: { jsx: true } } },
   },
   // The app's own use of the rule whose options a later block would replace.
   { rules: { 'no-restricted-syntax': ['error', 'WithStatement'] } },
@@ -137,7 +138,7 @@ export function makeApp({ eslint = 'eslint10', files = {} } = {}) {
     join(ROOT, 'node_modules/@typescript-eslint/parser'),
     join(modules, '@typescript-eslint/parser'),
   )
-  for (const name of ['dependency-cruiser', 'typescript'])
+  for (const name of ['dependency-cruiser', 'typescript', 'typescript-eslint'])
     symlinkSync(join(ROOT, 'node_modules', name), join(modules, name))
   // A file that imports a check which is off would import a file that is not there.
   const { checks = {} } = files['.standards.json'] ?? {}

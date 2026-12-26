@@ -177,15 +177,28 @@ test('--baseline counts what --check finds, also where a comment hides it', () =
       '.standards.json': { checks: LINT_ALONE },
       'src/a.ts':
         '/* eslint-disable standards/no-todo -- x */\n// TODO: one\nexport {}\n',
-      'src/old/b.ts': '// TODO: two\nexport {}\n',
+      'old/b.ts': '// TODO: two\nexport {}\n',
     },
   })
-  lastBlock(app, "{ ignores: ['src/old/**'] }")
+  lastBlock(app, "{ ignores: ['old/**'] }")
   sync(app)
   const { code, out } = runner(app, ['--baseline'])
   assert.equal(code, 0, out)
   assert.match(out, /no-todo: adopted with 2/)
   assertCheck(app)
+})
+
+test('--check refuses a config that ignores a folder in src', () => {
+  const app = adopted({ files: { 'src/old/b.ts': 'export {}\n' } })
+  lastBlock(app, "{ ignores: ['src/old/**'] }")
+  // Only the app's own ESLint has the types these rules need.
+  for (const id of ['floating-promise', 'misused-promise'])
+    assertCheck(
+      app,
+      new RegExp(
+        `standards/${id} is not run, because the config ignores it, for src/old/b\\.ts`,
+      ),
+    )
 })
 
 test('--check fails on a file that ESLint cannot read, and names it', () => {
@@ -253,10 +266,15 @@ const typedApp = (files) => {
 test('--check does not run a rule that needs types, and says so', () => {
   const app = typedApp({ 'src/a.ts': 'export const word = 1\n' })
   assertCheck(app)
-  assert.match(
-    runner(app, ['--check']).out,
-    /Not run here, because it needs types: standards\/typed-word\. The app's own `lint` script runs it\./,
+  const [, typed] = runner(app, ['--check']).out.match(
+    /Not run here, because they need types: (.*)\. The app's own `lint` script runs them\./,
   )
+  // Every shipped rule that needs types, and the one of this test.
+  assert.deepEqual(typed.split(', ').sort(), [
+    'standards/floating-promise',
+    'standards/misused-promise',
+    'standards/typed-word',
+  ])
   assert.deepEqual(lint(app)['standards/typed-word'], ['src/a.ts:1'])
 })
 

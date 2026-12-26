@@ -28,7 +28,7 @@ Still to do after the adoption. The baseline holds these, so `standards:check` i
 - The accessibility check in the browser suite.
 - `requireAssertions` in the Vitest config.
 - The ready-mark step, where a label starts the full run.
-- The scheduled step that runs `host-rules`.
+- The weekly workflow that runs `host-rules`.
 - A test of the statement count for each representative request.
 - The tag or the scenario of each page that `bdd-coverage` names.
 - A guard on each page that should have one.
@@ -54,7 +54,7 @@ Added:
   and each needs a test that counts it. An app with no list records one violation.
 - `bdd-coverage`, for `tanstack-start`: every page has a scenario that runs, by its `@route:` tag or by an
   address that a scenario or a step names. It replaces the copied script behind `bdd:check`.
-- `host-rules`, for `tanstack-start`: a nightly step asks GitHub or Gitea whether the default branch and
+- `host-rules`, for `tanstack-start`: a weekly workflow asks GitHub or Gitea whether the default branch and
   each production branch still require a pull request and a check that runs, refuse a force-push, and
   are reserved for the owner.
 - `client-canary`, for `tanstack-start`: CI builds the app with a random marker in each server variable

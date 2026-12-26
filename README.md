@@ -336,9 +336,31 @@ that takes settings:
 - **`host-rules`** needs `production`, the branches whose every push deploys. An app that deploys nowhere
   writes `"production": { "none": "why" }`. `accepted` lists a gap that has to stay, and fails when the
   gap is gone.
-  - Add this step to a scheduled job, after the package install:
-    `- run: node standards/host-rules/host.mjs` with `env: { GITHUB_TOKEN: '${{ github.token }}' }`.
-    It only reads.
+  - Give it a workflow file of its own that runs weekly, such as `.github/workflows/host-rules.yml`:
+
+    ```yaml
+    name: Host rules
+    on:
+      schedule: [{ cron: '17 7 * * 1' }]
+    permissions: { contents: read }
+    jobs:
+      host:
+        runs-on: ubuntu-24.04
+        timeout-minutes: 5
+        steps:
+          - uses: actions/checkout@<full commit SHA> # <version>
+          - uses: pnpm/action-setup@<full commit SHA> # <version>
+          - uses: actions/setup-node@<full commit SHA> # <version>
+            with: { node-version-file: .nvmrc }
+          - run: pnpm install --frozen-lockfile
+          - run: node standards/host-rules/host.mjs
+            env: { GITHUB_TOKEN: '${{ github.token }}' }
+    ```
+
+    It only reads, and costs about one billed minute a week. In an app that is not at the root of its
+    repository, the last two steps run in the app's folder.
+  - A step in the nightly job is refused when that job, or one it waits for, has an `if`. The nightly run
+    has one where it skips a day with no new commit, and a skipped job asks nothing.
   - A workflow's token cannot see who may pass a rule by. After each change of the rules, an
     administrator runs
     `GITHUB_REPOSITORY=owner/name GITHUB_TOKEN=$(gh auth token) node standards/host-rules/host.mjs`.
@@ -443,8 +465,9 @@ Do this in one pull request. An app that still has 5.0 does the steps of the 5.1
 
 1. Copy the 5.2 `scripts/standards-sync.mjs` into the app, then run it with no arguments to sync.
 2. Write the settings in `.standards.json`: `owner`, `legal` for `text-entries`, `production` for
-   `host-rules`, and an `off` with its reason for each check that cannot apply. An app whose CI runs only on Azure
-   DevOps writes that as the `off` of `ci-workflows` and `host-rules`. After you add an `off`, sync again.
+   `host-rules`, and an `off` with its reason for each check that cannot apply. An app whose CI runs only
+   on Azure DevOps writes that as the `off` of `ci-workflows` and `host-rules`. After you add an `off`,
+   sync again.
 3. Run `pnpm standards:check` and add the `source` that it prints to each `values` entry. Read the code
    behind the value first.
 4. With the test database running, run `node scripts/standards-sync.mjs --baseline`. It writes the
@@ -452,9 +475,10 @@ Do this in one pull request. An app that still has 5.0 does the steps of the 5.1
 5. Write an `exempt` entry with a reason for each public page. Leave a page that should have a guard in
    the baseline.
 6. Fix what takes a minute, such as `--max-warnings 0` in `lint`, the name `Smoke check`, and the
-   `db:push` script. Put the wrapper of `client-canary` in front of the build command in CI. Delete the copied script behind `bdd:check`, its test and its config, the `bdd:check`
-   scripts, and their CI step: `bdd-coverage` replaces them. Set `tagged`, if every page has its tag.
-   Then run `--baseline` again, and commit the file.
+   `db:push` script. Put the wrapper of `client-canary` in front of the build command in CI. Delete the
+   copied script behind `bdd:check`, its test and its config, the `bdd:check` scripts, and their CI step:
+   `bdd-coverage` replaces them. Set `tagged`, if every page has its tag. Then run `--baseline` again, and
+   commit the file.
 7. Copy the workflow of [the approval job](#the-approval-job). Require its check only after this pull
    request is merged.
 

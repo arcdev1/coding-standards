@@ -259,10 +259,10 @@ of every promise. `void` handles nothing: write it only before a call that canno
 The sync copies these checks into `standards/`, beside this file:
 
 - **`tanstack-lint`** holds the lint rules this standard needs. They cover forms, the date and
-  number wrappers, page waits, suppressions with no reason, `TODO` comments, exports and imports,
-  the shape of the data-access module, lists with no limit, positional parameters, lost promises,
-  clock and environment reads in services, lost error causes, mocked databases, session reads, and
-  literal colors.
+  number wrappers, page waits, sleeps in tests, database imports in steps, suppressions with no
+  reason, `TODO` comments, exports and imports, the shape of the data-access module, lists with no
+  limit, positional parameters, lost promises, clock and environment reads in services, lost error
+  causes, mocked databases, session reads, and literal colors.
 - **`postgres-schema`** is a test that reads the migrated database. It checks the rules of
   [§7.1](#71-schema-and-data-modeling), [§7.3](#73-optimistic-locking) and
   [§7.5](#75-round-trips-and-connections).

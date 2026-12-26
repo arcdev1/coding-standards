@@ -20,8 +20,6 @@ code is held to the check. `standards:check` still fails between the sync and th
   as a loop. The check now asks git which files it ignores. An ignored file that the app's own source
   imports still counts, so a loop through a generated file is still found, and a tracked file counts
   whatever `.gitignore` says.
-- An ignored `b.js` beside `b.ts` no longer hides a loop between the TypeScript files, or reports it
-  under the name of the build.
 - An app only syncs, unless its baseline records a loop inside an ignored build: then run
   `node scripts/standards-sync.mjs --baseline` once, and those entries go.
 

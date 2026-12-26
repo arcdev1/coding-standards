@@ -585,7 +585,8 @@ test('in a workspace, an ignored build needs no setting until a file imports it'
   })
   assertFails(
     app,
-    'apps/web/src/lib/x.ts imports seed.js, which no package in .standards.json holds',
+    'apps/web/src/lib/x.ts imports seed.js, which git ignores',
+    'does not name the root package',
   )
 })
 
@@ -638,6 +639,36 @@ test('a root config file that leads to an ignored root script stops the check', 
       ignored: '/seed.ts',
       files: seed,
     }),
+  )
+})
+
+test('a root config file may be compiled in place, and have any name', () => {
+  const app = workspaceWith({
+    tracked: {
+      'shared.config.ts': 'export const s = 1\n',
+      '-t.config.ts': `import './shared.config'\n`,
+      'apps/web/src/a.ts': `import '../../../shared.config'\n`,
+    },
+    ignored: '/*.js\n/apps/web/src/*.js',
+    files: { 'shared.config.js': '', 'seed.js': '' },
+  })
+  assertPasses(app)
+  // The compiled one leads to an ignored script.
+  write(app, { 'shared.config.js': `import './seed.js'\n` })
+  assertFails(
+    app,
+    'shared.config.js imports seed.js, which git ignores',
+    NO_ROOT,
+  )
+  // The reason names the import, also when it leads into a package.
+  write(app, {
+    'shared.config.js': '',
+    '-t.config.ts': `import './apps/web/src/main'\n`,
+    'apps/web/src/main.js': '',
+  })
+  assertFails(
+    app,
+    '-t.config.ts imports apps/web/src/main.js, which git ignores',
   )
 })
 
@@ -710,34 +741,17 @@ test('a repository of its own inside the app is not ignored', () => {
   assertFails(mobile, 'does not name the package apps/mob')
 })
 
-test('an ignored build beside its source hides no loop of the source', () => {
-  for (const [kind, ending] of [
-    ['import type {}', ''],
-    ['import type {}', '.js'],
-    ['import {}', ''],
-  ]) {
-    const app = appWith(CLEAN)
-    commitWith(app, '/src/*.js')
-    write(app, {
-      'src/a.ts': `${kind} from './b${ending}'\n`,
-      'src/b.tsx': `${kind} from './a${ending}'\n`,
-      'src/a.js': '',
-      'src/b.js': '',
-    })
-    assertFails(
-      app,
-      'src/a.ts:1 imports src/b.tsx',
-      'src/b.tsx:1 imports src/a.ts',
-    )
-  }
-})
-
 test('the failure says that git gave no answer, and why', () => {
   const app = appWith(CLEAN)
   commitWith(app, '/orders/')
   write(app, inEach(['orders'], BUNDLE))
   // Git's own switch for its tests: the folder belongs to somebody else.
-  const refused = { GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' }
+  const refused = {
+    GIT_TEST_ASSUME_DIFFERENT_OWNER: '1',
+    // The machine's own config may trust every folder.
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: '/dev/null',
+  }
   const { code, out } = runner(app, ['--check'], refused)
   assert.equal(code, 1)
   assert.match(out, /@not\/installed\n.*Git did not say .*dubious ownership/)

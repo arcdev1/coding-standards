@@ -180,6 +180,9 @@ tree, counts like any other.
   file counts, and a failure says why.
 - **Two kinds of ignored build still count:** one behind an ignored symlink to a folder, and one inside
   a submodule or another repository in the app.
+- **A build beside its source can hide a loop on a local run.** With an ignored `b.js` beside `b.ts`, an
+  import of `./b` leads to the build. The loop is then missed, or reported under the build's name. A
+  run with no build finds it, so in CI run the check before the build.
 - **An ignored build is still opened,** so one that `dependency-cruiser` cannot parse stops the check.
 
 **Adopt the checks in one pull request** that holds the sync, the wiring and the

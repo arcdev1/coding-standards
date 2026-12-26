@@ -483,21 +483,28 @@ Do this in one pull request. An app that still has 5.0 does the steps of the 5.1
 2. Write the settings in `.standards.json`: `owner`, `legal` for `text-entries`, `production` for
    `host-rules`, and an `off` with its reason for each check that cannot apply. An app whose CI runs only
    on Azure DevOps writes that as the `off` of `ci-workflows` and `host-rules`. After you add an `off`,
-   sync again. An app with tags of its own kinds, such as `@rule:`, names the command that lists each kind
-   under `surfaces` of `bdd-coverage` now, before the first `--baseline`.
-3. Run `pnpm standards:check` and add the `source` that it prints to each `values` entry. Read the code
-   behind the value first.
-4. With the test database running, run `node scripts/standards-sync.mjs --baseline`. It writes the
+   sync again.
+3. **If the scenarios have tags of other kinds than `@route:`, such as `@rule:`,** name the command that
+   lists each kind under `surfaces` of `bdd-coverage`. Do it before the first `--baseline`: until then
+   `bdd-coverage` stops, and `standards:check` prints the line to add.
+4. If `.standards.json` has `values` entries, run `pnpm standards:check`. It fails, because the baseline
+   does not record the new rules yet. Below that message, a finding for each entry prints its `source`.
+   Read the code behind the value, then add the `source` to the entry. It is what makes the check report a
+   later change of that code. Without it, step 5 records the finding, the check passes, and nobody is told
+   when the value is no longer true.
+5. With the test database running, run `node scripts/standards-sync.mjs --baseline`. It writes the
    findings of the new rules to `standards-baseline.json`. The counts of the old rules must not rise.
-5. Write an `exempt` entry with a reason for each public page. Leave a page that should have a guard in
+6. Write an `exempt` entry with a reason for each public page. Leave a page that should have a guard in
    the baseline.
-6. Fix what takes a minute, such as `--max-warnings 0` in `lint`, the name `Smoke check`, and the
-   `db:push` script. Put the wrapper of `client-canary` in front of the build command in CI. Delete the
-   copied script behind `bdd:check`, its test and its config, the `bdd:check` scripts, and their CI step:
-   `bdd-coverage` replaces them. Set `tagged`, if every page has its tag. Then run `--baseline` again, and
-   commit the file.
-7. Copy the workflow of [the approval job](#the-approval-job). Require its check only after this pull
-   request is merged.
+7. Fix what takes a minute, such as `--max-warnings 0` in `lint`, the name `Smoke check`, and the
+   `db:push` script. Put the wrapper of `client-canary` in front of the build command in CI. Set
+   `tagged`, if every page has its tag.
+8. Delete the copied script that `bdd-coverage` replaces. The `bdd:check` script in `package.json` names
+   its path and, after `--manifest`, its config. `bdd:check:test` names its test. Delete those three files,
+   both entries in `package.json`, and their CI step.
+9. Run `--baseline` again, and commit the file.
+10. Copy the workflow of [the approval job](#the-approval-job). Require its check only after this pull
+    request is merged.
 
 To try these steps in a copy of the app first, give the copy its own `node_modules` and set a test
 database of its own by hand. `--baseline` starts the app's Vitest, which writes to that database.

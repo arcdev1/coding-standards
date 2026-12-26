@@ -120,6 +120,8 @@ The sync copies these checks into `standards/`, beside this file:
   ([§11.1](#111-end-to-end-coverage)).
 - **`host-rules`** makes a scheduled workflow ask the Git host for its branch rules, and fails when one
   is gone ([§12.1](#121-continuous-integration-and-deploys)).
+- **`client-canary`** builds the app in CI with a marker in each server variable, and looks for the
+  markers in the client files ([§6](#6-server--client-boundary)).
 
 You wire in the first two. `standards:check` runs the others itself. Every app runs `import-loops`.
 An app records its old loops in the baseline and never switches the check off.
@@ -292,6 +294,8 @@ auth secrets included.
   `@tanstack/react-start/server-only`. Start's import protection then fails `vite build` when a
   client file reaches the module, and prints the import chain. In dev it only warns, so the build
   is the step that catches a leak.
+- **Build in CI through `standards/client-canary/build.mjs`**, which fails when a server value is in a
+  client file. Never deploy that build.
 - **Do not use `*.server.*` file names**, which break the [§4](#4-project-structure) names.
 - **Do not use a guard on `import.meta.env.SSR`.** The client build passes with that guard in place
   and ships the secrets.

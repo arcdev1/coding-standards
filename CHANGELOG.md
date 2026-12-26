@@ -52,6 +52,9 @@ Added:
 - `host-rules`, for `tanstack-start`: a nightly step asks GitHub or Gitea whether the default branch and
   each production branch still require a pull request and a check that runs, refuse a force-push, and
   are reserved for the owner.
+- `client-canary`, for `tanstack-start`: CI builds the app with a random marker in each server variable
+  and looks for the markers in the client files. `standards:check` reports an app whose CI does not do
+  that, and a deploy job that could take such a build.
 - `tanstack-lint` has thirteen new rules: `floating-promise`, `misused-promise`, `query-other-handle`,
   `list-limit`, `list-offset`, `positional-parameters`, `server-fn-file`, `pool-outside-db`,
   `repo-delete-throws`, `repo-error-code`, `sql-raw`, `source-file` and `ui-app-code`. The two promise

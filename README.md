@@ -148,6 +148,7 @@ to `standards/<name>/`. You import it, and never edit it.
 | `statement-counts`  | A statement counter for tests, and a test for each representative request                    | `pg`, `typescript`                                      |
 | `bdd-coverage`      | Refuses a page that no scenario that runs, and no step, names                                | `typescript`                                            |
 | `host-rules`        | Asks GitHub or Gitea, on a schedule, whether the branch rules still hold                     | none                                                    |
+| `client-canary`     | Looks for server values in the client build, in CI                                           | `yaml`                                                  |
 
 Which checks an app gets depends on its profile:
 
@@ -283,6 +284,9 @@ that takes settings:
     "host-rules": {
       "production": ["prod"],
       "accepted": [{ "branch": "prod", "rule": "reserved", "reason": "one person works here" }]
+    },
+    "client-canary": {
+      "keep": { "APP_*_PARAM": "the server fetches each named secret when it starts" }
     }
   }
 }
@@ -332,6 +336,10 @@ that takes settings:
   - A workflow's token cannot see who may pass a rule by. After each change of the rules, an
     administrator runs
     `GITHUB_REPOSITORY=owner/name GITHUB_TOKEN=$(gh auth token) node standards/host-rules/host.mjs`.
+- **`client-canary`** needs its wrapper in CI. Put it in front of the build command, as in
+  `run: node standards/client-canary/build.mjs pnpm build`. The wrapper runs only in CI, and its build
+  must never be deployed. `keep` names each variable that the build needs as it is, with the reason. A
+  `*` stands for any part of a name. `dir` names another client folder.
 - **`ci-workflows`** has no settings of its own. An app whose full run starts by a label needs `owner`,
   and a first job that runs `standards/ci-workflows/ready-mark.mjs`. That step takes the label off at a
   new commit, and refuses a label that the pull request's author gave.
@@ -432,7 +440,7 @@ Do this in one pull request. An app that still has 5.0 does the steps of the 5.1
 5. Write an `exempt` entry with a reason for each public page. Leave a page that should have a guard in
    the baseline.
 6. Fix what takes a minute, such as `--max-warnings 0` in `lint`, the name `Smoke check`, and the
-   `db:push` script. Delete the copied script behind `bdd:check`, its test and its config, the `bdd:check`
+   `db:push` script. Put the wrapper of `client-canary` in front of the build command in CI. Delete the copied script behind `bdd:check`, its test and its config, the `bdd:check`
    scripts, and their CI step: `bdd-coverage` replaces them. Set `tagged`, if every page has its tag.
    Then run `--baseline` again, and commit the file.
 7. Copy `standards/loosening/standards-approval.yml` to `.github/workflows/`. Require its check only after

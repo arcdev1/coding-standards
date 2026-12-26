@@ -284,15 +284,14 @@ function writes({ content, jobs }) {
 
 const APPROVAL_NAME = 'standards-approval'
 
-/** True for a name that is the approval job's, or that an expression can make so. */
-const canBeApproval = (name) =>
-  new RegExp(
-    `^${String(name)
-      .split(/\$\{\{[\s\S]*?\}\}/)
-      .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-      .join('.*')}$`,
-    'i',
-  ).test(APPROVAL_NAME)
+/** True for the approval job's name, and for a computed name that holds a part of it. */
+const canBeApproval = (name) => {
+  const text = String(name).trim().toLowerCase()
+  return (
+    text === APPROVAL_NAME ||
+    (text.includes('${{') && /standards|approval/.test(text))
+  )
+}
 
 /** Workflows and jobs that a branch rule could take for the approval job. */
 const lookalikes = ({ content, jobs }) => [

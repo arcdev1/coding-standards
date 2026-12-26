@@ -5,10 +5,15 @@ import { copyFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
+// A git hook sets GIT_DIR and others for its own repository. GIT_CONFIG_* stays: it can
+// hold the `safe.directory` that git needs.
+const ofHook = (name) => /^GIT_(?!CONFIG|SSH)/.test(name)
+
 export function git(dir, args, env = {}) {
+  const own = Object.entries(process.env).filter(([name]) => !ofHook(name))
   return execFileSync('git', ['-C', dir, ...args], {
     encoding: 'utf8',
-    env: { ...process.env, ...env },
+    env: { ...Object.fromEntries(own), ...env },
     maxBuffer: 256 * 1024 * 1024,
     stdio: ['ignore', 'pipe', 'pipe'],
   })

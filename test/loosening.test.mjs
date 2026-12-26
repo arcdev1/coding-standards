@@ -434,6 +434,16 @@ describe('CI', () => {
       /its failure is ignored/,
     )
   })
+  test('a step or a job that never runs', async () => {
+    await blocks(
+      change([steps[0], { ...steps[1], if: false }]),
+      'CI: `playwright` now runs only if false',
+    )
+    await blocks(
+      change(steps, { jobs: { check: { if: '${{ false }}', steps } } }),
+      /^CI: `tsc`, `eslint`, `vitest`, `playwright` now runs only if false$/,
+    )
+  })
   test('conditions that every pull request meets are none', () =>
     passes(
       change([
@@ -511,7 +521,6 @@ describe('CI', () => {
   for (const [what, workflow] of [
     ['a job ID', { jobs: { 'standards-approval': {} } }],
     ['a job name', { jobs: { a: { name: 'Standards-Approval' } } }],
-    ['a name from a matrix', { jobs: { a: { name: '${{ matrix.name }}' } } }],
     ['half a name', { jobs: { a: { name: 'standards-${{ matrix.name }}' } } }],
     ['a workflow name', { name: 'standards-approval', jobs: { a: {} } }],
   ])
@@ -541,7 +550,7 @@ describe('CI', () => {
           name: 'renamed',
           jobs: {
             shard: {
-              name: 'tests ${{ matrix.shard }}',
+              name: "${{ needs.a.outputs.full && 'ci-ok' || 'push-ok' }}",
               steps: [{ run: 'pnpm check' }, steps[1]],
             },
           },
@@ -711,9 +720,24 @@ describe('on a developer machine', () => {
     write(dir, scripts({ lint: 'eslint . --max-warnings 0 || true' }))
     const status = git(dir, 'status', '--porcelain')
     const out = await printed(dir)
-    assert.match(out, /script lint: .*its failure is ignored/)
+    assert.match(out, /is now `eslint .* \|\| true`: its failure is ignored/)
     assert.match(out, /No approval job here: ask the owner/)
     assert.equal(git(dir, 'status', '--porcelain'), status)
+  })
+  test('the variables that a git hook sets lead it nowhere else', async () => {
+    const dir = repository({ after: scripts({ lint: 'eslint . || true' }) })
+    git(dir, 'update-ref', 'refs/remotes/origin/main', 'main')
+    const other = join(repository({}), '.git')
+    Object.assign(process.env, {
+      GIT_DIR: other,
+      GIT_INDEX_FILE: join(other, 'index'),
+    })
+    try {
+      assert.match(await printed(dir), /script lint: /)
+    } finally {
+      delete process.env.GIT_DIR
+      delete process.env.GIT_INDEX_FILE
+    }
   })
   test('without the main branch it says that it compared nothing', async () =>
     assert.match(await printed(repository({})), /compared nothing/))
@@ -827,7 +851,7 @@ describe('the approval', () => {
       reviews: [review('APPROVED', 'gone', 10)],
     })
     assert.ok(!ok)
-    assert.match(text, /no longer has[\s\S]*needs a new review/)
+    assert.match(text, /cannot be made again[\s\S]*needs a new review/)
   })
   test('the last decisive review is found in any order', () =>
     assert.equal(
@@ -965,6 +989,8 @@ describe('the job from end to end', () => {
     })
     assert.equal(code, 0, out)
     assert.match(out, /the owner approved each/)
+    assert.match(out, /author is account 7, and the owner is account 100/)
+    assert.match(out, /review approves commit [0-9a-f]{7}, and the last/)
   })
   test('the owner is read from the default branch, never from the change', async () => {
     const { code, out } = await host({

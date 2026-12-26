@@ -67,41 +67,47 @@ export async function decide({ pull, reviews, owner, repository, listOf }) {
 
   const onTrust = user.id === owner
   const code = (line) => codeOf({ repository, number, line })
+  const who = `The author is account ${user.id}, and the owner is account ${owner}.`
   let covered = () => false
-  let gone = ''
+  let basis
   if (onTrust) {
     const codes = labels.some(({ name }) => name === LABEL)
       ? codesOnTrust(body)
       : new Set()
     covered = (line) => codes.has(code(line))
+    basis =
+      "Any approval here rests on trust: the author is the owner's account."
   } else {
     const commit = approvedCommit({ reviews, owner })
+    basis = commit
+      ? `The owner's review approves commit ${commit.slice(0, 7)}, and the last commit is ${head.sha.slice(0, 7)}.`
+      : 'No review by the owner approves this now.'
     if (commit) {
       try {
         const seen = new Set((await listOf(commit)).blocked)
         covered = (line) => seen.has(line)
       } catch {
-        gone = `The owner approved ${commit.slice(0, 7)}, which this host no longer has, so the list that this review saw cannot be made again. It needs a new review.`
+        basis += ` The list for ${commit.slice(0, 7)} cannot be made again, because this host no longer gives that commit or it cannot be read. It needs a new review.`
       }
     }
   }
   const show = (line) => `${blocked.indexOf(line) + 1} [${code(line)}] ${line}`
   const open = blocked.filter((line) => !covered(line))
   const done = blocked.filter(covered)
-  const trust =
-    "This approval rests on trust: the author is the owner's account."
 
   if (open.length === 0)
     out.push(
       `OK: the owner approved each of these ${blocked.length}.`,
-      ...(onTrust ? [trust] : []),
+      who,
+      basis,
       '',
       ...done.map(show),
     )
   else {
     out.push(
       `BLOCKED: this pull request loosens the coding standard's guards, and only the owner approves that. Not approved yet: ${open.length}.`,
-      ...(gone ? [gone] : []),
+      who,
+      basis,
       '',
       ...open.map(show),
       ...(done.length > 0 ? ['', 'Approved already:', ...done.map(show)] : []),
@@ -113,7 +119,6 @@ export async function decide({ pull, reviews, owner, repository, listOf }) {
         "1. The owner reads the list and answers. No agent writes the line below before that, and no agent ever submits a review with the owner's account.",
         `2. Add this line to the description, with the date and the owner's own words: Loosening approved YYYY-MM-DD [${open.map(code).join(' ')}]: "…"`,
         `3. Then set the label ${LABEL}. If it is on already, take it off and set it again. That starts this job.`,
-        trust,
       )
     else
       out.push(

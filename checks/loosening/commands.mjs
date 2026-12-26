@@ -224,7 +224,9 @@ export const toolText = ({ tool, file }) =>
   file && !TOOLS.has(tool) ? file.replace(/^.*\//, '') : tool
 
 export const commandText = (command) =>
-  [toolText(command), ...command.args].join(' ').replace(/\s+/g, ' ')
+  [toolText(command), ...command.args, ...(command.ignored ? ['|| true'] : [])]
+    .join(' ')
+    .replace(/\s+/g, ' ')
 
 export const sameCommand = (a, b) => {
   const key = (command) => {

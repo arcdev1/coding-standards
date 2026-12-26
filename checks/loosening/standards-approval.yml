@@ -5,8 +5,12 @@
 # It lists what a pull request loosens in the guards of the coding standard, and fails until
 # the owner has approved each line. The host takes this file from the default branch
 # (GitHub) or the target branch (Gitea), so a pull request cannot supply its own. It runs
-# nothing from the pull request and reads its files as data. The branch rule requires its
-# one job.
+# nothing from the pull request and reads its files as data.
+#
+# Require its result in the branch rule only after this file is merged. On GitHub the pull
+# request that adds it gets no run, and would wait forever. The name to require is
+# standards-approval on GitHub, and on Gitea
+# standards-approval / standards-approval (pull_request_target).
 #
 # A review starts no run, because the host would take that event's file from the pull
 # request. Any change of a label starts one.

@@ -17,11 +17,11 @@ code is held to the check. `standards:check` still fails between the sync and th
 
 - `import-loops` no longer counts a build that git ignores. A bundle written beside its source, in a
   folder with any name, made `standards:check` fail with "imports lead to no file", or was reported
-  as a loop. The check now asks git which files it ignores. An ignored file that the app's own source
-  imports still counts, so a loop through a generated file is still found, and a tracked file counts
-  whatever `.gitignore` says.
-- An app only syncs, unless its baseline records a loop inside an ignored build: then run
-  `node scripts/standards-sync.mjs --baseline` once, and those entries go.
+  as a loop. The check now asks git which files it ignores. An ignored file still
+  counts when a file that the check reads imports it, so a loop through such a generated file is still
+  found. A tracked file is never taken as ignored, whatever `.gitignore` says.
+- An app only syncs, unless its baseline records a loop among ignored files: then run
+  `node scripts/standards-sync.mjs --baseline` once, to drop the entries that no longer count.
 
 ## 5.1.0 — 2026-12-26
 

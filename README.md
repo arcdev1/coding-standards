@@ -169,17 +169,19 @@ also skips every folder named `dist`, `build` or `coverage`, and the web bundle 
 under `ios/` or `android/`.
 
 `import-loops` also leaves out a file that git ignores, such as a bundle a build writes beside its
-source, unless a file of the app imports it. A generated file that the source imports, such as a route
-tree, counts like any other.
+source, unless a file that the check reads imports it. A generated file that such a file imports, such
+as a route tree, counts like any other. The check does not read a package in `leftOut`, a folder whose
+name starts with a dot, or a root config file when the settings do not name ".".
 
 - **In a workspace,** the settings need not name a package when git ignores its `package.json` and every
-  script in it. A file that imports from such a package fails the check, which then says to name it.
-  In the same way, an ignored script in the root needs no "." until a file imports it, a root config
-  file included.
-- **When git gives no answer,** because there is no repository or git refuses the folder's owner, every
-  file counts, and a failure says why.
-- **Two kinds of ignored build still count:** one behind an ignored symlink to a folder, and one inside
-  a submodule or another repository in the app.
+  script in it. The check fails, and says to name it, when a file that it reads imports from such a
+  package. In the same way, an ignored script in the root needs no "." until a file that the check reads
+  imports it. For these two rules the check also looks at what the root config files import.
+- **When git gives no answer,** because there is no repository or git refuses the folder's owner, the
+  check takes no file as ignored, and a failure says why.
+- **Three kinds of ignored build still count:** one behind an ignored symlink to a folder, one inside a
+  submodule or another repository in the app, and one in a package that the settings name and that is
+  read in full, because git ignores its `package.json` or all of its scripts.
 - **A build beside its source can hide a loop on a local run.** With an ignored `b.js` beside `b.ts`, an
   import of `./b` leads to the build. The loop is then missed, or reported under the build's name. A
   run with no build finds it, so in CI run the check before the build.

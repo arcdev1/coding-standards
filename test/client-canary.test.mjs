@@ -129,7 +129,14 @@ test('a variable that the build needs is kept, with a reason', () => {
   }
   fails(needs, /the build failed.*"keep".*The Vite config reads API_SECRET/s)
   passes({ ...needs, settings: { keep: { API_SECRET: 'picks the pages' } } })
+  passes({ ...needs, settings: { keep: { 'API_*': 'picks the pages' } } })
+  // The pattern covers its own names and no other.
+  fails(
+    { body: leak('env.DATABASE_URL'), settings: { keep: { 'API_*': 'x' } } },
+    /DATABASE_URL is in/,
+  )
   fails({ settings: { keep: { GONE_KEY: 'x' } } }, /GONE_KEY, which no source/)
+  fails({ settings: { keep: { 'GONE_*': 'x' } } }, /GONE_\*, which no source/)
   fails({ settings: { keep: { API_SECRET: '' } } }, /no reason for API_SECRET/)
 })
 

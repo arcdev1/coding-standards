@@ -36,7 +36,12 @@ if (!process.env.CI && !process.env.TF_BUILD)
 
 const { keep = {}, dir } = readSettings()
 const names = serverVariables()
-const idle = Object.keys(keep).find((name) => !names.has(name))
+// A `*` stands for any part of a name, as in APP_*_PARAM.
+const matches = (pattern, name) =>
+  new RegExp(`^${pattern.replaceAll('*', '\\w+')}$`).test(name)
+const idle = Object.keys(keep).find(
+  (pattern) => ![...names].some((name) => matches(pattern, name)),
+)
 if (idle !== undefined)
   stop(
     `"keep" names ${idle}, which no source file or example env file names. Delete it in ${SETTINGS}`,
@@ -48,7 +53,9 @@ if (unexplained !== undefined)
 const run = randomBytes(8).toString('hex')
 const markers = new Map(
   [...names]
-    .filter((name) => !(name in keep))
+    .filter(
+      (name) => !Object.keys(keep).some((pattern) => matches(pattern, name)),
+    )
     .map((name, i) => [name, `canary${run}n${i}z`]),
 )
 if (markers.size === 0)

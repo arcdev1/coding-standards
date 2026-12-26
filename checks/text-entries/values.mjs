@@ -428,7 +428,7 @@ export function makeReader({ source, isStep }) {
       ? filledIn({ node, value: valueOf(callee, path) })
       : []
     if (results.some(({ hole, text }) => !hole || text)) return results
-    // A function that shapes an object it is given: defineCopy({ … }).
+    // A function that shapes an object it is given: makeCopy({ … }).
     if (path.length > 0) {
       const part = args
         .filter(ts.isObjectLiteralExpression)

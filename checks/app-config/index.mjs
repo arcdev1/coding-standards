@@ -340,11 +340,19 @@ function gateScripts({ pkg, tell, known }) {
 }
 
 /** Reports a gate command that covers less than the whole app, or fewer of the rules. */
+// It writes the tests that Playwright runs, so its last run before them counts.
+const BDDGEN = {
+  step: 'test:e2e',
+  tool: 'bddgen',
+  runs: ({ program }) => program === 'bddgen',
+}
+
 function gateArguments({ pkg, off, tell, stated }) {
-  for (const { step, tool, runs } of GATE) {
+  for (const { step, tool, runs } of [...GATE, BDDGEN]) {
     const at = `package.json#scripts.${step}`
     const list = commands(pkg.scripts ?? {}, step)
-    const all = list.filter(runs).map((command) => {
+    const counting = list.filter(runs).slice(tool === BDDGEN.tool ? -1 : 0)
+    const all = counting.map((command) => {
       const exported = list
         .slice(0, list.indexOf(command))
         .filter(({ program }) => program === 'export')
@@ -364,7 +372,7 @@ function gateArguments({ pkg, off, tell, stated }) {
     tell(
       'gate-arguments',
       at,
-      `package.json: the script "${step}" runs \`${text}\`, which checks less than the whole app, or by other rules. Remove ${words.map((word) => `\`${word}\``).join(', ')}, or say why it still checks everything in .standards.json, under app-config "values": ${JSON.stringify({ at, expression: text, value: tool, reason: '?' })} (§2)`,
+      `package.json: the script "${step}" runs \`${text}\`, with something that is not on this check's list of what a gate step may get, because it can make the step check less. Remove ${words.map((word) => `\`${word}\``).join(', ')}, or say why the step still checks everything in .standards.json, under app-config "values": ${JSON.stringify({ at, expression: text, value: tool, reason: '?' })} (§2)`,
     )
   }
 }

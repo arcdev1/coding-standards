@@ -248,32 +248,51 @@ with another, the step keeps its name and runs the combined command.
 `noFallthroughCasesInSwitch`, `noUncheckedSideEffectImports`, and `verbatimModuleSyntax`.
 
 **ESLint** starts from the framework's shared config (for this stack,
-`@tanstack/eslint-config`). Add as few deltas as possible. **Keep `no-use-before-define` off**
+`@tanstack/eslint-config`). A rule that the framework's config turns on stays on. `.standards.json`
+lists each one that the app lowers, with the reason. Four style rules are off for every app, because
+they found no fault: `import/order`, `sort-imports`, `@typescript-eslint/array-type` and
+`@typescript-eslint/require-await`. `lint` runs with `--max-warnings 0`. Handle the failure
+of every promise. `void` handles nothing: write it only before a call that cannot fail. **Keep `no-use-before-define` off**
 (or set `{ functions: false }` if you enable it), so lint allows the module order in
 [§5](#5-module-organization).
 
 The sync copies these checks into `standards/`, beside this file:
 
 - **`tanstack-lint`** holds the lint rules this standard needs. They cover forms, the date and
-  number wrappers, page waits, suppressions with no reason, `TODO` comments, exports and imports,
-  the shape of the data-access module, clock and environment reads in services, lost error causes,
-  mocked databases, session reads, and literal colors.
+  number wrappers, page waits, sleeps in tests, database imports in steps, suppressions with no
+  reason, `TODO` comments, exports and imports, the shape of the data-access module, lists with no
+  limit, positional parameters, lost promises, clock and environment reads in services, lost error
+  causes, mocked databases, session reads, and literal colors.
 - **`postgres-schema`** is a test that reads the migrated database. It checks the rules of
   [§7.1](#71-schema-and-data-modeling), [§7.3](#73-optimistic-locking) and
   [§7.5](#75-round-trips-and-connections).
-- **`import-loops`** reads every import and refuses a loop between files
+- **`import-loops`** reads every import, and refuses a loop between files and an import up the layers
   ([§4](#4-project-structure)).
 - **`ci-workflows`** reads the GitHub and Gitea workflow files
   ([§12.1](#121-continuous-integration-and-deploys)).
 - **`migrations`** compares the Drizzle migrations with their journal, their snapshots, the schema,
-  and the base branch ([§7.4](#74-migrations)).
-- **`permission-census`** finds every server function and route handler, and the guard each one names
-  ([§8.1](#81-permissions-and-navigation)).
-- **`app-config`** reads the configuration files, the package scripts, and the file names. It never runs
-  a config. A value that only a run could tell is stated in `.standards.json` with its reason.
+  and the base branch, and refuses `drizzle-kit push` ([§7.4](#74-migrations)).
+- **`permission-census`** finds every server function, route handler, page and test endpoint, and the
+  guard each one names ([§8.1](#81-permissions-and-navigation)).
+- **`app-config`** reads the configuration files, the package scripts, and the file names. It runs no
+  config except ESLint's, which ESLint resolves. A value that only a run could tell is stated in
+  `.standards.json` with its reason.
+- **`text-entries`** reads the app's own texts and the step code. Legal text is quoted in the step, no
+  text is empty, and every legal text is listed in `.standards.json`
+  ([§11.1](#111-end-to-end-coverage)).
+- **`statement-counts`** ships a counter that a test calls, and refuses a listed request that no test
+  counts ([§7.5](#75-round-trips-and-connections)).
+- **`bdd-coverage`** refuses a page that no scenario that runs, and no step, names
+  ([§11.1](#111-end-to-end-coverage)).
+- **`host-rules`** makes a scheduled workflow ask the Git host for its branch rules, and fails when one
+  is gone ([§12.1](#121-continuous-integration-and-deploys)).
+- **`client-canary`** builds the app in CI with a marker in each server variable, and looks for the
+  markers in the client files ([§6](#6-server--client-boundary)).
+- **`loosening`** lists what a change loosens in these guards, for the owner's approval
+  ([§12](#12-version-control-and-workflow)).
 
-You wire in the first two. `standards:check` runs the others itself. Every app runs `import-loops`.
-An app records its old loops in the baseline and never switches the check off.
+You wire in the first two. `standards:check` runs the others itself. Every app runs `import-loops`
+and `loosening`, and never switches one of them off. An app records its old loops in the baseline.
 
 Spread the lint rules last in the config, after the app's own blocks:
 
@@ -358,10 +377,15 @@ through other slices. Every import counts, including one that brings in only a t
 that runs late, and one that re-exports a name. Why: slices in a loop can only be
 understood, tested, and moved together, and each new import makes the group larger.
 
+- **Imports also point down between the layers.**
+  - A shared home imports no slice.
+  - A data-access module imports no transport edge, component, hook or route.
+  - A slice's logic imports no component, hook or route.
 - **To remove a loop, move what both slices need into a module below them.** Where that
   does not fit, pass it in as an argument.
 - **A module that wires slices together may import the slices it wires.** This is the
   composition root, here the auth singleton. The slices it wires never import it back.
+  The project's settings name each one.
 
 Slices are under `src/`, one folder each. Inside a slice, the filename suffix names the layer:
 
@@ -373,6 +397,8 @@ Slices are under `src/`, one folder each. Inside a slice, the filename suffix na
 | `<slice>-fns.ts`        | The transport edge: server functions over the service ([§6](#6-server--client-boundary))         |
 | `<slice>-queries.ts`    | TanStack Query options over the server functions ([§0](#0-first-principle-idiomatic-stack-first)) |
 
+- **Call `createServerFn` only in a `-fns.ts` file.** Every server function is then in a file that names
+  the layer.
 - **Put no `index.ts` in a slice folder.** Import the specific module instead. A barrel (an `index.ts`
   that re-exports the slice's modules) pulls its server-only ones into any client importer
   ([§6](#6-server--client-boundary)).
@@ -390,8 +416,8 @@ loops covers files as well as slices, inside one folder and across folders.
 - **An old loop stays in `standards-baseline.json`, import by import.** A file outside the loop may
   still import a file in it. After you rename a file in an old loop, change its name in the baseline
   by hand.
-- **In review, look at `import.meta.glob` and at an `import()` whose path is built at run time.**
-  The check cannot follow either one.
+- **The check follows `import.meta.glob` and an `import()` with a built path,** or refuses one that it
+  cannot follow. It also refuses an import that points up the layers.
 
 Cross-cutting code has these fixed homes:
 
@@ -434,7 +460,8 @@ every caller.
 
 - **A single, obvious argument stays positional.** `cleanOrder(input)` documents itself.
   Use the named form at the second parameter, or at the first when a boolean or another
-  field is coming.
+  field is coming. An exported function takes at most two positional parameters, and never
+  a boolean beside another.
 - **A signature the framework owns follows the framework, never this rule.** Where a
   framework passes your function its arguments, use the shape it passes. Examples are a
   request handler, a component, a hook, a route loader, a middleware, and an event
@@ -633,6 +660,8 @@ auth secrets included.
   `@tanstack/react-start/server-only`. Start's import protection then fails `vite build` when a
   client file reaches the module, and prints the import chain. In dev it only warns, so the build
   is the step that catches a leak.
+- **Build in CI through `standards/client-canary/build.mjs`**, which fails when a server value is in a
+  client file. Never deploy that build.
 - **Do not use `*.server.*` file names**, which break the [§4](#4-project-structure) names.
 - **Do not use a guard on `import.meta.env.SSR`.** The client build passes with that guard in place
   and ships the secrets.
@@ -659,6 +688,11 @@ applies the same rule to state in code, and to the moves between states.
   and a `CHECK` constraint that stops them contradicting each other. The timestamp is
   null unless the status is one the event leads to (`CHECK (deleted_at IS NULL OR status
   = 'deleted')`). A null timestamp in that status still means "time unknown".
+  - A nullable timestamp named for an event (`deleted_at`, `archived_at`, `revoked_at`,
+    `published_at`) sits beside a column that holds a closed set of values, and a `CHECK`
+    names both.
+  - A text column named `status`, `state`, `kind`, `role`, `phase` or `stage` has an enum
+    type or a `CHECK` that lists its values.
 - **An ordered collection that a parent owns uses an ordinal `position`.** This is a
   non-null `smallint` plus a unique constraint on `(parent_id, position)`.
   - The lowest position is the primary one. Add no `is_primary` flag.
@@ -806,6 +840,9 @@ builder for. Even then:
 - Never run a raw statement straight against a database, outside a generated migration.
   It leaves every other environment behind and cannot be replayed.
 
+**No script pushes the schema to a database.** The migrations build a test database too.
+Why: a push skips the migrations, so no test would run them.
+
 **Run the migration tool only through a named script. Never call it directly.** Every
 schema operation has a script (`db:generate`, `db:migrate`, …). Why: flags, env loading,
 and ordering then change in one place for people, agents, and CI.
@@ -820,8 +857,9 @@ The schema is in `src/db/`, and Drizzle Kit is the migration tool.
 - **`db:migrate`** applies the pending files.
 - **For SQL the schema DSL can't express**, generate an empty, tracked migration with
   `pnpm db:generate --custom`.
-- **Use the package scripts** (`db:generate`, `db:migrate`, `db:push`, `db:studio`, …), never the
-  bare CLI, `pnpm exec`, or `pnpm dlx`.
+- **Use the package scripts** (`db:generate`, `db:migrate`, `db:studio`, …), never the bare CLI,
+  `pnpm exec`, or `pnpm dlx`. No script runs `drizzle-kit push`: `db:migrate` builds a test database,
+  so the tests run the migrations.
 
 ### 7.5 Round trips and connections
 
@@ -837,7 +875,7 @@ details are in the [reference files](#the-stack-these-standards-assume).
     grow with the rows the request touches.
   - Each repository names its representative requests: the main read and the main write
     of each feature. An integration test asserts the statement count of each one,
-    counted at the driver.
+    counted at the driver. The project lists these requests, so one with no test shows.
   - A browser scenario of the main journey asserts the server calls each navigation
     makes.
 
@@ -881,6 +919,9 @@ details are in the [reference files](#the-stack-these-standards-assume).
   - A query over rows that users or the system keep adding carries a limit.
   - A list a person pages through uses keyset pagination on an indexed, unique ordering.
     Use an offset only for a list that stays short.
+  - A data-access function whose name starts with `list`, `search` or `page` sets a limit,
+    or has an exemption that names what bounds the list. An offset needs an exemption that
+    says why the list stays short.
   - A collection needs no limit of its own when its parent bounds it (an order's lines),
     or when it is read by a key set the caller already limited.
 
@@ -935,6 +976,10 @@ details are in the [reference files](#the-stack-these-standards-assume).
     outlives a transaction when a pooler sits in between. The reference file for the
     database gives the settings. Why: a new connection costs a handshake on the next
     press, and an exhausted pool should fail fast, not hang.
+- **Set server-side timeouts on the database.** `statement_timeout`, `lock_timeout` and
+  `idle_in_transaction_session_timeout` are set in a tracked migration, with
+  `ALTER DATABASE`. Every role that connects then has them. Why: a hung statement or a
+  forgotten transaction ends with an error, and does not hold its locks.
 - **Record the shape of each request in production.** Each request logs its duration,
   the server function or route it served, and the number of statements it issued. The
   database keeps a slow-statement log. Why: without numbers per request, the only way to
@@ -1094,10 +1139,11 @@ shows the change. The menu cannot offer what the server refuses.
 - **Every transport edge names the permission it needs.** A server function, RPC, or
   handler that reads or changes protected data declares its permission in its
   middleware. The middleware refuses the call with `FORBIDDEN` before the handler runs.
-  One check enumerates every edge and fails one that declares no permission. An edge that
-  needs only a signed-in caller (the caller's own sign-in settings), or not even that (a
-  public read), is listed by name with the reason. Why: nobody can
-  forget the permission and ship a new edge guarded by sign-in alone.
+  An edge that needs only a signed-in caller (the caller's own sign-in settings), or not
+  even that (a public read), is listed by name with the reason.
+- **Every page has a guard on its own route or on a parent route.** A page with none is
+  listed by name with its reason, as a public edge is. The guard runs on the server. Why:
+  a page that checks the session only in the browser is sent to anyone.
 - **Use one signed-in shell for every role.** Every signed-in page renders under one
   layout route with one guard and one navigation, whatever the person's role. A role
   sees more or fewer entries, never a different app with its own root.
@@ -1134,10 +1180,8 @@ export function roleAuthorizes(role: string | null, request: Permissions): boole
   (`createMiddleware({ type: 'function' })`). The middleware runs the session middleware, reads the
   caller's role, and throws `AppError('FORBIDDEN')` unless `roleAuthorizes` grants the request. A
   server function lists it alone: `.middleware([requirePermission({ order: ['refund'] })])`.
-- **The `permission-census` check fails an edge that names no permission.** `guards` in
-  `.standards.json` names the middleware that asks for one. An edge that needs only a sign-in, or
-  nothing, is an `exempt` entry in `standards-baseline.json` with its reason. The check proves that a
-  guard is named. The guard's own test proves that it refuses.
+- **`permission-census` checks every edge, page and test endpoint.** It proves that a guard is there.
+  The guard's own test proves that it refuses.
 - **Write the navigation as data.** One module lists the entries (label, route, icon, and
   `requires`, the permission its page needs). `navFor(role)` keeps the entries `roleAuthorizes`
   grants.
@@ -1247,11 +1291,15 @@ type Upload =
   | Code | Status | Meaning |
   | --- | --- | --- |
   | `NOT_AUTHENTICATED` | 401 | no valid session |
+  | `REAUTH_REQUIRED` | 403 | the person must sign in again before this action |
   | `FORBIDDEN` | 403 | the role lacks the permission |
   | `NOT_FOUND` | 404 | the named thing doesn't exist |
   | `CONFLICT` | 409 | the request disagrees with existing state |
   | `VALIDATION` | 422 | well-formed input that breaks a domain rule |
+  | `RATE_LIMITED` | 429 | too many tries in too short a time |
   | `UNKNOWN` | 422 | no more specific reason |
+
+  An app uses these eight codes and no other. It may leave out one that it never throws.
 
   `CONFLICT` covers an optimistic-lock clash, a uniqueness violation, and an illegal
   state move ([§8.2](#82-state-machines)).
@@ -1267,7 +1315,7 @@ type Upload =
   request logging, tracing, and error mapping.
 
 The app error is `AppError`, in `src/error/app-error.ts`. It is a subclass of `Error` with a
-`readonly code: ErrorCode`, the union of the six codes above. Throw
+`readonly code: ErrorCode`, the union of the codes above. Throw
 `new AppError(code, message?, { cause })`. The message defaults to the code.
 
 - **Use request middleware for concerns that cover all requests:** CSRF, request logging, tracing.
@@ -1287,12 +1335,8 @@ The app error is `AppError`, in `src/error/app-error.ts`. It is a subclass of `E
 
 ## 10. User experience and UI
 
-- **Let the domain and its users decide the experience.** This standard sets no layout.
-  Whether a record opens in a sheet, a modal, a split view, or its own page is a product
-  decision. Make it against the domain and validate it with its users.
-- **Prefer established, accessible patterns.** First use the platform conventions and
-  the component-library primitives your users already understand. Adopt a novel
-  interaction only where it clearly serves them.
+**This standard sets no layout.** Whether a record opens in a sheet, a modal, a split view,
+or its own page is a product decision, made with the people who use the app.
 
 ### List reordering
 
@@ -1379,9 +1423,10 @@ sets the direction.
   named style.
 
 - **Tokens are shadcn's semantic variables.** The entry CSS defines each value once per theme, on
-  `:root` and on `.dark`, in OKLCH, under shadcn's names. An `@theme inline` block maps each to a
+  `:root` and on `.dark`, under shadcn's names. An `@theme inline` block maps each to a
   Tailwind token (`--color-primary: var(--primary)`), so components write `bg-primary`. A token the
-  app adds (`--success`) gets the same three lines.
+  app adds (`--success`) gets the same three lines. A token that no component uses as a utility class
+  needs no mapping.
 - **Never use these in a component:** an arbitrary value (`bg-[#1f6feb]`), a palette step
   (`text-stone-500`), or an inline `style` color.
 - **Derive a presentational value that can be derived** (a stable accent from a hash of a name). Do
@@ -1505,7 +1550,7 @@ The mechanics of both checks are in
   - **Never race the clock.** A test never asserts that work took less than a fixed time
     and never sleeps to let time pass. It never relies on a burst of requests being fast
     enough to beat a refill or slow enough to span a window. It moves the clock, holds a
-    queue, or asserts order and counts.
+    queue, or asserts order and counts. A delay of 0 and a sleep on a test clock are fine.
   - **Move the clock.** A unit test may use the test runner's fake timers. A test that
     drives a built server moves the server's clock through a test-only entry point,
     built like a seeding endpoint ([§11.1](#111-end-to-end-coverage)). It trips a limit
@@ -1540,7 +1585,11 @@ The mechanics of both checks are in
 - **Isolate parallel work without hardcoding.** Derive the test-database name and the
   port of each app server, dev or test, deterministically from the worktree's identity
   (for example, a hash of its path). Many worktrees or checkouts can then run at once.
-  - Never hardcode a port or pass `--port`, and never point a test at the dev database.
+  - Never write a port in a script, a test config or browser test code. A port that is
+    not set stops the run: it has no default. One shared PostgreSQL, Redis or Mailpit
+    keeps its usual port. Why: a default reaches whatever listens there, which can be
+    another worktree.
+  - Never point a test at the dev database.
   - On a Linux runner, keep every port a test binds below 32768, or reserve the band
     before anything boots.
   - The [`test-harness` reference](CODING_STANDARDS.test-harness.md) covers a taken
@@ -1624,8 +1673,10 @@ one scenario and ten faster tests.
   rate limit. Specify it once per distinct surface that shows it, however many features
   reach it.
 - **A `Then` step must fail when the feature is removed.** A step that asserts only that
-  something is absent first asserts that the right page is on screen. A step compares
-  against the words as written, never against the constant the app renders.
+  something is absent first asserts that the right page is on screen. A step may
+  find and assert by the app's own text entry. Legal text is the exception: the step or
+  the scenario quotes it word for word. No text entry is empty. Why: a changed label
+  should break no scenario, and a changed legal text should break one.
 - **A step waits for the response its action causes, never for the network to go
   quiet.** A step that must wait on the server does one of two things. It starts waiting
   for that response (by its path and method) before the action that causes it, or it
@@ -1647,7 +1698,8 @@ path. The tagged set finishes in two minutes on one runner.
 - **A scenario that starts signed in reuses a saved session** where the runner supports
   one. It signs in through the interface only in the features that specify signing in.
 - **A `Then` step still asserts through the interface.** Seeding changes how a scenario
-  reaches its starting state. It does not change what the scenario must observe.
+  reaches its starting state. It does not change what the scenario must observe. Code in
+  `features/` never imports the database client, the schema or a data-access file.
 - **A seeding endpoint is test-only and proves it.**
   - Each one is behind one shared guard. The guard requires both a flag that no deployed
     environment sets and a database whose name is in the test family.
@@ -1701,16 +1753,20 @@ describes.
 
 playwright-bdd compiles the feature files into Playwright specs with `bddgen`.
 
+**Every page has a scenario that runs.** The check `bdd-coverage` finds a page by its address or by the
+tag `@route:/clips/$id`.
+
 - **Exclude `@pending` at generation** (`tags: 'not @pending'`), and keep the default `missingSteps`.
 - **Give each Playwright worker its own database and app server.** One shared server with
   `workers: 1` is acceptable only while the full suite takes under five minutes. The mechanics are
   in [`CODING_STANDARDS.tanstack-testing.md`](CODING_STANDARDS.tanstack-testing.md).
-- **Run against a build, never the dev server.** `vite dev` compiles each page on first request,
-  which slows the suite on every page.
+- **Run against a build by default and in CI.** `vite dev` compiles each page on first request, which
+  slows the suite on every page. A variable may switch one local run to the dev server.
 - **Set `reducedMotion: 'reduce'` in the Playwright `use` block**, under `contextOptions`, or directly
   in a Playwright version that has the option.
 - **Create a seeded session with the auth library's own sign-in.** Call it from a test-only route
-  under `/api/test/`, which returns the cookies the pages would set.
+  under `/api/test/`, which returns the cookies the pages would set. A route there is behind the
+  guard that `testGuards` in `.standards.json` names.
 - **Start waiting for the response before the action:**
 
   ```ts
@@ -1741,7 +1797,8 @@ playwright-bdd compiles the feature files into Playwright specs with `bddgen`.
   - An automated contributor may commit and push to its own feature branch without being
     asked.
   - Merging into the **production-aligned branch** of an externally deployed app
-    requires explicit human approval that names that branch. The production-aligned
+    requires explicit human approval that names that branch. The Git host reserves the
+    branch for the owner. The production-aligned
     branch is the one whose every push deploys production. It is `prod` where the app
     runs `main` as its trunk and `prod` as its release branch. It is the default branch
     where that branch itself deploys production.
@@ -1753,6 +1810,11 @@ playwright-bdd compiles the feature files into Playwright specs with `bddgen`.
 - **Never rewrite history that is already shared.** Do not amend, rebase, or force-push
   on the default branch, the production-aligned branch, or a branch someone else is
   building on.
+- **Only the owner approves a loosened guard.** A guard is loosened by more allowed
+  violations, a check that is off or gone, a new exemption or setting, a changed gate
+  script, or a changed rule of the CI job. Making a guard tighter needs nobody. No agent
+  ever submits a review with the owner's account. Why: a guard that its own author can
+  loosen guards nothing.
 - **A kept deviation blocks the merge when compliant code exists**, unless the owner's
   recorded decision settles it ([§5.3](#53-comments)). Why: the compliant version costs
   least in the change that needs it.
@@ -1787,8 +1849,8 @@ reorders a CI job, or touches a label, an area, a shard, or a cache.
   passes only when every check its run needed passed. Branch protection requires that
   check alone. You can then add, split, or shard jobs and leave the protection rules as
   they are. The lanes below depend on that protection, because without it a pull request
-  can merge on its push run alone. The change that adopts the lanes therefore also turns
-  the protection on.
+  can merge on its push run alone. A scheduled run asks the host whether the protection
+  still holds.
 - **The push lane is one job by default.** Each job repeats its setup and, on GitHub,
   bills a whole minute. Each check is a named step that an earlier failure does not
   stop.
@@ -1814,13 +1876,14 @@ reorders a CI job, or touches a label, an area, a shard, or a cache.
   - **When to mark.** Mark a pull request when its review is done, no further commit is
     planned, and the push run has passed on its head commit. Why: a mark cancels a push
     run still in progress.
-  - **Who marks.** An automated contributor never marks its own pull request. Whoever
-    reviews it marks it.
+  - **Who marks.** An author never marks their own pull request. Whoever reviews it marks
+    it. A step in the workflow compares the two accounts. Where both are the owner's account,
+    it says that the mark rests on trust, and passes.
   - **Before marking.** Where the full suite runs faster on a developer machine than in
     CI, run it there before you mark. The CI run then confirms a result instead of
     finding a failure.
-  - **While the mark is on.** Every push runs the full suite, so remove the mark before
-    you push more.
+  - **A new commit takes the mark off.** The same step does that, because nobody has
+    reviewed the new commit.
   - A pull request that changes documentation alone needs no mark.
 - **Where the trunk deploys nothing to users, the full suite runs at promotion.** Such a
   repository may run the full `test:e2e` on the promotion pull request into a deploying
@@ -1918,8 +1981,6 @@ reorders a CI job, or touches a label, an area, a shard, or a cache.
   - Match the local gate to CI in what changes a result: the runtime version, where the
     database runs, and which environment variables are set. When CI finds a fault the
     local gate could not show, close that difference too.
-  - Record how long each part of the local gate takes and what it finds. Drop a part
-    only when it is slow and finds nothing.
 - **Pin what CI runs.** Pin a runner image to a version. Pin every action or task to its
   full commit SHA, the CI service's own included. Read tool versions from files in the
   repository (the package manager field, a version file) that CI and a developer machine
@@ -1963,12 +2024,14 @@ it, so every branch can read any secret that check can read.
 
 **Every deploy ends in a smoke check, and the deploy path runs on the schedule.** After
 the deploy, request the app and one endpoint that reaches its backend, allow for
-warm-up, and fail the run on anything but success. The scheduled run makes the same
+warm-up, and fail the run on anything but success. This is the last step of every deploy
+job, and its name is `Smoke check`. The scheduled run makes the same
 builds and packages a deploy makes and publishes nothing. A broken deploy path then
 shows within a day of the change that broke it, or within a week on a weekly schedule.
 
 - **`ci-workflows` checks what a workflow file can prove:** pinned actions and runners, tool versions
-  read from files, the token's access, secrets, path filters, and the cancelled run. In review, look
+  read from files, the token's access, secrets, path filters, the cancelled run, a time limit on every
+  job, the gate steps, the secret scan, the smoke check, the ready mark, and images. In review, look
   at what it cannot read: a script the workflow calls, and the pipeline file of any other CI service.
 - **Run CI's database as a PostgreSQL service container** at production's major version. Name it
   inside the test-database family, so the guard in [§11](#11-testing) accepts it.
@@ -1990,86 +2053,70 @@ shows within a day of the change that broke it, or within a week on a weekly sch
 
 ## 13. Code-smell baseline
 
-As well as the rules above, review checks for this fixed set of code smells (Martin
-Fowler, _Refactoring_, ch. 3). It applies even to code that breaks no explicit rule in
-this document. Two rules govern it:
-
-- **A documented standard overrides.** Any rule in this file wins. Where it endorses
-  something the baseline would flag, suppress the smell.
-- **Every smell is a judgment call.** Label it as possible ("possible Feature Envy"),
-  never as a hard violation.
-
-| Smell | What it is | How to fix it |
-| --- | --- | --- |
-| **Mysterious Name** | a function, variable, or type whose name doesn't reveal what it does or holds | rename it; if no honest name comes, the design is unclear |
-| **Duplicated Code** | the same logic shape in more than one place | extract the shared shape and call it from both |
-| **Feature Envy** | a function that uses another object's data more than its own | move it onto the data it uses |
-| **Data Clumps** | the same few fields or params that keep appearing together | bundle them into one type and pass that |
-| **Primitive Obsession** | a primitive or string in place of a domain concept that deserves its own type | give the concept its own small type |
-| **Repeated Switches** | the same `switch`/`if`-cascade on the same type in several places | replace it with polymorphism, or one map both sites share |
-| **Shotgun Surgery** | one logical change that forces scattered edits across many files | gather what changes together into one module |
-| **Divergent Change** | one module that is edited for several unrelated reasons | split it so each module changes for one reason |
-| **Speculative Generality** | abstraction, parameters, or hooks added for needs the spec doesn't have | delete it, and inline it back until a real need shows |
-| **Message Chains** | long `a.b().c().d()` navigation the caller shouldn't depend on | hide the chain behind one method on the first object |
-| **Middle Man** | a class or function that mostly only delegates onward | cut it and call the real target directly |
-| **Refused Bequest** | a subclass or implementer that ignores most of what it inherits | drop the inheritance and use composition |
+Review also looks for the code smells of Martin Fowler's _Refactoring_ (ch. 3), such as
+duplicated code, feature envy and speculative generality. Each one is a judgment call,
+never a violation, and any rule in this file wins over it.
 
 ---
 
 ## 14. Review checklist
 
-Check the diff against these, in order. The first is automated. Spend human and agent
-attention on the rest.
+The gate checks what a tool can check. This list is what it does not see. Spend your
+attention here. On a stack whose profile names few checks, also read the diff against the
+rules that no check holds.
 
-1. **Automated gate green?** Don't hand-review what it catches
-   ([§2](#2-formatting-lint-and-types-automated)).
-2. **Stack-first?** No hand-written version of a framework primitive, no formatting
-   outside its wrapper, no edited generated code
-   ([§0](#0-first-principle-idiomatic-stack-first)).
-3. **Boundary intact?** No client can reach server-only code or a secret
-   ([§6](#6-server--client-boundary)). Every new edge and navigation entry names its
-   permission, and no code compares a role's name
+1. **Gate green, and its exceptions true?** Do not review again what it catches
+   ([§2](#2-formatting-lint-and-types-automated)). Read the reason of every exemption,
+   suppression and setting that the change adds. Each one is unavoidable or links the
+   owner's decision ([§5.3](#53-comments)).
+2. **Stack-first?** No hand-written version of a framework primitive, and no edited
+   generated code ([§0](#0-first-principle-idiomatic-stack-first)).
+3. **Right permission?** A check sees that a guard is there. You see whether it asks for
+   the right permission. A new navigation entry names its permission, and no code compares
+   a role's name
    ([§8.1](#81-permissions-and-navigation)).
-4. **Data and state rules?** No boolean column, and no timestamp used as a flag
-   ([§7.1](#71-schema-and-data-modeling)). No invalid state or move you can name, and
-   the write guards a stored move ([§8.2](#82-state-machines)).
-5. **Data-access shape?** Owner scope on every query that could cross owners, finders
-   that never throw, a duplicate value thrown as `CONFLICT`, transactional aggregate writes
-   ([§7.2](#72-data-access-modules-repositories)).
-6. **Locking?** A `version` compare-and-swap in SQL ([§7.3](#73-optimistic-locking)).
-7. **Migrations generated?** Generated and run through the named scripts, and never
-   edited by hand. Raw SQL only in a tracked custom migration ([§7.4](#74-migrations)).
-8. **Round trips within budget?** One level of server calls, no query in a loop, a
-   growing list capped, a new predicate indexed, no outside call inside a transaction,
-   and statement counts tested ([§7.5](#75-round-trips-and-connections)).
-9. **Errors?** App error codes for a failure that ends the request
+4. **No secret in the wrong place?** None reaches a client
+   ([§6](#6-server--client-boundary)) or pull-request CI. A new deploy secret opens only for the branch that deploys
+   ([§12.1](#121-continuous-integration-and-deploys)).
+5. **States and moves?** No invalid state or move that you can name, and the write guards
+   a stored move ([§8.2](#82-state-machines)).
+6. **Data access?** Every query that could cross owners has the owner's scope. Writes that
+   belong together share a transaction. A duplicate value comes out as `CONFLICT`
+   ([§7.2](#72-data-access-modules-repositories)). A stale version is refused
+   ([§7.3](#73-optimistic-locking)).
+7. **Migration generated?** Hand-written SQL is only in a tracked custom migration, for
+   what the schema definition cannot say ([§7.4](#74-migrations)).
+8. **Round trips?** One level of server calls, no awaits in sequence that could run
+   together, no query in a loop, and no outside call inside a transaction. A new filter,
+   join or sort on a table that grows has an index. A feature's main read and main write
+   are on the list of counted requests
+   ([§7.5](#75-round-trips-and-connections)).
+9. **Failures?** An app error code for a failure that ends the request
    ([§9](#9-errors-and-middleware)). A `Result` only where the direct caller branches on
-   it, never to abort a transaction ([§5.2](#52-return-values)).
-10. **Validation in the right place?** One lenient shared schema, cleaning in the
-    service, owner from context ([§8](#8-domain--service-layer-and-validation)).
-11. **Module order, signatures, returns, and comments?** As [§5](#5-module-organization)
-    says. Every suppression, exemption entry, and kept deviation the change adds is
-    shown to be unavoidable or links the owner's decision ([§5.3](#53-comments)). An
-    instruction file the change edits restates nothing ([§5.4](#54-agent-instructions)).
-12. **Tests at the right level?** They test behavior through the exported API on an
-    isolated database. Every new test fails with its behavior broken, repeats no other,
-    and passes in shuffled order. It gives the same result on a machine five times
-    slower and when run thirty times ([§11](#11-testing)).
-13. **Behavior covered end to end?** A `.feature` file reflects every distinct behavior
-    a user sees that the diff adds, changes, fixes, or removes
-    ([§11.1](#111-end-to-end-coverage)). No scenario is skipped, only unbuilt behavior
-    is tagged `@pending`, and none repeats another or a faster test. Every `Then` fails
-    with the feature removed.
-14. **Design system kept?** Semantic tokens only, `DESIGN.md` and `/design-system`
-    updated, four views checked, and a new direction picked by the owner
-    ([§10.1](#101-visual-design)). Any new exemption has its reason, and someone went
-    through the page with the keyboard ([§10.2](#102-accessibility)).
-15. **CI and secrets?** No secret reaches pull-request CI, a new deploy secret opens
-    only for the branch that deploys, every action and image is pinned, and the lanes
-    follow [§12.1](#121-continuous-integration-and-deploys). A push lane split in two is
-    a recorded trial, and its last job fails closed.
-16. **TanStack specifics?** The `server-only` marker is in place ([§6](#6-server--client-boundary)),
-   the error status is mapped ([§9](#9-errors-and-middleware)), and the `db:*` scripts are used
-   ([§7.4](#74-migrations)).
+   it, and never to abort a transaction ([§5.2](#52-return-values)).
+10. **Input?** One lenient shared schema, cleaning in the service, owner from context
+    ([§8](#8-domain--service-layer-and-validation)).
+11. **Order and comments?** A module reads from the top down
+    ([§5](#5-module-organization)). A comment says only what the code cannot
+    ([§5.3](#53-comments)). An instruction file restates nothing
+    ([§5.4](#54-agent-instructions)).
+12. **Would each new test fail?** Break the behavior in your mind, or in the code. A test
+    that still passes proves nothing. Each one tests through the exported API, repeats no
+    other, and gives the same result on a slow machine ([§11](#11-testing)).
+13. **Behavior covered end to end?** A check sees that a scenario opens a page. You see
+    whether a scenario shows each distinct behavior that the diff adds, changes, fixes, or
+    removes, and whether its `Then` steps fail with the feature removed. None repeats
+    another or a faster test, and only unbuilt behavior is `@pending`
+    ([§11.1](#111-end-to-end-coverage)).
+14. **Looked at?** The author checked four views and went through the page with the
+    keyboard. `DESIGN.md` and `/design-system` show what is new, and the owner picked a
+    new direction ([§10.1](#101-visual-design), [§10.2](#102-accessibility)).
+15. **CI still proves it?** No lane lost a check. A push lane split in two is a recorded
+    trial, and its last job fails closed
+    ([§12.1](#121-continuous-integration-and-deploys)).
+16. **TanStack specifics?** A module that holds a secret is the leaf with the `server-only` marker
+   ([§6](#6-server--client-boundary)). No screen fetches on mount what its route could load
+   ([§7.5](#75-round-trips-and-connections)). A new error code has its status
+   ([§9](#9-errors-and-middleware)).
 17. **Code smells?** Go through [§13](#13-code-smell-baseline) and flag findings as
     judgment calls, not hard violations.

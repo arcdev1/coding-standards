@@ -167,10 +167,11 @@ Q&A [S1]).
   away recently-dead tuples that may be visible only to this transaction" and "can contribute to table
   bloat" [4]. This is the database's part of the reason for the core's rule against network I/O inside
   a transaction.
-- **Set server-side limits on the app's role**, as a last safeguard: `statement_timeout`,
+- **Set server-side limits on the database**, as a last safeguard: `statement_timeout`,
   `lock_timeout`, and `idle_in_transaction_session_timeout` (all off by default [4]).
-  - Set them with `ALTER ROLE app SET …` in a tracked migration. A role setting works through a pooler,
-    where a startup parameter does not (§3).
+  - Set them with `ALTER DATABASE … SET` in a tracked migration. Every role that connects has them, and
+    the setting works through a pooler, where a startup parameter does not (§3). A role's own value
+    wins over the database's.
   - A value of a few seconds turns a hung request into an error instead of a held lock.
 
 ## 7. Fewer round trips per statement

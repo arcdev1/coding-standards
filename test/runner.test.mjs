@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import {
   existsSync,
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
@@ -19,6 +21,7 @@ import {
   profileChecks,
   readJson,
   runner,
+  tempDir,
   WIRED,
   write,
 } from './support.mjs'
@@ -806,6 +809,7 @@ test('--init reports an adopted app as done', () => {
           vitest: '1',
           'dependency-cruiser': '1',
           typescript: '1',
+          yaml: '1',
         },
       },
       '.prettierignore':
@@ -828,9 +832,15 @@ for (const [profile, names] of Object.entries({
     'migrations',
     'permission-census',
     'app-config',
+    'text-entries',
+    'bdd-coverage',
+    'statement-counts',
+    'host-rules',
+    'client-canary',
+    'loosening',
   ],
-  'capacitor-pwa': ['import-loops', 'ci-workflows', 'migrations'],
-  'python-fastapi': ['ci-workflows'],
+  'capacitor-pwa': ['import-loops', 'ci-workflows', 'migrations', 'loosening'],
+  'python-fastapi': ['ci-workflows', 'loosening'],
   'kotlin-spring': [],
   'rust-cli': [],
 }))
@@ -854,6 +864,15 @@ for (const [profile, names] of Object.entries({
       for (const pkg of packages)
         assert.ok(install.includes(pkg), `${pkg} is not in: ${install}`)
     }
+  })
+
+for (const profile of ['kotlin-spring', 'rust-cli'])
+  test(`${profile}: --check does not ask for a required check that the profile does not name`, () => {
+    const app = makeApp({
+      files: { '.standards.json': { profiles: [profile] } },
+    })
+    sync(app)
+    assertCheck(app)
   })
 
 /** A source with one more check, of the kind --check runs itself. */
@@ -979,10 +998,15 @@ require('node:net').Socket.prototype.connect = refuse
 globalThis.fetch = refuse
 `,
   })
+  // Git, which `loosening` asks, and no `gh` or `curl` to shell out to.
+  const bin = tempDir('bin')
+  const git = execFileSync('/bin/sh', ['-c', 'command -v git'], {
+    encoding: 'utf8',
+  }).trim()
+  symlinkSync(git, join(bin, 'git'))
   const { code, out } = runner(app, ['--check'], {
     NODE_OPTIONS: `--require ${join(app, 'no-network.cjs')}`,
-    // No \`gh\` or \`curl\` to shell out to either.
-    PATH: '/nonexistent',
+    PATH: bin,
   })
   assert.equal(code, 0, out)
 })

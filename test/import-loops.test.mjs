@@ -522,6 +522,7 @@ test('a build that git does not ignore is read', () => {
 test('with no repository, or inside an ignored folder, every file is read', () => {
   const files = { ...CLEAN, ...inEach(['orders'], BUNDLE) }
   const alone = appWith({ ...files, '.gitignore': '/orders/\n' })
+  rmSync(join(alone, '.git'), { recursive: true })
   assertFails(alone, '@not/installed')
 
   const outer = tempDir('outer')

@@ -3,7 +3,7 @@ name: tanstack-start
 title: TanStack Start
 summary: Full-stack React on TanStack Start, with Drizzle over PostgreSQL, Better Auth, shadcn/ui, Vitest and playwright-bdd.
 references: postgres, drizzle, ci, test-harness, tanstack-testing, visual-directions
-checks: tanstack-lint, postgres-schema
+checks: tanstack-lint, postgres-schema, import-loops
 ---
 
 <!-- slot: stack -->
@@ -87,7 +87,7 @@ Use this framework primitive for each concern:
 (or set `{ functions: false }` if you enable it), so lint allows the module order in
 [§5](#5-module-organization).
 
-The sync copies two checks into `standards/`, beside this file:
+The sync copies three checks into `standards/`, beside this file:
 
 - **`tanstack-lint`** holds the lint rules this standard needs. They cover forms, the date and
   number wrappers, page waits, suppressions with no reason, `TODO` comments, exports and imports,
@@ -95,6 +95,9 @@ The sync copies two checks into `standards/`, beside this file:
 - **`postgres-schema`** is a test that reads the migrated database. It checks the rules of
   [§7.1](#71-schema-and-data-modeling), [§7.3](#73-optimistic-locking) and
   [§7.5](#75-round-trips-and-connections).
+- **`import-loops`** reads every import and refuses a loop between files
+  ([§4](#4-project-structure)). `standards:check` runs it, so there is nothing to wire in. It
+  needs the `dependency-cruiser` package.
 
 Spread the lint rules last in the config, after the app's own blocks:
 
@@ -165,6 +168,22 @@ Slices are under `src/`, one folder each. Inside a slice, the filename suffix na
 - **Give each aggregate one client-safe module, the `-validators.ts`.** It is what the browser may
   import from the slice. List the client-safe modules in a manifest the boundary test reads, so
   the test enforces the split.
+
+**No file imports itself back, directly or through other files.** In this stack the rule against
+loops covers files as well as slices, inside one folder and across folders.
+`standards/import-loop` checks it.
+
+- **What counts:** `import`, `import type`, `import()`, and `export … from`, in tests and scripts
+  too. A type-only import in a generated `*.gen.ts` file does not count, because the router's tree
+  names the router's type and nobody edits that file.
+- **To fix a loop, start with the import the failure names.** The message lists the loop file by
+  file and names the import that is cheapest to cut. Move the type or the function it brings in to
+  a file that both can import.
+- **An old loop stays in `standards-baseline.json`, import by import.** A new import inside it
+  fails, and so does one that brings another file into it. A file outside the loop may still import
+  a file in it. After you rename a file in an old loop, change its name in the baseline by hand.
+- **In review, look at `import.meta.glob` and at an `import()` whose path is built at run time.**
+  The check cannot follow either one.
 
 Cross-cutting code has these fixed homes:
 

@@ -8,6 +8,32 @@ change, with the commit tagged `v<version>`. `MAJOR` = a rule changed or was rem
 in a way that could fail existing code review; `MINOR` = a rule added; `PATCH` =
 wording, examples, or typo fixes with no change in what passes.
 
+## Unreleased
+
+Before you take this version:
+
+- Run `pnpm add -D dependency-cruiser@18.9.1`, sync, then run
+  `node scripts/standards-sync.mjs --baseline` once, in the same pull request. `standards:check`
+  fails until you do.
+- Leave `'import/no-cycle': 'off'` in the app's ESLint config. The new check covers what that rule
+  does, and also the type-only imports that it skips.
+
+Added:
+
+- `import-loops`, for the `tanstack-start` profile: it reads every import and refuses a loop
+  between files. It fails when it cannot follow the app's imports. The failure lists the loop file
+  by file and names the import that is cheapest to cut. The baseline records each import inside an
+  old loop, so a new one fails.
+- `standards:check` can run a check itself, so the app wires in nothing.
+
+Rules whose meaning changes:
+
+- Core §4: a loop between slices is refused for every kind of import. The earlier text covered only
+  imports at runtime. The slices a composition root wires never import it back.
+- Core §2: `standards:check` passes on every commit, on a developer's machine and in CI.
+  Before, only the README named it, and only for CI.
+- Profile `tanstack-start` §4: the rule covers files as well as slices.
+
 ## 5.0.0 — 2026-12-25
 
 The standard now ships automated checks as well as text, the text is shorter, and all of it is

@@ -158,7 +158,7 @@ Which checks an app gets depends on its profile:
 | `tanstack-start`             | all of them                                  |
 | `capacitor-pwa`              | `import-loops`, `ci-workflows`, `migrations`, `loosening` |
 | `python-fastapi`             | `ci-workflows`, `loosening`                  |
-| `kotlin-spring`, `rust-cli`  | `loosening`                                  |
+| `kotlin-spring`, `rust-cli`  | none                                         |
 
 A check reaches your app in one of three ways, named by `wiring.kind` in its `check.json`:
 
@@ -391,7 +391,7 @@ For example: `"postgres-schema": { "off": "DynamoDB, no PostgreSQL" }`.
 
 **`import-loops` is on in every app whose profile names it.** An app may record its old loops in the
 baseline. It may never switch the check off, and the sync refuses an `off` for it. The same is true of
-`loosening`, which every profile names.
+`loosening`.
 
 ### The approval job
 

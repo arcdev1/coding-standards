@@ -809,6 +809,15 @@ for (const [profile, names] of Object.entries({
     }
   })
 
+for (const profile of ['kotlin-spring', 'rust-cli'])
+  test(`${profile}: --check does not ask for a required check that the profile does not name`, () => {
+    const app = makeApp({
+      files: { '.standards.json': { profiles: [profile] } },
+    })
+    sync(app)
+    assertCheck(app)
+  })
+
 /** A source with one more check, of the kind --check runs itself. */
 function withRunCheck({ packages = [], code } = {}) {
   const from = makeSource()

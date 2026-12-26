@@ -192,6 +192,32 @@ violation fails lint or the schema test, and so does an entry whose code was fix
 }
 ```
 
+**In a workspace, `import-loops` needs the list of package folders,** because each package has its
+own aliases. Without `packages` it reads the app as one package.
+
+```json
+{
+  "checks": {
+    "import-loops": {
+      "packages": [".", "apps/web", "apps/api"],
+      "leftOut": [
+        { "folders": ["tools/worker"], "reason": "plain JavaScript, deployed on its own" }
+      ]
+    }
+  }
+}
+```
+
+- `"."` is the root package: the files that are in no other package folder.
+- Each folder in `packages` has a `package.json` and a `tsconfig.json`. `dependency-cruiser` is
+  installed at the root.
+- Every folder with a `package.json` is in `packages` or in `leftOut`, or the check fails. A new
+  package then cannot go unread.
+- A loop between two packages fails as well.
+
+If a generated file such as `routeTree.gen.ts` is not in git, generate it before
+`standards:check`. The check fails on an import that leads to no file.
+
 To switch off a check that cannot apply, give the reason and sync again:
 `"postgres-schema": { "off": "DynamoDB, no PostgreSQL" }`.
 

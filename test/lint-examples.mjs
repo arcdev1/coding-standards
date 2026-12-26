@@ -1378,6 +1378,10 @@ export const examples = {
         'src/sleep/e.ts',
         'export const f = () => new Promise((r) => setTimeout(r, 50))\n',
       ],
+      [
+        'features/steps/no-sleep.ts',
+        'await page.evaluate(() => new Promise((resolve) => setTimeout(resolve)))\n',
+      ],
       // The code under test is given a slow transport.
       [
         'src/sleep/f.test.ts',
@@ -1399,6 +1403,10 @@ export const examples = {
         "import { setTimeout } from 'node:timers/promises'\nawait setTimeout(40)\n",
       ],
       ['src/sleep/k.test.ts', 'await scheduler.wait(40)\n'],
+      [
+        'features/steps/sleep.ts',
+        'await new Promise((r) => setTimeout(r, 250))\n',
+      ],
     ],
   },
   'test-elapsed-time': {

@@ -1285,7 +1285,7 @@ const rules = {
     },
   ),
   'test-sleep': rule(
-    'Do not sleep in a test: move the clock (`testContext()` has one, or `vi.useFakeTimers()`), or wait for what the code does with `vi.waitFor()`. A fixed pause is too short on a slow machine and wasted on a fast one (§11).',
+    'Do not sleep in a test: a fixed pause is too short on a slow machine and wasted on a fast one. Move the clock (`testContext()` has one, or `vi.useFakeTimers()`), or wait for the result: `vi.waitFor()` in Vitest, `expect.poll()` in a step (§11).',
     ({ context, report }) => ({
       "NewExpression[callee.name='Promise']"(node) {
         if (isSleepPromise(node)) report(node)
@@ -1350,6 +1350,7 @@ const TEST_CODE = [
   'src/routes/api/test/**',
 ]
 const TEST_FOLDER = '{test,tests}/**/*.ts'
+const TEST_FILES = ['**/*.{test,spec}.{ts,tsx}', '**/__tests__/**/*.{ts,tsx}']
 const STEPS = ['{features,playwright,e2e}/**/*.ts', 'tests-*/**/*.ts']
 // What the framework calls, and what hands a service its context.
 const EDGE = [
@@ -1578,7 +1579,8 @@ export default [
   }),
   block({ files: ['features/**/*.ts'], names: ['step-database-import'] }),
   block({
-    files: ['**/*.{test,spec}.{ts,tsx}', '**/__tests__/**/*.{ts,tsx}'],
-    names: ['test-sleep', 'test-elapsed-time'],
+    files: [...STEPS, ...TEST_FILES],
+    names: ['test-sleep'],
   }),
+  block({ files: TEST_FILES, names: ['test-elapsed-time'] }),
 ]

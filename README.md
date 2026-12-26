@@ -375,6 +375,9 @@ If a generated file such as `routeTree.gen.ts` is not in git, generate it before
 | `permission-census` | the app has no sign-in                                |
 | `statement-counts`  | the app has no PostgreSQL                             |
 
+An app on Azure DevOps that switches `ci-workflows` off loses the rule for a smoke check after each deploy,
+until a later version reads its pipeline without a GitHub or Gitea workflow.
+
 For example: `"postgres-schema": { "off": "DynamoDB, no PostgreSQL" }`.
 
 **`import-loops` is on in every app whose profile names it.** An app may record its old loops in the

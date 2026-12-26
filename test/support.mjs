@@ -86,11 +86,15 @@ export function profileChecks(profile) {
 
 /**
  * The `checks` of an app's .standards.json that uses only these, given with their
- * settings. The rest of the profile is off, so a check added to it later breaks no
- * test of another.
+ * settings, and those no app may switch off. The rest of the profile is off, so a
+ * check added to it later breaks no test of another.
  */
 export function only(settings) {
-  const rest = profileChecks('tanstack-start').filter((n) => !(n in settings))
+  const rest = profileChecks('tanstack-start').filter(
+    (name) =>
+      !(name in settings) &&
+      !readJson(ROOT, `checks/${name}/check.json`).required,
+  )
   return {
     ...Object.fromEntries(
       rest.map((name) => [name, { off: 'not under test' }]),
@@ -99,7 +103,7 @@ export function only(settings) {
   }
 }
 
-/** The checks an app has to wire in. */
+/** The checks an app has to wire in. import-loops runs beside them in every app. */
 export const WIRED = { 'tanstack-lint': {}, 'postgres-schema': {} }
 
 const ESLINT_CONFIG = `import parser from '@typescript-eslint/parser'
@@ -135,6 +139,9 @@ export function makeApp({ eslint = 'eslint10', files = {} } = {}) {
   )
   for (const name of ['dependency-cruiser', 'typescript'])
     symlinkSync(join(ROOT, 'node_modules', name), join(modules, name))
+  // A file that imports a check which is off would import a file that is not there.
+  const { checks = {} } = files['.standards.json'] ?? {}
+  const uses = (name) => checks[name]?.off === undefined
   write(dir, {
     'package.json': { name: 'app', type: 'module' },
     '.standards.json': { checks: only(WIRED) },
@@ -149,8 +156,12 @@ export function makeApp({ eslint = 'eslint10', files = {} } = {}) {
       join(ROOT, 'scripts/standards-sync.mjs'),
       'utf8',
     ),
-    'eslint.config.js': ESLINT_CONFIG,
-    'src/db/schema-standard.test.ts': WIRED_TEST,
+    'eslint.config.js': uses('tanstack-lint')
+      ? ESLINT_CONFIG
+      : 'export default []\n',
+    'src/db/schema-standard.test.ts': uses('postgres-schema')
+      ? WIRED_TEST
+      : 'export {}\n',
     ...files,
   })
   return dir

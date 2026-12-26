@@ -18,6 +18,7 @@ import {
   commitAll,
   makeApp,
   makeSource,
+  only,
   readJson,
   runner,
   tempDir,
@@ -758,17 +759,19 @@ test('standards:check runs it from where the sync puts it', () => {
   const app = makeApp({
     files: {
       ...rest,
+      // import-loops runs in every app, so each import leads somewhere.
+      'src/components/boundaries.tsx':
+        'export const Failed = () => null\nexport const Missing = () => null\n',
+      'node_modules/@tanstack/react-router/package.json': {},
+      'node_modules/@playwright/test/package.json': {},
       '.standards.json': {
-        checks: {
-          'postgres-schema': { off: 'none' },
-          'tanstack-lint': { off: 'none' },
-          'import-loops': { off: 'none' },
-        },
+        checks: only({ 'app-config': {} }),
       },
     },
   })
   assert.equal(runner(app, ['--source', source]).code, 0)
-  assert.equal(runner(app, ['--baseline']).code, 0)
+  const seeded = runner(app, ['--baseline'])
+  assert.equal(seeded.code, 0, seeded.out)
   assert.deepEqual(readJson(app, 'standards-baseline.json').seeded, {
     'standards/design-file': { 'DESIGN.md': 1 },
   })

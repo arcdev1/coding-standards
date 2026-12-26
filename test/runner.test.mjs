@@ -29,7 +29,7 @@ const sync = (app, from = source) => {
   assert.equal(code, 0, out)
   return out
 }
-const RULES = Object.keys(WIRED).flatMap((name) =>
+const RULES = [...Object.keys(WIRED), 'import-loops'].flatMap((name) =>
   readJson(source, `checks/${name}/check.json`).rules.map((r) => r.id),
 )
 const CLEAN = {
@@ -194,6 +194,49 @@ test('a check is switched off with a reason, and its files go', () => {
   write(app, { '.standards.json': { checks: only(WIRED) } })
   sync(app)
   assert.ok(existsSync(join(app, 'standards/postgres-schema/index.mjs')))
+})
+
+test('a check every app runs cannot be switched off, and --baseline records loops', () => {
+  const app = adopted({
+    files: {
+      'src/a.ts': `import './b'\n`,
+      'src/b.ts': `import './a'\n`,
+      'standards-baseline.json': {},
+    },
+  })
+  write(app, {
+    '.standards.json': {
+      checks: { ...only(WIRED), 'import-loops': { off: 'too many loops' } },
+    },
+  })
+  const refused = runner(app, ['--source', source])
+  assert.equal(refused.code, 1)
+  assert.match(
+    refused.out,
+    /switches off import-loops, which every app runs[^]*--baseline/,
+  )
+  assert.ok(existsSync(join(app, 'standards/import-loops/index.mjs')))
+  assertCheck(app, /changed check import-loops since the last sync/)
+
+  // Another check may still be off, and the loops go in the baseline.
+  write(app, { '.standards.json': { checks: LINT_ALONE } })
+  write(app, { 'src/db/schema-standard.test.ts': 'export {}\n' })
+  sync(app)
+  assert.ok(!existsSync(join(app, 'standards/postgres-schema')))
+  const seeded = runner(app, ['--baseline'])
+  assert.equal(seeded.code, 0, seeded.out)
+  assert.match(seeded.out, /import-loop: adopted with 2/)
+  assertCheck(app)
+})
+
+test('--init says how to switch off a check, unless every app runs it', () => {
+  const app = makeApp({ files: { '.standards.json': {} } })
+  for (const name of ['dependency-cruiser', 'typescript'])
+    rmSync(join(app, 'node_modules', name))
+  const { out } = runner(app, ['--init', '--source', source])
+  assert.match(out, /\[to do\] import-loops/)
+  assert.doesNotMatch(out, /"import-loops": \{ "off"/)
+  assert.match(out, /"ci-workflows": \{ "off"/)
 })
 
 test('--check asks for a sync when .standards.json switched a check off since', () => {
@@ -392,6 +435,8 @@ test('--init reports an adopted app as done', () => {
           eslint: '1',
           pg: '1',
           vitest: '1',
+          'dependency-cruiser': '1',
+          typescript: '1',
         },
       },
       '.prettierignore':

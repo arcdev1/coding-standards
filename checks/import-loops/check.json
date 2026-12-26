@@ -1,6 +1,7 @@
 {
   "name": "import-loops",
   "title": "No import loop between files",
+  "required": true,
   "files": ["index.mjs", "workspace.json"],
   "packages": ["dependency-cruiser@18.9.1", "typescript"],
   "wiring": { "kind": "run" },

@@ -461,6 +461,13 @@ Do this in one pull request. An app that still has 5.0 does the steps of the 5.1
 To try these steps in a copy of the app first, give the copy its own `node_modules` and set a test
 database of its own by hand. `--baseline` starts the app's Vitest, which writes to that database.
 
+**`standards:check` takes about three times as long as in 5.1:** 18 seconds in place of 5 in the largest
+app we measured. `--baseline` also runs the two promise rules with types, which takes over a minute there.
+
+**An app that has `no-floating-promises` and `no-misused-promises` in its own config can drop them** once
+`standards/floating-promise` and `standards/misused-promise` run, unless its own options are stricter.
+The shipped rules let `invalidateQueries` and a plain page change pass.
+
 **A green check is not the end of the adoption.** Some work needs pull requests of its own and stands in
 the baseline until then. The 5.2.0 entry of the [changelog](CHANGELOG.md) lists it under "Still to do
 after the adoption".

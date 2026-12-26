@@ -135,13 +135,38 @@ local checkout of this repo.
 A check is code your app runs to enforce rules of the standard. The sync copies each one
 to `standards/<name>/`. You import it, and never edit it.
 
-| Check             | What it is                                                     | Needs          |
-| ----------------- | -------------------------------------------------------------- | -------------- |
-| `tanstack-lint`   | ESLint rules for a TanStack Start app, on ESLint 9 or 10       | `eslint`       |
-| `postgres-schema` | A test that reads a migrated PostgreSQL 15+ database's catalog | `pg`, `vitest` |
+| Check               | What it is                                                                                   | Needs                                                   |
+| ------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `tanstack-lint`     | ESLint rules for a TanStack Start app, on ESLint 9 or 10                                     | `eslint`                                                |
+| `postgres-schema`   | A test that reads a migrated PostgreSQL 15+ database's catalog                               | `pg`, `vitest`                                          |
+| `import-loops`      | Refuses a loop of imports between files, types included                                      | `dependency-cruiser` 18, `typescript`, a `tsconfig.json` |
+| `ci-workflows`      | Rules for GitHub and Gitea workflow files                                                    | `yaml` 2                                                |
+| `migrations`        | Compares Drizzle migrations with their journal, snapshots, schema, and git history           | `drizzle-kit` 0.x, `typescript`, the full git history   |
+| `permission-census` | A census of the guard each server function and route handler names                           | `typescript`                                            |
+| `app-config`        | Reads the app's configuration, scripts, and file names                                       | `typescript`                                            |
+
+Which checks an app gets depends on its profile:
+
+| Profile                      | Checks                                       |
+| ---------------------------- | -------------------------------------------- |
+| `tanstack-start`             | all seven                                    |
+| `capacitor-pwa`              | `import-loops`, `ci-workflows`, `migrations` |
+| `python-fastapi`             | `ci-workflows`                               |
+| `kotlin-spring`, `rust-cli`  | none                                         |
+
+A check reaches your app in one of three ways, named by `wiring.kind` in its `check.json`:
+
+- `eslint`: you spread its rules in your ESLint config.
+- `test`: a test of yours calls it.
+- `run`: `standards:check` runs it. There is nothing to wire in.
 
 Each rule has an ID, such as `standards/form-submit`, listed with its section of the
 standard in the check's `check.json`. The files make no network call and read no secret.
+
+No check reads what a test run or a build leaves outside `src/` in `playwright-report`,
+`test-results`, `blob-report`, `storybook-static`, `dist`, `dist-*` or `coverage-*`, and `import-loops`
+also skips every folder named `dist`, `build` or `coverage`, and the web bundle that `cap copy` puts
+under `ios/` or `android/`.
 
 **Adopt the checks in one pull request** that holds the sync, the wiring and the
 baseline. `standards:check` fails until all three are in place, so a pull request with
@@ -154,7 +179,8 @@ the sync alone is red.
 
 Two tools need a line of their own if your app uses them:
 
-- **knip** reports the vendored files as unused. Add `standards/**` to its `ignore`.
+- **knip** reports the vendored files and `dependency-cruiser` as unused. Add `standards/**` to its
+  `ignore`, and `dependency-cruiser` to its `ignoreDependencies`.
 - **`vitest --changed`** cannot see that the schema test reads files by path. Add
   `**/standards/**`, `**/.standards.json` and `**/standards-baseline.json` to
   `forceRerunTriggers`, beside your migrations.
@@ -166,26 +192,124 @@ violation fails lint or the schema test, and so does an entry whose code was fix
 - `adopted` holds the number of violations each rule had when you adopted it. The seeded
   counts may never add up to more.
 - `seeded` holds what is left of them, by file for a lint rule and by table, column or
-  key for the schema.
+  key for the schema, by import (`src/a.ts -> src/b.ts`) for a loop, and by file and name
+  (`src/order/order-fns.ts#placeOrderFn`) for most of the others.
 - `exempt` is written by hand, for a violation that has to stay:
   `{ "rule": "standards/named-export", "at": "src/plugin.ts", "count": 1, "reason": "…" }`.
   An entry with no reason fails `standards:check`.
 
-**Settings go in `.standards.json`,** and `--init` lists them:
+**Settings go in `.standards.json`.** Each `check.json` lists the settings of its check.
+`standards:check` names a setting that `permission-census` or `app-config` still needs. The settings
+of `import-loops`, which only a workspace needs, are further down. This example has every other check
+that takes settings:
 
 ```json
 {
   "checks": {
-    "tanstack-lint": { "submitHelpers": ["submitForm"] },
+    "tanstack-lint": {
+      "submitHelpers": ["submitForm"],
+      "clockModules": ["src/lib/clock.ts"],
+      "configModules": ["src/lib/config.ts"]
+    },
     "postgres-schema": {
       "notOwned": [{ "tables": ["user"], "reason": "Better Auth generates it" }]
+    },
+    "migrations": { "config": "../db/drizzle.config.ts", "base": "main" },
+    "permission-census": {
+      "guards": ["requirePermission"],
+      "signedIn": ["authMiddleware"],
+      "testGuards": ["testOnlyMiddleware"]
+    },
+    "app-config": {
+      "values": [
+        {
+          "at": "playwright.config.ts#workers",
+          "expression": "browserWorkers()",
+          "value": 4,
+          "reason": "counts the cores, at most 4"
+        }
+      ],
+      "rules": { "standards/file-name": { "off": "components are PascalCase on purpose" } }
     }
   }
 }
 ```
 
-To switch off a check that cannot apply, give the reason and sync again:
-`"postgres-schema": { "off": "DynamoDB, no PostgreSQL" }`.
+- **`tanstack-lint`** takes the clock from `src/context/clock.ts` and the environment from
+  `src/config/`. Set `clockModules` or `configModules` when yours are elsewhere. A list that names a
+  missing file stops the lint.
+- **`migrations`** needs `config` only when the Drizzle config is not `drizzle.config.ts` beside
+  `.standards.json`, and `base` only when the trunk is not `main`.
+- **`permission-census`** needs `guards` or `signedIn`. Under `signedIn`, list only middleware that
+  refuses a caller with no session. One that reads the session and refuses nobody would hide an open
+  edge. An edge that needs no permission is an `exempt` entry in the baseline.
+- **`app-config`** prints each `values` entry it needs. It compares `expression` with the code, and
+  stops again when that expression changes.
+- **`ci-workflows`** has no settings.
+
+**In a workspace, `import-loops` needs the list of package folders,** because each package has its
+own aliases. Without `packages` it reads the app as one package.
+
+```json
+{
+  "checks": {
+    "import-loops": {
+      "packages": [".", "apps/web", "apps/api"],
+      "leftOut": [
+        { "folders": ["tools/worker"], "reason": "plain JavaScript, deployed on its own" }
+      ]
+    }
+  }
+}
+```
+
+- `"."` is the root package: the files that are in no other package folder. List it when the root holds
+  source files. The runner and a tool's config file, such as `eslint.config.js`, do not count.
+- `leftOut` cannot name the root package. Record its old loops with `--baseline` instead.
+- Each folder in `packages` has a `package.json` and a `tsconfig.json`. `dependency-cruiser` is
+  installed at the root.
+- Every other folder with a `package.json` is in `packages` or in `leftOut`, or the check fails. A new
+  package then cannot go unread.
+- A loop between two packages fails as well.
+
+If a generated file such as `routeTree.gen.ts` is not in git, generate it before
+`standards:check`. The check fails on an import that leads to no file.
+
+**To switch off a check that cannot apply,** give the reason and sync again:
+
+| Check               | Switch it off when                                    |
+| ------------------- | ----------------------------------------------------- |
+| `postgres-schema`   | the app has no PostgreSQL                             |
+| `ci-workflows`      | CI runs on another service, such as Azure DevOps      |
+| `migrations`        | the app has no Drizzle migrations                     |
+| `permission-census` | the app has no sign-in                                |
+
+For example: `"postgres-schema": { "off": "DynamoDB, no PostgreSQL" }`.
+
+**`import-loops` is on in every app whose profile names it.** An app may record its old loops in the
+baseline. It may never switch the check off, and the sync refuses an `off` for it.
+
+### Take 5.1 in an app that has 5.0
+
+Do this in one pull request.
+
+1. Copy the 5.1 `scripts/standards-sync.mjs` into the app, then run it with no arguments to sync. On an
+   app that has checks already, `--init` does not sync.
+2. Run `pnpm add -D dependency-cruiser@18.9.1 yaml@2.9.1`. `import-loops` needs Node 22, 24, or 26 and
+   later, on developers' machines and in CI.
+3. Write the settings, and an `off` with its reason for each check that cannot apply. After you add an
+   `off`, sync again. Then run `pnpm standards:check`. It fails until step 5, and names a setting
+   that `permission-census` or `app-config` still needs.
+4. Set `fetch-depth: 0` on the checkout of the CI job that runs `standards:check`. In a one-commit
+   checkout, `migrations` stops and says so.
+5. With the test database running, run `node scripts/standards-sync.mjs --baseline`. It writes every
+   finding to `standards-baseline.json`.
+6. Read `standards-baseline.json`. Fix what takes a minute, and write an `exempt` entry with a reason
+   for each finding that has to stay. If the app has its own test that lists each server function's
+   permission, delete it and move its list of edges that need no permission to `exempt`.
+7. Run `node scripts/standards-sync.mjs --baseline` again, which lowers the counts in `seeded`
+   to what is left. Commit the file.
+8. Run `node scripts/standards-sync.mjs --init` and do what is left. `pnpm standards:check` then passes.
 
 ## Changing the standard
 
@@ -205,7 +329,13 @@ To switch off a check that cannot apply, give the reason and sync again:
    `pnpm test`; the schema tests need PostgreSQL 15 or later installed (`PG_BIN` names its
    `bin` folder) and start a cluster of their own. A new check is a folder with a
    `check.json`, named in a profile's front matter (`checks: a, b`). It holds no Markdown,
-   because consumers' CI treats Markdown as documentation and skips its tests.
+   because consumers' CI treats Markdown as documentation and skips its tests. A check of the
+   `run` kind exports `run({ app, settings })` from `index.mjs`. It returns
+   `{ findings: [{ rule, at }], explain }`, and it throws when it cannot judge the app.
+   `explain(fresh)` returns the messages for the findings the baseline does not allow. Leave it
+   out to print each one's rule and place. A package named as `name@version` in `check.json`
+   must be installed at that major version. `"required": true` there stops an app from switching
+   the check off.
 5. Bump [`VERSION`](VERSION) (semver — see [`CHANGELOG.md`](CHANGELOG.md) for what
    MAJOR/MINOR/PATCH mean) and add a `CHANGELOG.md` entry.
 6. Open a PR and merge it.

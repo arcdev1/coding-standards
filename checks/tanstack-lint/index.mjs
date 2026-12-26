@@ -27,6 +27,24 @@ for (const name of submitHelpers)
       `.standards.json: submitHelpers entry "${name}" is not a function name`,
     )
 
+/** The files a setting names. Each must exist, so a moved file is not forgotten. */
+function filesFrom(name, fallback) {
+  const files = settings[name]
+  if (files === undefined) return [fallback]
+  if (!Array.isArray(files))
+    throw new Error(
+      `.standards.json: ${name} is a list of file paths, such as ["${fallback}"]`,
+    )
+  for (const file of files)
+    if (typeof file !== 'string' || !existsSync(join(APP, file)))
+      throw new Error(
+        `.standards.json: ${name} names "${file}", which is not a file here: write the path from the app's own folder, such as "${fallback}"`,
+      )
+  return files
+}
+const clockModules = filesFrom('clockModules', 'src/context/clock.ts')
+const configModules = filesFrom('configModules', 'src/config/server-config.ts')
+
 /** { rule: { file: count } }: the violations standards-baseline.json allows. */
 const allowed = (() => {
   // The runner's --baseline counts every violation, so nothing is allowed then.
@@ -140,6 +158,248 @@ function isConnectionString(argument) {
     node.type === 'Identifier' && /(url|connectionString)$/i.test(node.name)
   )
 }
+
+/** The text of a string, or of a template with nothing to fill in. */
+function textOf(node) {
+  if (node?.type === 'TemplateLiteral' && node.quasis.length === 1)
+    return node.quasis[0].value.cooked
+  return typeof node?.value === 'string' ? node.value : undefined
+}
+
+const isFunction = (node) =>
+  /^(FunctionDeclaration|(Arrow)?FunctionExpression)$/.test(node.type)
+
+/** The functions around a node, nearest first. */
+function functionsAround(node) {
+  const found = []
+  for (let parent = node.parent; parent; parent = parent.parent)
+    if (isFunction(parent)) found.push(parent)
+  return found
+}
+
+/** True when a node runs on a call, not at module load, as `(() => …)()` does. */
+const runsOnCall = (node) =>
+  functionsAround(node).some(
+    (f) => !(f.parent.type === 'CallExpression' && f.parent.callee === f),
+  )
+
+/** The name a function is declared, assigned or keyed under. */
+const nameOf = (node) =>
+  node.id?.name ?? node.parent.id?.name ?? node.parent.key?.name ?? ''
+
+const isAssigned = (node) =>
+  (node.parent.type === 'AssignmentExpression' && node.parent.left === node) ||
+  (node.parent.type === 'UnaryExpression' && node.parent.operator === 'delete')
+
+/** True for `db`, `tx`, `context.tx`, `conn(…)`, `tx ?? db` and `db.with(…)`. */
+function isDatabase(expression) {
+  const node = bare(expression)
+  if (node?.type === 'Identifier') return /^(db|tx|trx)$/.test(node.name)
+  if (node?.type === 'MemberExpression')
+    return !node.computed && /^(db|tx|trx)$/.test(node.property.name)
+  if (node?.type === 'LogicalExpression')
+    return isDatabase(node.left) || isDatabase(node.right)
+  if (node?.type !== 'CallExpression') return false
+  const callee = bare(node.callee)
+  return (
+    callee.name === 'conn' ||
+    (callee.property?.name === 'with' && isDatabase(callee.object))
+  )
+}
+
+/** True for a query, from Drizzle's builder, `db.query` or the driver's `pool`. */
+function isQuery(node) {
+  const callee = bare(node.callee)
+  if (callee.type !== 'MemberExpression') return false
+  const method = callee.property.name
+  if (method === 'query') {
+    const pool = bare(callee.object)
+    return (pool.property?.name ?? pool.name) === 'pool'
+  }
+  if (/^(findMany|findFirst)$/.test(method)) {
+    const table = bare(callee.object)
+    return (
+      table.type === 'MemberExpression' &&
+      bare(table.object).property?.name === 'query'
+    )
+  }
+  return (
+    /^(select|selectDistinct|insert|update|delete|execute|\$count)$/.test(
+      method,
+    ) && isDatabase(callee.object)
+  )
+}
+
+/** True for `execute(sql`select 1`)` and `query('select 1')`, a health check that reads no table. */
+function isPing(node) {
+  const [statement] = node.arguments
+  const text = textOf(statement?.quasi ?? statement) ?? ''
+  return /^\s*select\s+1\s*;?\s*$/i.test(text)
+}
+
+/**
+ * True for a mock that only wraps the real module: every member it replaces calls the
+ * original, as `{ ...actual, withLedger: (…a) => { hook(); return actual.withLedger(…a) } }`.
+ */
+function wrapsOriginal(factory, context) {
+  if (!factory || !isFunction(factory)) return false
+  const last = factory.body.body?.at(-1)
+  const result = bare(
+    last?.type === 'ReturnStatement' ? last.argument : factory.body,
+  )
+  if (result?.type !== 'ObjectExpression') return false
+  const original = result.properties.find((p) => p.type === 'SpreadElement')
+  return (
+    original?.argument.type === 'Identifier' &&
+    result.properties.every(
+      (p) =>
+        p === original ||
+        (p.key?.name &&
+          context.sourceCode
+            .getText(p.value)
+            .includes(`${original.argument.name}.${p.key.name}(`)),
+    )
+  )
+}
+
+/** True inside `defineTask(…)`: Nitro calls a task, so the task reads the clock. */
+function isInTask(node) {
+  for (let parent = node.parent; parent; parent = parent.parent)
+    if (parent.type === 'CallExpression' && parent.callee.name === 'defineTask')
+      return true
+  return false
+}
+
+/** True for `error.message`, by the names an error is caught under. */
+function isErrorMessage(expression) {
+  const node = bare(expression)
+  return (
+    node?.type === 'MemberExpression' &&
+    node.property.name === 'message' &&
+    /^(e|err|error|cause)$/.test(bare(node.object).name ?? '')
+  )
+}
+
+/** True when a throw is caught in its own function, so no caller sees it. */
+function isCaughtHere(node) {
+  let child = node
+  for (
+    let parent = node.parent;
+    parent && !isFunction(parent);
+    child = parent, parent = parent.parent
+  )
+    if (
+      parent.type === 'TryStatement' &&
+      parent.block === child &&
+      parent.handler
+    )
+      return true
+  return false
+}
+
+/** The nearest `catch` around a node, inside the same function. */
+function catchAround(node) {
+  for (
+    let parent = node.parent;
+    parent && !isFunction(parent);
+    parent = parent.parent
+  )
+    if (parent.type === 'CatchClause') return parent
+  return undefined
+}
+
+/** False only for an object written out with no `cause` in it. */
+const mayHoldCause = (options) =>
+  options.type !== 'ObjectExpression' ||
+  options.properties.some(
+    (p) =>
+      p.type === 'SpreadElement' || (p.key.name ?? p.key.value) === 'cause',
+  )
+
+/** True for `process.env.SEED ?? …` and `process.env.SEED ? … : …`. */
+function hasSeedFromEnvironment(node, context) {
+  for (
+    let parent = node.parent;
+    parent && !isFunction(parent);
+    parent = parent.parent
+  ) {
+    const given =
+      parent.type === 'LogicalExpression'
+        ? parent.left
+        : parent.type === 'ConditionalExpression' && parent.test
+    if (
+      given &&
+      /process\.env\b.*SEED/i.test(context.sourceCode.getText(given))
+    )
+      return true
+  }
+  return false
+}
+
+const PALETTE_STEP =
+  '(?:slate|gray|zinc|neutral|stone|mauve|olive|mist|taupe|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-(?:50|[1-9]00|950)'
+const COLOR_UTILITY =
+  '(?:bg|text|border(?:-[xytrblse])?|divide|outline|ring|ring-offset|inset-ring|shadow|inset-shadow|drop-shadow|text-shadow|decoration|accent|caret|fill|stroke|placeholder|from|via|to)'
+const HEX = '#[0-9a-fA-F]{3,8}'
+// `hsl(var(--x))` and `oklch(from var(--x) …)` take their color from a token.
+const COLOR_FUNCTION =
+  '(?:rgba?|hsla?|oklch)\\((?![\\s_]*(?:var\\(|from[\\s_]))'
+const COLOR_CLASS = new RegExp(
+  `(?<=^|[\\s:!])${COLOR_UTILITY}-(?:${PALETTE_STEP}(?![\\w-])|\\[(?:color:)?(?:${HEX}|${COLOR_FUNCTION})[^\\]]*\\])`,
+  'g',
+)
+const COLOR_LITERAL = new RegExp(
+  `^\\s*(?:${HEX}|${COLOR_FUNCTION}[^()]*\\))\\s*$`,
+)
+const COLOR_PROPERTY =
+  /^(color|background|backgroundColor|border(Top|Right|Bottom|Left)?Color|outlineColor|textDecorationColor|caretColor|accentColor|fill|stroke)$/
+// Mail, PDF and share images render with no stylesheet, so a token has no value there.
+const NO_STYLESHEET =
+  /^(@react-email\/|@react-pdf\/|satori$|@vercel\/og$|next\/og$)/
+
+/** The literal colors a style value can take, through `a ? b : c` and `a ?? b`. */
+function literalColors(expression) {
+  const node = bare(expression)
+  if (node?.type === 'ConditionalExpression')
+    return [node.consequent, node.alternate].flatMap(literalColors)
+  if (node?.type === 'LogicalExpression')
+    return [node.left, node.right].flatMap(literalColors)
+  return COLOR_LITERAL.test(textOf(node) ?? '') ? [node] : []
+}
+
+const MARKER = '@tanstack/react-start/server-only'
+const DATABASE_DRIVER = /^(pg|pg-pool|@neondatabase\/serverless)$/
+
+/** The declared return type, without `Promise<…>` and `readonly`. */
+function returnTypeOf(node) {
+  let type = node.returnType?.typeAnnotation
+  if (type?.type === 'TSTypeReference' && type.typeName.name === 'Promise')
+    type = type.typeArguments?.params[0]
+  if (type?.type === 'TSTypeOperator') type = type.typeAnnotation
+  return type
+}
+
+/** True for a function only ever handed to another call, as in `rows.map(toEntry)`. */
+function isCallback(node, context) {
+  const owner = node.type === 'FunctionDeclaration' ? node : node.parent
+  const uses = context.sourceCode
+    .getDeclaredVariables(owner)
+    .filter((variable) => variable.name === nameOf(node))
+    .flatMap((variable) => variable.references)
+    .filter((reference) => !reference.init)
+    .map((reference) => reference.identifier)
+  return (
+    uses.length > 0 &&
+    uses.every(
+      (use) =>
+        use.parent.type === 'CallExpression' &&
+        use.parent.arguments.includes(use),
+    )
+  )
+}
+
+/** The folder of src/ a file is in, or undefined for one directly in src/. */
+const sliceOf = (file) => file.match(/^src\/([^/]+)\//)?.[1]
 
 const SUPPRESSION_MESSAGE =
   'Say why compliant code is not possible: `-- <reason>` after an eslint-disable, or text after @ts-expect-error.'
@@ -293,14 +553,350 @@ const rules = {
       node.specifiers?.some((s) => s.imported?.name === 'setResponseStatus') ??
       false,
   ),
+  'service-clock': refuse(
+    [
+      ":matches(MemberExpression[object.name='Date'], MemberExpression[object.name='performance'])[property.name='now']",
+      "NewExpression[callee.name='Date'][arguments.length=0]",
+      "CallExpression[callee.name='Date']",
+      "CallExpression[callee.name='dayjs'][arguments.length=0]",
+    ].join(', '),
+    'Take the time from the clock on `context`, or take `now` as an argument, so a test can set it. Only the clock module reads the real clock: name yours in the `clockModules` setting (§8, §11).',
+    isInTask,
+  ),
+  'service-random': refuse(
+    "MemberExpression[object.name='Math'][property.name='random']",
+    'Take random values from the random source on `context`, which draws from node:crypto (`randomBytes`, `randomInt`), and an id from `crypto.randomUUID()` (§8).',
+  ),
+  'query-outside-repo': refuse(
+    'CallExpression',
+    "Move the query to the aggregate's `-repo.ts`, in a function that takes `{ context, query }`, and call that (§7.2).",
+    (node) => !isQuery(node) || isPing(node),
+  ),
+  'repo-read-throws': refuse(
+    'ThrowStatement',
+    'A read never throws: return the collection, empty when nothing matches, and let the service throw the AppError (§7.2).',
+    (node) => {
+      const outermost = functionsAround(node).at(-1)
+      return (
+        !outermost ||
+        !/^(find|list|get|load|read)(?![a-z])/.test(nameOf(outermost)) ||
+        isCaughtHere(node)
+      )
+    },
+  ),
+  'repo-permission': refuseImport(
+    "Check the permission in the service, and give the repository the result as the owner scope on `context`: `{ kind: 'owner', ownerId }` or `{ kind: 'all' }` (§7.2, §8.1).",
+    ({ from, node, context }) =>
+      !isTypeOnly(node) &&
+      /(^|\/)(authz|authorization)(\/|$)|(^|[/-])permissions(\.[jt]s)?$/.test(
+        from,
+      ) &&
+      // A table named permissions, and the authorization slice's own repository.
+      !/(^|\/)db\//.test(from) &&
+      !/^(authz|authorization)$/.test(sliceOf(appPath(context.filename)) ?? ''),
+  ),
+  'error-message-branch': rule(
+    "Branch on the error's `code`: the message is for people, and new wording must not change what the program does (§9).",
+    ({ report }) => {
+      // `error.message !== ''` asks whether there is a message, not which one.
+      const hasText = (node) => Boolean(textOf(node))
+      return {
+        'BinaryExpression[operator=/^[!=]==?$/]'(node) {
+          if (
+            (isErrorMessage(node.left) && hasText(node.right)) ||
+            (isErrorMessage(node.right) && hasText(node.left))
+          )
+            report(node)
+        },
+        "CallExpression[callee.property.name='includes']"(node) {
+          if (isErrorMessage(node.callee.object) && hasText(node.arguments[0]))
+            report(node)
+        },
+        SwitchStatement({ discriminant, cases }) {
+          if (
+            isErrorMessage(discriminant) &&
+            cases.some((branch) => hasText(branch.test))
+          )
+            report(discriminant)
+        },
+      }
+    },
+  ),
+  'error-cause': refuse(
+    "ThrowStatement > NewExpression[callee.name='AppError']",
+    'Keep the caught error as the cause: `new AppError(code, message, { cause: error })` (§9).',
+    (node) => {
+      const [, second, third] = node.arguments
+      const options =
+        third ?? (second?.type === 'ObjectExpression' ? second : undefined)
+      return (
+        catchAround(node)?.param?.type !== 'Identifier' ||
+        /^(options|opts)$/.test(second?.name ?? '') ||
+        node.arguments.some((argument) => argument.type === 'SpreadElement') ||
+        (options !== undefined && mayHoldCause(options))
+      )
+    },
+  ),
+  'env-in-function': refuse(
+    [
+      "MemberExpression[object.object.name='process'][object.property.name='env']",
+      // const { KEY } = process.env
+      "VariableDeclarator[init.object.name='process'][init.property.name='env'] > ObjectPattern > *",
+    ].join(', '),
+    'Read the environment once, at startup, in `src/config/`, and take the value from `context` or as an argument. Name a config module that is elsewhere in the `configModules` setting (§8).',
+    (node) => !runsOnCall(node) || isAssigned(node),
+  ),
+  'db-mock': rule(
+    'Run the test on the throwaway PostgreSQL database, with no mock and no in-memory database (§11).',
+    ({ context, report }) => {
+      // A module of a `db` folder, but not the schema, which holds no connection.
+      const isDatabaseModule = (from) => {
+        const path = from.startsWith('.')
+          ? appPath(resolve(dirname(context.filename), from))
+          : from.replace(/^[#@~]\//, 'src/')
+        return (
+          /^src\/(.*\/)?db(\/|\.ts$|$)/.test(path) &&
+          !/(^|[/-])schema(\/|\.ts$|$)/.test(path)
+        )
+      }
+      const visit = (node) => {
+        const from = node.source?.value ?? ''
+        if (
+          /^(@electric-sql\/pglite|pg-mem|better-sqlite3|sql\.js|node:sqlite)(\/|$)/.test(
+            from,
+          ) &&
+          !isTypeOnly(node)
+        )
+          report(node)
+      }
+      return {
+        ImportDeclaration: visit,
+        ExportNamedDeclaration: visit,
+        ExportAllDeclaration: visit,
+        ImportExpression: visit,
+        "CallExpression[callee.object.name='vi'][callee.property.name=/^(mock|doMock)$/]"(
+          node,
+        ) {
+          const [target, factory] = node.arguments
+          if (wrapsOriginal(factory, context)) return
+          // vi.mock('#/db') and vi.mock(import('#/db'))
+          const from = textOf(target) ?? textOf(target?.source) ?? ''
+          if (/^(pg|drizzle-orm)(\/|$)/.test(from) || isDatabaseModule(from))
+            report(node)
+        },
+      }
+    },
+  ),
+  'test-random': refuse(
+    "MemberExpression[object.name='Math'][property.name='random']",
+    'Draw from a seeded source and print the seed, so a failure replays: the one in `testContext()`, or a seed read as `process.env.TEST_SEED ?? …`. Take a unique name from `crypto.randomUUID()` (§11).',
+    (node, context) =>
+      isAssigned(node) || hasSeedFromEnvironment(node, context),
+  ),
+  'test-support-import': refuseImport(
+    'Production code never imports test support: take the dependency from `context`, and let the transport edge choose the test replacement (§4).',
+    ({ from, node }) =>
+      /^(#|@|~|\.{1,2})\/(.*\/)?(test-support|testsupport)(\/|$)/.test(from) &&
+      !isTypeOnly(node),
+  ),
+  'color-literal': rule('Use a semantic token (§10.1).', ({ report }) => {
+    let hasStylesheet = true
+    const refuseColor = (node, color) => {
+      if (hasStylesheet)
+        report(
+          node,
+          `Replace \`${color}\` with a semantic token: \`bg-primary\` or \`text-muted-foreground\` in a class, \`var(--primary)\` in a style. Add a token to the entry CSS when none fits (§10.1).`,
+        )
+    }
+    const visitText = (node, text) => {
+      for (const [color] of text.matchAll(COLOR_CLASS)) refuseColor(node, color)
+    }
+    return {
+      ImportDeclaration(node) {
+        if (NO_STYLESHEET.test(node.source.value)) hasStylesheet = false
+      },
+      Literal(node) {
+        if (typeof node.value === 'string') visitText(node, node.value)
+      },
+      TemplateElement(node) {
+        visitText(node, node.value.cooked ?? '')
+      },
+      "JSXAttribute[name.name='style'] Property"(node) {
+        if (COLOR_PROPERTY.test(node.key.name ?? node.key.value ?? ''))
+          for (const color of literalColors(node.value))
+            refuseColor(color, textOf(color))
+      },
+    }
+  }),
+  'ensure-query-data': refuse(
+    "MemberExpression[property.name='ensureQueryData']",
+    "Call `queryClient.query(options)`, with `staleTime: 'static'` in a loader and a minute to a few in a guard: `ensureQueryData` is deprecated and returns invalidated data (§7.5).",
+  ),
+  'use-session': refuse(
+    "CallExpression[callee.property.name='useSession']",
+    'Load the session in the route, in a guard or a loader, and read it with `Route.useRouteContext()`: `useSession()` makes a second call after the page renders (§7.5).',
+  ),
+  'server-only-marker': rule(
+    `Make \`import '${MARKER}'\` the first import: this module builds a database client or the auth instance, and only the marker fails the build when a client file reaches it (§6).`,
+    ({ report }) => {
+      const built = []
+      let firstImport
+      let isOtherPool = false
+      let neon
+      return {
+        ImportDeclaration(node) {
+          firstImport ??= node.source.value
+          if (
+            !DATABASE_DRIVER.test(node.source.value) &&
+            node.specifiers.some((s) => s.local.name === 'Pool')
+          )
+            isOtherPool = true
+          if (node.source.value === '@neondatabase/serverless')
+            neon = node.specifiers.find((s) => s.imported?.name === 'neon')
+              ?.local.name
+        },
+        "NewExpression:matches([callee.name='Pool'], [callee.property.name='Pool']), CallExpression[callee.name=/^(drizzle|betterAuth)$/]"(
+          node,
+        ) {
+          if (!runsOnCall(node)) built.push(node)
+        },
+        CallExpression(node) {
+          if (neon && node.callee.name === neon && !runsOnCall(node))
+            built.push(node)
+        },
+        IfStatement({ test, consequent }) {
+          const first =
+            consequent.type === 'BlockStatement'
+              ? consequent.body[0]
+              : consequent
+          const flag = bare(
+            test.type === 'UnaryExpression' ? test.argument : test,
+          )
+          if (
+            first?.type === 'ThrowStatement' &&
+            flag.property?.name === 'SSR' &&
+            flag.object.property?.name === 'env'
+          )
+            report(
+              test,
+              `Replace this guard with \`import '${MARKER}'\` as the first import: the client build passes with the guard and ships the secrets (§6).`,
+            )
+        },
+        'Program:exit'() {
+          const first = built.find(
+            (node) => !(isOtherPool && node.callee.name === 'Pool'),
+          )
+          if (first && firstImport !== MARKER) report(first)
+        },
+      }
+    },
+  ),
+  'slice-barrel': rule(
+    'Delete this index and import the specific module: a barrel pulls server code into every client file that imports from it (§4, §6).',
+    ({ report }) => ({
+      Program({ body }) {
+        const imported = new Set(
+          body
+            .filter((statement) => statement.type === 'ImportDeclaration')
+            .flatMap((statement) => statement.specifiers)
+            .map((specifier) => specifier.local.name),
+        )
+        // A type is erased, so it pulls no code along.
+        const first = body.find(
+          (statement) =>
+            !isTypeOnly(statement) &&
+            (statement.type === 'ExportAllDeclaration' ||
+              (statement.type === 'ExportNamedDeclaration' &&
+                (statement.source ||
+                  statement.specifiers.some((s) =>
+                    imported.has(s.local.name),
+                  )))),
+        )
+        if (first) report(first)
+      },
+    }),
+  ),
+  'slice-import': refuseImport(
+    'Import from another slice through #/, and keep ../ for files of the same slice (§1).',
+    ({ from, context }) => {
+      // `../../` is standards/parent-chain's.
+      if (!/^\.\.\/(?!\.\.\/)/.test(from)) return false
+      if (/\.(css|scss|sass|less)(\?.*)?$/.test(from)) return false
+      const target = appPath(resolve(dirname(context.filename), from))
+      return (
+        target.startsWith('src/') &&
+        sliceOf(appPath(context.filename)) !== sliceOf(`${target}/`)
+      )
+    },
+  ),
+  'tuple-return': refuse(
+    'FunctionDeclaration, VariableDeclarator > :matches(ArrowFunctionExpression, FunctionExpression)',
+    'Return an object with named fields: the caller of a tuple has to know its order (§5.2).',
+    (node, context) => {
+      const type = returnTypeOf(node)
+      return (
+        type?.type !== 'TSTupleType' ||
+        type.elementTypes.length < 2 ||
+        type.elementTypes.some(
+          (element) =>
+            element.type === 'TSRestType' ||
+            element.elementType?.type === 'TSRestType',
+        ) ||
+        isCallback(node, context)
+      )
+    },
+  ),
+  'foundation-import': rule(
+    'Compose the component from Radix (`radix-ui`) and `cmdk`: an app has one primitive foundation (§0).',
+    ({ report }) => {
+      const visit = (node) => {
+        const from = node.source?.value ?? ''
+        if (/^@base-ui(-components)?\//.test(from)) report(node)
+        else if (
+          /^(neverthrow|effect|true-myth|ts-results|fp-ts)(\/|$)/.test(from)
+        )
+          report(
+            node,
+            'Use the `Result` type of `src/lib/result.ts` and return plain literals: an app adds no Result library (§5.2).',
+          )
+      }
+      return {
+        ImportDeclaration: visit,
+        ExportNamedDeclaration: visit,
+        ExportAllDeclaration: visit,
+        ImportExpression: visit,
+      }
+    },
+  ),
+  'async-refine': refuse(
+    'CallExpression[callee.property.name=/^(refine|superRefine)$/] > :matches(ArrowFunctionExpression, FunctionExpression)[async=true]',
+    'Check uniqueness in the service before the write, and let the unique index decide: between an async refine and the insert, another request can insert the same value (§8).',
+    (node) => node.parent.arguments[0] !== node,
+  ),
 }
 
 const plugin = { meta: { name: 'arcnovus-standards' }, rules }
 
 const SOURCE = 'src/**/*.{ts,tsx}'
+// Written by the shadcn generator.
+const GENERATED_UI = 'src/components/ui/**'
 const NOT_OURS = [
-  // Generated by shadcn and the router plugin.
-  'src/components/ui/**',
+  // What a test run or a build leaves behind. Under src/ such a name is the app's own.
+  ...[
+    'dist',
+    'dist-*',
+    'build',
+    'coverage',
+    'coverage-*',
+    'playwright-report',
+    'test-results',
+    'blob-report',
+    'storybook-static',
+    '.output',
+    '.features-gen',
+  ].map((folder) => `**/${folder}/**`),
+  '!src/**',
+  // Written by the router plugin.
   '**/*.gen.ts',
   // Vendored agent skills.
   '.claude/**',
@@ -313,11 +909,28 @@ const TESTS = [
   'src/test/**',
   'src/test-support/**',
 ]
+// TESTS and the other homes of test code. Apart, because a wider TESTS would leave
+// stale entries in the baselines of the rules that use it.
+const TEST_CODE = [
+  ...TESTS,
+  'src/**/{test-support,testsupport,devsupport}/**',
+  'src/routes/api/test/**',
+]
+const TEST_FOLDER = '{test,tests}/**/*.ts'
+const STEPS = ['{features,playwright,e2e}/**/*.ts', 'tests-*/**/*.ts']
+// What the framework calls, and what hands a service its context.
+const EDGE = [
+  'src/**/*-{fns,middleware}.ts',
+  'src/routes/**',
+  'src/{start,server}.ts',
+  'src/router.tsx',
+]
+const REPO = 'src/**/*-repo.ts'
 
-const block = ({ files, ignores = [], names }) => ({
+const block = ({ files, ignores = [], names, generatedUi = false }) => ({
   name: `standards/${names[0]}`,
   files,
-  ignores: [...NOT_OURS, ...ignores],
+  ignores: [...NOT_OURS, ...(generatedUi ? [] : [GENERATED_UI]), ...ignores],
   plugins: { standards: plugin },
   rules: Object.fromEntries(
     names.map((name) => [
@@ -347,7 +960,7 @@ export default [
     names: ['display-format'],
   }),
   block({
-    files: ['{features,playwright,e2e}/**/*.ts', 'tests-*/**/*.ts'],
+    files: STEPS,
     names: ['fixed-wait'],
   }),
   block({
@@ -370,7 +983,7 @@ export default [
     names: ['edge-repo-import'],
   }),
   block({
-    files: ['src/**/*-repo.ts'],
+    files: [REPO],
     names: [
       'repo-find-first',
       'repo-one-argument',
@@ -388,5 +1001,73 @@ export default [
     files: [SOURCE],
     ignores: ['src/**/*-middleware.ts', ...TESTS],
     names: ['status-setter'],
+  }),
+  block({
+    files: ['src/**/*.ts'],
+    ignores: [
+      ...clockModules,
+      ...EDGE,
+      'src/{components,hooks,config}/**',
+      'src/**/use-*.ts',
+      'src/db/*schema.ts',
+      ...TEST_CODE,
+    ],
+    names: ['service-clock'],
+  }),
+  block({
+    files: [SOURCE],
+    ignores: [REPO, 'src/db/**', ...TEST_CODE],
+    names: ['query-outside-repo'],
+  }),
+  block({
+    files: [REPO],
+    ignores: TEST_CODE,
+    names: ['repo-read-throws', 'repo-permission'],
+  }),
+  block({
+    files: [SOURCE],
+    ignores: TEST_CODE,
+    names: [
+      'service-random',
+      'error-message-branch',
+      'error-cause',
+      'color-literal',
+      'ensure-query-data',
+      'use-session',
+      'server-only-marker',
+      'tuple-return',
+      'async-refine',
+    ],
+  }),
+  block({
+    files: [SOURCE],
+    ignores: ['src/config/**', ...configModules, ...TEST_CODE],
+    names: ['env-in-function'],
+  }),
+  block({ files: [...TEST_CODE, TEST_FOLDER], names: ['db-mock'] }),
+  block({
+    files: [...TEST_CODE, TEST_FOLDER, ...STEPS],
+    names: ['test-random'],
+  }),
+  block({
+    files: [SOURCE],
+    ignores: [...EDGE, 'src/context/**', ...clockModules, ...TEST_CODE],
+    names: ['test-support-import'],
+  }),
+  block({
+    files: ['src/**/index.{ts,tsx}'],
+    ignores: ['src/routes/**', 'src/db/**', ...TEST_CODE],
+    names: ['slice-barrel'],
+  }),
+  block({
+    files: [SOURCE],
+    ignores: ['src/routes/**', 'src/db/**', ...TEST_CODE],
+    names: ['slice-import'],
+  }),
+  block({
+    files: [SOURCE],
+    ignores: TEST_CODE,
+    generatedUi: true,
+    names: ['foundation-import'],
   }),
 ]

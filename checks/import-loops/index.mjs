@@ -1,0 +1,416 @@
+// The import-loop check of the Arcnovus coding standard: no file imports itself back
+// through other files (§4).
+//
+// Vendored from arcdev1/coding-standards. Do not edit: `standards:check` fails on a
+// hand edit. `standards:check` runs it, so the app wires in nothing.
+//
+// dependency-cruiser reads the imports. Without TypeScript or the app's tsconfig it
+// finds almost none and still exits 0, so this check compares what it read with the
+// files on disk, and fails when the two do not agree.
+
+import { execFileSync } from 'node:child_process'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join, posix, relative, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+const RULE = 'standards/import-loop'
+const SCRIPT = /\.[cm]?[jt]sx?$/
+const GENERATED = /\.gen\.[cm]?[jt]sx?$/
+const NOT_SOURCE = new RegExp(
+  [
+    /(^|\/)(\.[^./][^/]*|node_modules|dist|build|coverage)(\/|$)/,
+    /^standards\//,
+    // What a test run or a build leaves behind. Under src/ such a name is the app's own.
+    /^(?!src\/|.*\/src\/)(.*\/|)(playwright-report|test-results|blob-report|storybook-static|(dist|coverage)-[^/]*)\//,
+    // The web bundle that `cap copy` puts in the native projects.
+    /(^|\/)(ios|android)\/(.*\/|)public\//,
+  ]
+    .map(({ source }) => source)
+    .join('|'),
+)
+
+/**
+ * The files of `app` that `wanted` accepts, as paths relative to it with forward
+ * slashes. Leaves out the folders in `skip`.
+ */
+function filesIn({ app, wanted, skip = [] }) {
+  const walk = (folder) =>
+    readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
+      const path = join(folder, entry.name)
+      const at = relative(app, path).split(sep).join('/')
+      if (NOT_SOURCE.test(entry.isDirectory() ? `${at}/` : at)) return []
+      if (entry.isDirectory()) return skip.includes(at) ? [] : walk(path)
+      return entry.isFile() && wanted.test(at) ? [at] : []
+    })
+  return walk(app)
+}
+
+/**
+ * Whether the root package holds code of the app: a script outside the other packages
+ * that is no config file of a tool, and not the vendored runner.
+ */
+function rootHasSource({ app, others }) {
+  return filesIn({ app, wanted: SCRIPT, skip: others }).some(
+    (file) =>
+      file !== 'scripts/standards-sync.mjs' && !/^[^/]+\.config\./.test(file),
+  )
+}
+
+/**
+ * The package folders the settings list, or null when they list none and the app is
+ * one package. Throws on a package folder the settings do not account for, so a new
+ * package cannot go unread.
+ */
+function packageFolders({ app, settings }) {
+  const unknown = Object.keys(settings).find(
+    (key) => !['packages', 'leftOut'].includes(key),
+  )
+  if (unknown) throw new Error(`.standards.json: "${unknown}" is no setting`)
+  const { packages, leftOut = [] } = settings
+  if (packages === undefined && leftOut.length === 0) return null
+  if (!Array.isArray(packages) || packages.length === 0)
+    throw new Error('.standards.json: "packages" lists no folder')
+  if (
+    leftOut.some(({ reason }) => typeof reason !== 'string' || !reason.trim())
+  )
+    throw new Error('.standards.json: a "leftOut" entry has no reason')
+  // An app whose root is left out has switched the check off.
+  const coversRoot = (folder) => relative(app, resolve(app, folder)) === ''
+  if (leftOut.flatMap(({ folders }) => folders).some(coversRoot))
+    throw new Error(
+      '.standards.json: "leftOut" names the root package, which every app reads. Put "." in "packages", or name it nowhere if it holds no source file. To record the loops it already has, run `node scripts/standards-sync.mjs --baseline`',
+    )
+  const others = filesIn({ app, wanted: /\/package\.json$/ }).map((file) =>
+    posix.dirname(file),
+  )
+  // The root counts also when it has no package.json.
+  const present = ['.', ...others]
+  const named = [...packages, ...leftOut.flatMap(({ folders }) => folders)]
+  for (const folder of named) {
+    if (named.indexOf(folder) !== named.lastIndexOf(folder))
+      throw new Error(`.standards.json names the folder ${folder} twice`)
+    if (!present.includes(folder))
+      throw new Error(
+        `.standards.json names ${folder}, and ${existsSync(join(app, folder)) ? 'it holds no package.json, or is not written as a plain path from the root' : 'there is no such folder'}`,
+      )
+  }
+  const missed = others.filter((folder) => !named.includes(folder))
+  if (missed.length > 0)
+    throw new Error(
+      `.standards.json does not name the package ${missed.join(', ')}: add it to "packages", or to "leftOut" with a reason`,
+    )
+  if (!named.includes('.') && rootHasSource({ app, others }))
+    throw new Error(
+      '.standards.json does not name the root package, and it holds source files: add "." to "packages"',
+    )
+  return { packages, present }
+}
+
+const inFolder = (folder) =>
+  `^${folder.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/`
+
+/**
+ * What dependency-cruiser reads in `folder`: [{ source, dependencies }]. In a
+ * workspace, it names a file of another package and does not open it.
+ */
+function cruise({ app, folder = '.', others }) {
+  const home = join(app, 'node_modules/dependency-cruiser')
+  const cwd = join(app, folder)
+  if (!existsSync(join(cwd, 'tsconfig.json')))
+    throw new Error('there is no tsconfig.json, so no alias can be followed')
+  const { bin } = JSON.parse(readFileSync(join(home, 'package.json'), 'utf8'))
+  const out = execFileSync(
+    process.execPath,
+    [
+      join(home, bin.depcruise),
+      ...(others
+        ? [
+            ...['--config', join(HERE, 'workspace.json')],
+            '--do-not-follow',
+            ['^\\.\\./', ...others.map(inFolder)].join('|'),
+          ]
+        : ['--no-config']),
+      ...['--ts-config', 'tsconfig.json'],
+      // Type-only imports count too.
+      '--ts-pre-compilation-deps',
+      ...['--exclude', NOT_SOURCE.source],
+      ...['--output-type', 'json'],
+      '.',
+    ],
+    {
+      cwd,
+      encoding: 'utf8',
+      maxBuffer: 1024 ** 3,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  )
+  return JSON.parse(out).modules
+}
+
+/**
+ * True for an import that has to lead to a file of the app: a relative path, or what
+ * looks like an alias. The host of a plugin may supply a bare name such as `gpui`.
+ */
+function mustResolve({ app, specifier }) {
+  // `virtual:x`, `node:x` and `cloudflare:x` belong to a tool or the runtime.
+  if (/^[\w-]+:/.test(specifier)) return false
+  if (!/^[@a-z0-9]/i.test(specifier)) return true
+  const [name] = specifier.match(/^(@[^/]*\/)?[^/]*/)
+  const isInstalled = createRequire(join(app, 'package.json'))
+    .resolve.paths(name)
+    ?.some((folder) => existsSync(join(folder, name)))
+  // `null` paths: a module built into Node.
+  if (isInstalled !== false) return false
+  if (name.startsWith('@')) return true
+  // `components/x`, from a `baseUrl` or an alias named after a folder.
+  return (
+    specifier !== name &&
+    [name, join('src', name)].some((folder) => existsSync(join(app, folder)))
+  )
+}
+
+const LOCAL_IMPORT =
+  /^(?:import|export)\b[^'"`;]*?\bfrom\s*['"]((?:\.{1,2}|#[\w-]*|[@~])\/[^'"]+)['"]/gm
+
+/**
+ * Throws when dependency-cruiser missed files or imports of the package in `app`,
+ * naming some of them. `skip` holds the packages inside it.
+ */
+function assertComplete({ app, modules, skip }) {
+  const read = new Map(modules.map((m) => [m.source, m.dependencies]))
+  const some = (list) =>
+    list
+      .slice(0, 5)
+      .map((line) => `\n      ${line}`)
+      .join('') + (list.length > 5 ? `\n      and ${list.length - 5} more` : '')
+
+  const files = filesIn({ app, wanted: SCRIPT, skip })
+  const unread = files.filter((file) => !read.has(file))
+  if (files.length === 0) throw new Error('the app has no source file')
+  if (unread.length > 0)
+    throw new Error(
+      `dependency-cruiser did not read ${unread.length} of ${files.length} files. Is typescript installed?${some(unread)}`,
+    )
+
+  const lost = modules.flatMap(({ source, dependencies }) =>
+    dependencies
+      .filter(
+        (d) => d.couldNotResolve && mustResolve({ app, specifier: d.module }),
+      )
+      .map((d) => `${source} imports ${d.module}`),
+  )
+  if (lost.length > 0)
+    throw new Error(
+      `${lost.length} imports lead to no file. Correct the import, or the alias in tsconfig.json:${some(lost)}`,
+    )
+
+  // The text of the files is a second opinion on what was read. An excluded target
+  // or an import inside a string can differ, so a few may.
+  let written = 0
+  const unseen = []
+  for (const file of files) {
+    const seen = new Set(read.get(file).map((d) => d.module))
+    const text = readFileSync(join(app, file), 'utf8')
+    for (const [, specifier] of text.matchAll(LOCAL_IMPORT)) {
+      written++
+      if (!seen.has(specifier)) unseen.push(`${file} imports ${specifier}`)
+    }
+  }
+  if (unseen.length > Math.max(5, written * 0.02))
+    throw new Error(
+      `dependency-cruiser missed ${unseen.length} of ${written} imports:${some(unseen)}`,
+    )
+}
+
+/** What was read in each package, as one list with paths from the app's root. */
+function readPackages({ app, packages, present }) {
+  return packages.flatMap((folder) => {
+    const others = present
+      .filter((other) => other !== folder)
+      .map((other) => posix.relative(folder, other))
+      .filter((other) => other && !other.startsWith('..'))
+    try {
+      const read = cruise({ app, folder, others }).filter(
+        ({ source }) =>
+          !source.startsWith('../') &&
+          !others.some((other) => source.startsWith(`${other}/`)),
+      )
+      assertComplete({ app: join(app, folder), modules: read, skip: others })
+      const fromRoot = (path) => posix.join(folder, path)
+      return read.map(({ source, dependencies }) => ({
+        source: fromRoot(source),
+        dependencies: dependencies.map((d) => ({
+          ...d,
+          resolved: fromRoot(d.resolved),
+        })),
+      }))
+    } catch (err) {
+      throw new Error(`in ${folder}: ${err.message}`)
+    }
+  })
+}
+
+/** The app's imports of its own files: [{ at, from, to, specifier, typeOnly }]. */
+function importsOf(modules) {
+  const own = new Set(modules.map((m) => m.source))
+  const imports = new Map()
+  for (const { source: from, dependencies } of modules)
+    for (const d of dependencies) {
+      const to = d.resolved
+      // `?raw` and `?url` read a file's text or address, not the module.
+      if (!own.has(to) || !SCRIPT.test(to) || /\?(raw|url)\b/.test(d.module))
+        continue
+      const typeOnly = d.dependencyTypes.some((t) =>
+        ['type-only', 'type-import'].includes(t),
+      )
+      // The router's generated tree names the router's type, and nobody can edit it.
+      if (typeOnly && GENERATED.test(from)) continue
+      const at = `${from} -> ${to}`
+      const before = imports.get(at)
+      imports.set(at, {
+        at,
+        from,
+        to,
+        specifier: d.module,
+        typeOnly: typeOnly && (before?.typeOnly ?? true),
+      })
+    }
+  return [...imports.values()].sort((a, b) => (a.at < b.at ? -1 : 1))
+}
+
+/** The imports that are part of a loop, grouped by the set of files that loop. */
+function loopsIn(imports) {
+  const next = new Map()
+  for (const { from, to } of imports) {
+    if (!next.has(from)) next.set(from, [])
+    next.get(from).push(to)
+  }
+  // Tarjan's algorithm: files that can all reach each other share a group.
+  const index = new Map()
+  const low = new Map()
+  const group = new Map()
+  const stack = []
+  const visit = (file) => {
+    index.set(file, index.size)
+    low.set(file, index.get(file))
+    stack.push(file)
+    for (const to of next.get(file) ?? []) {
+      if (!index.has(to)) visit(to)
+      if (!group.has(to)) low.set(file, Math.min(low.get(file), low.get(to)))
+    }
+    if (low.get(file) !== index.get(file)) return
+    let member
+    do {
+      member = stack.pop()
+      group.set(member, file)
+    } while (member !== file)
+  }
+  for (const file of next.keys()) if (!index.has(file)) visit(file)
+  const loops = new Map()
+  for (const i of imports) {
+    const id = group.get(i.from)
+    if (group.get(i.to) !== id) continue
+    if (!loops.has(id)) loops.set(id, [])
+    loops.get(id).push(i)
+  }
+  return [...loops.values()]
+}
+
+/** The shortest loop through `cut`, starting with it. */
+function shortestLoop({ loop, cut }) {
+  const cameBy = new Map([[cut.to, null]])
+  const queue = [cut.to]
+  for (const file of queue) {
+    if (file === cut.from) break
+    for (const i of loop)
+      if (i.from === file && !cameBy.has(i.to)) {
+        cameBy.set(i.to, i)
+        queue.push(i.to)
+      }
+  }
+  const path = []
+  for (let i = cameBy.get(cut.from); i; i = cameBy.get(i.from)) path.unshift(i)
+  return [cut, ...path]
+}
+
+/**
+ * The new import whose removal leaves the fewest new imports in a loop. On a tie, a
+ * type-only one, because a type moves to another file without changing what runs.
+ */
+function cheapestCut({ loop, isNew }) {
+  const left = (cut) =>
+    loopsIn(loop.filter((i) => i !== cut))
+      .flat()
+      .filter(isNew).length
+  return loop
+    .filter(isNew)
+    .map((cut) => ({ cut, left: left(cut) }))
+    .reduce((best, one) =>
+      one.left < best.left ||
+      (one.left === best.left && one.cut.typeOnly && !best.cut.typeOnly)
+        ? one
+        : best,
+    ).cut
+}
+
+function describe({ app, loop, cut, isNew }) {
+  const place = ({ from, to, specifier, typeOnly }) => {
+    const line = readFileSync(join(app, from), 'utf8')
+      .split('\n')
+      .findIndex(
+        (l) => l.includes(`'${specifier}'`) || l.includes(`"${specifier}"`),
+      )
+    return `${from}:${line + 1} imports ${to}${typeOnly ? ' (types only)' : ''}`
+  }
+  const path = shortestLoop({ loop, cut })
+  const files = new Set(loop.flatMap((i) => [i.from, i.to])).size
+  const old = loop.filter((i) => !isNew(i)).length
+  return [
+    `${RULE} (§4): a loop of ${path.length} ${path.length === 1 ? 'file' : 'files'}:`,
+    ...path.map((i) => `    ${place(i)}`),
+    `  Cheapest to cut: ${place(cut)}.`,
+    cut.typeOnly
+      ? '  Move the type to a file that both can import.'
+      : '  Move what it needs to a file that both can import, or pass it in as an argument.',
+    ...(old > 0
+      ? [
+          `  It adds to an old loop. The baseline allows the ${old} imports already there, and no other. With the new ones, ${files} files are in the loop.`,
+        ]
+      : []),
+  ].join('\n')
+}
+
+/**
+ * Runs the check on the app in the folder `app`. Returns every import that is part of
+ * a loop, as { rule, at }, and `explain(fresh)`: the messages for the ones the
+ * baseline does not allow. Throws when it cannot vouch for what it read.
+ */
+export function run({ app, settings = {} }) {
+  const workspace = packageFolders({ app, settings })
+  const modules = workspace
+    ? readPackages({ app, ...workspace })
+    : cruise({ app })
+  if (!workspace) assertComplete({ app, modules })
+  const imports = importsOf(modules)
+  return {
+    findings: loopsIn(imports)
+      .flat()
+      .map(({ at }) => ({ rule: RULE, at })),
+    explain(fresh) {
+      const news = new Set(fresh.map(({ at }) => at))
+      const isNew = ({ at }) => news.has(at)
+      const messages = []
+      // One loop and one cut at a time, until no new import is left in a loop.
+      let left = imports
+      for (;;) {
+        const loop = loopsIn(left).find((l) => l.some(isNew))
+        if (!loop) return messages
+        const cut = cheapestCut({ loop, isNew })
+        messages.push(describe({ app, loop, cut, isNew }))
+        left = left.filter((i) => i !== cut)
+      }
+    },
+  }
+}

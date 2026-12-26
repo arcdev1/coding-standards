@@ -8,6 +8,7 @@ import { startPostgres } from './postgres.mjs'
 import {
   makeApp,
   makeSource,
+  only,
   readJson,
   ROOT,
   runner,
@@ -152,7 +153,7 @@ after(() => postgres?.stop())
 /** Runs the check with the given settings and baseline; returns its message or null. */
 async function check(client, { notOwned = [], baseline = {} } = {}) {
   write(app, {
-    '.standards.json': { checks: { 'postgres-schema': { notOwned } } },
+    '.standards.json': { checks: only({ 'postgres-schema': { notOwned } }) },
     'standards-baseline.json': baseline,
   })
   return assertSchemaStandard({ client }).then(

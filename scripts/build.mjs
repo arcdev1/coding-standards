@@ -7,8 +7,9 @@
 // reader browsing this repo sees. They are build output: edit standard/, then run
 // this.
 //
-//   node scripts/build.mjs           rebuild the root files
-//   node scripts/build.mjs --check   fail if a root file is stale, a profile fails to
+//   node scripts/build.mjs           rebuild the root files, and the copy of each file
+//                                    of scripts/shared/ in the checks that list it
+//   node scripts/build.mjs --check   fail if a built file is stale, a profile fails to
 //                                    assemble against the core, a profile names a
 //                                    reference or a check that does not exist, or a
 //                                    check's manifest does not match its folder
@@ -57,6 +58,24 @@ const checkDir = join(ROOT, 'checks')
 const sections = new Set(
   [...core.matchAll(/^#{2,3} (\d+(?:\.\d+)?)\.? /gm)].map((m) => m[1]),
 )
+// A file that more than one check needs has its original in scripts/shared/. Each check
+// that lists it ships a copy, because the runner vendors a check's own folder alone.
+const sharedDir = join(ROOT, 'scripts/shared')
+const sharedCopies = readdirSync(checkDir).flatMap((name) => {
+  const manifest = join(checkDir, name, 'check.json')
+  if (!existsSync(manifest)) return []
+  const { files } = JSON.parse(readFileSync(manifest, 'utf8'))
+  return files
+    .filter((file) => existsSync(join(sharedDir, file)))
+    .map((file) => [
+      `checks/${name}/${file}`,
+      readFileSync(join(sharedDir, file), 'utf8'),
+    ])
+})
+// Before any check is read, because a check must hold every file it lists.
+if (!process.argv.includes('--check'))
+  for (const [file, text] of sharedCopies) writeFileSync(join(ROOT, file), text)
+
 // A check's manifest is what consumers copy, wire in and cite, so it must match the
 // folder, and each rule must name a section the core has.
 function loadCheck(name) {
@@ -138,6 +157,7 @@ const outputs = new Map([
     referenceFile(r.name),
     note(`standard/references/${r.name}.md`) + r.body,
   ]),
+  ...sharedCopies,
 ])
 
 if (process.argv.includes('--check')) {

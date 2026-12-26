@@ -1,8 +1,7 @@
 // Compares the settings of Vitest and Playwright that decide whether a failure counts. The
 // config is read as text and never run, so a value it computes is a note, not a loosening.
 
-const CONFIG =
-  /(^|\/)(vitest|playwright|vite)[\w.-]*\.(config|workspace|projects)\.[cm]?[jt]s$|(^|\/)vitest\.workspace\.[cm]?[jt]s$/
+import { bare } from './code.mjs'
 
 // The way each one loosens.
 const LOOSER = {
@@ -23,17 +22,14 @@ const LOOSER = {
   grepInvert: 'more',
   testIgnore: 'more',
 }
+// What the tool does when the config says nothing.
+const DEFAULTS = {
+  hookTimeout: 10_000,
+  retries: 0,
+  retry: 0,
+  testTimeout: 5_000,
+}
 const LIMITS = ['branches', 'functions', 'lines', 'statements']
-
-export const isTestConfig = (file) =>
-  CONFIG.test(file) && !/(^|\/)(node_modules|standards)\//.test(file)
-
-/** Code without its comments. A string that holds `//` keeps it. */
-const bare = (text) =>
-  text.replace(
-    /('(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`)|\/\/.*|\/\*[\s\S]*?\*\//g,
-    (_, string) => string ?? ' ',
-  )
 
 /** The value that starts at `from`, up to the comma or bracket that ends it. */
 function valueAt(text, from) {
@@ -125,7 +121,10 @@ function compareKey({ key, was = [], is = [] }) {
   if (now.includes(null) || old.includes(null)) return { note: change }
   const loosest = (values) =>
     way === 'lower' ? Math.min(...values) : Math.max(...values)
-  if (was.length === 0) return LIMITS.includes(key) ? {} : { line: change }
+  if (was.length === 0) {
+    const isUsual = loosest(now) <= (DEFAULTS[key] ?? -1)
+    return LIMITS.includes(key) || isUsual ? {} : { line: change }
+  }
   const looser =
     way === 'lower' ? loosest(now) < loosest(old) : loosest(now) > loosest(old)
   return looser ? { line: change } : {}

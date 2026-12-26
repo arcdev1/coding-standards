@@ -390,15 +390,13 @@ describe('test settings', () => {
       /lines was 80 and is 50/,
       /passWithNoTests was not set and is true/,
     ))
-  test('an exclude that code computes is printed', async () => {
-    const { blocked, notes } = await listOf(
+  test('an exclude that code computes', () =>
+    blocks(
       change(
         "{ testTimeout: 5_000, exclude: ['node_modules', ...slow], coverage: { thresholds: { lines: 80 } } }",
       ),
-    )
-    assert.deepEqual(blocked, [])
-    assert.ok(notes.some((note) => note.includes('...slow')))
-  })
+      /^vitest\.config\.ts: exclude changed, and this program cannot read it/,
+    ))
   test('the strict way is none', () =>
     passes(
       change(
@@ -511,7 +509,7 @@ describe('CI', () => {
     await blocks(
       {
         after: {
-          '.gitea/workflows/more.yml': {
+          '.github/workflows/more.yml': {
             on: { pull_request: null },
             jobs: { a: { steps: [{ run: 'echo hi' }] } },
           },
@@ -1149,6 +1147,522 @@ describe('what stands around a gate', () => {
     await passes({
       after: scripts({ test: 'vitest run --coverage --reporter=dot' }),
     })
+  })
+})
+
+describe('which tests an existing config runs', () => {
+  const PLAYWRIGHT = 'playwright.config.ts'
+  const wrap = (text) => `export default defineConfig({ ${text} })\n`
+  const edit = (from, to, file = PLAYWRIGHT) => ({
+    before: { [file]: from },
+    after: { [file]: to },
+  })
+  const pw = (from, to) => edit(wrap(from), wrap(to))
+  const vitest = (from, to) =>
+    edit(wrap(`test: { ${from} }`), wrap(`test: { ${to} }`), 'vitest.config.ts')
+  const unread = (name, file = PLAYWRIGHT) =>
+    new RegExp(
+      `^${file.replaceAll('.', '\\.')}: ${name} changed, and this program cannot read it \\(content [0-9a-f]{16}\\)$`,
+    )
+
+  for (const [from, to, line] of [
+    ["testDir: 'e2e'", "testDir: 'none'", "testDir was 'e2e' and is 'none'"],
+    ["testDir: 'e2e'", '', "testDir was 'e2e' and is not set"],
+    ['', "testMatch: 'a.ts'", "testMatch was not set and is 'a.ts'"],
+    ['grep: /a/', 'grep: /b/', 'grep was /a/ and is /b/'],
+    ['', 'shard: { current: 1, total: 9 }', null],
+    ['', 'respectGitIgnore: true', 'respectGitIgnore was not set and is true'],
+    ["testDir: 'e2e'", 'testDir: pick()', null],
+    [
+      "testMatch: ['a']",
+      "testMatch: ['a', '!b']",
+      "testMatch was 'a' and is 'a', '!b'",
+    ],
+    [
+      "testMatch: ['a', 'b']",
+      "testMatch: ['a', 'c']",
+      "testMatch was 'a', 'b' and is 'a', 'c'",
+    ],
+  ])
+    test(`${from || 'nothing'} to ${to || 'nothing'}`, () =>
+      blocks(
+        pw(`retries: 0, ${from}`, `retries: 0, ${to}`),
+        line ? `${PLAYWRIGHT}: ${line}` : unread(to.split(':')[0]),
+      ))
+  for (const [from, to, line] of [
+    [
+      "include: ['a', 'b']",
+      "include: ['a']",
+      "include was 'a', 'b' and is 'a'",
+    ],
+    ["dir: 'src'", "dir: 'none'", "dir was 'src' and is 'none'"],
+    [
+      '',
+      'typecheck: { enabled: true, only: true }',
+      'typecheck.only was not set and is true',
+      'typecheck.enabled was not set and is true',
+    ],
+    ['', 'testNamePattern: /x/', 'testNamePattern was not set and is /x/'],
+    ['', 'standalone: true', 'standalone was not set and is true'],
+    [
+      "forceRerunTriggers: ['a', 'b']",
+      "forceRerunTriggers: ['b']",
+      "forceRerunTriggers was 'a', 'b' and is 'b'",
+    ],
+  ].map(([from, to, ...lines]) => [from, to, lines]))
+    test(`Vitest: ${from || 'nothing'} to ${to}`, () =>
+      blocks(
+        vitest(from, to),
+        ...line.map((text) => `vitest.config.ts: ${text}`),
+      ))
+  test('the root of a Vite config', () =>
+    blocks(
+      edit(
+        wrap('test: {}'),
+        wrap("root: 'none', test: {}"),
+        'vitest.config.ts',
+      ),
+      "vitest.config.ts: root was not set and is 'none'",
+    ))
+
+  test('more patterns, another order, quotes, a comment and other settings are none', async () => {
+    await passes(
+      vitest("include: ['a', 'b']", "include: ['c', \"b\", /* x */ 'a']"),
+    )
+    await passes(
+      pw("testDir: 'e2e', workers: 1", "// all\n workers: 4, testDir: 'e2e'"),
+    )
+    await passes(
+      vitest("coverage: { include: ['a'] }", "coverage: { include: ['b'] }"),
+    )
+    await passes(
+      pw(
+        "projects: [{ name: 'a' }]",
+        "projects: [{ name: 'a', use: { x: 1 } }, { name: 'b', grep: /x/ }]",
+      ),
+    )
+  })
+
+  test('projects: one gone, a narrower one, and all new', async () => {
+    const all = "projects: [{ name: 'a' }, { name: 'b', dependencies: ['a'] }]"
+    await blocks(
+      pw(all, "projects: [{ name: 'a' }]"),
+      `${PLAYWRIGHT}: projects was 'a', 'b' and is 'a'`,
+    )
+    await blocks(
+      pw(
+        all,
+        "projects: [{ name: 'a', grep: /x/ }, { name: 'b', testDir: 'n' }]",
+      ),
+      `${PLAYWRIGHT}: project 'a': grep was not set and is /x/`,
+      `${PLAYWRIGHT}: project 'b': testDir was not set and is 'n'`,
+      `${PLAYWRIGHT}: project 'b': dependencies was 'a' and is not set`,
+    )
+    await blocks(
+      pw(all, all.replace("name: 'a'", "name: 'a', default: false")),
+      `${PLAYWRIGHT}: project 'a': default was not set and is false`,
+    )
+    await blocks(
+      pw('', "projects: [{ name: 'a' }]"),
+      `${PLAYWRIGHT}: projects was not set and is 'a'`,
+    )
+    await blocks(pw(all, 'projects: names.map(make)'), unread('projects'))
+    await blocks(
+      vitest(
+        "projects: ['x', { test: { name: 'n', include: ['a'] } }]",
+        "projects: ['x', { test: { name: 'n', include: ['b'] } }]",
+      ),
+      "vitest.config.ts: project 'n': include was 'a' and is 'b'",
+    )
+  })
+
+  test('a value behind a name in the file', async () => {
+    const file = (dir) =>
+      `import { defineBddConfig } from 'x'\nconst testDir = defineBddConfig({\n  features: '${dir}',\n})\nconst port = 1\n\nexport default defineConfig({\n  testDir,\n  use: { port },\n})\n`
+    await blocks(edit(file('a/**'), file('b/**')), unread('testDir'))
+    await passes(
+      edit(file('a/**'), file('a/**').replace('port = 1', 'port = 2')),
+    )
+    const named = (dir) =>
+      `const dir = '${dir}'\nexport default { testDir: dir }\n`
+    await blocks(
+      edit(named('a'), named('b')),
+      `${PLAYWRIGHT}: testDir was 'a' and is 'b'`,
+    )
+  })
+  test('a value from another file of the repository', () =>
+    blocks(
+      {
+        before: {
+          [PLAYWRIGHT]:
+            "import { TAG } from './tags'\nexport default { grep: TAG }\n",
+          'tags.ts': 'export const TAG = /a/\n',
+        },
+        after: { 'tags.ts': 'export const TAG = /b/\n' },
+      },
+      unread('grep'),
+    ))
+
+  test('forms the program cannot follow', async () => {
+    const plain = wrap("testDir: 'e2e'")
+    await blocks(
+      edit(
+        plain,
+        "const c = defineConfig({ testDir: 'e2e' })\nif (true) c.testDir = 'none'\nexport default c\n",
+      ),
+      unread('code that uses its values'),
+    )
+    await blocks(
+      edit(plain, wrap("testDir: 'e2e', ...other")),
+      unread('a part of the config'),
+    )
+    await blocks(
+      edit(plain, wrap("testDir: 'e2e', ['test' + 'Match']: 'x'")),
+      unread('a part of the config'),
+    )
+    await blocks(
+      edit(plain, wrap("testDir: 'e2e', \\u0067rep: /x/")),
+      unread('a part of the config'),
+    )
+    await blocks(
+      edit(plain, 'module.exports = { }\n'),
+      `${PLAYWRIGHT}: testDir was 'e2e' and is not set`,
+      unread('the config'),
+    )
+  })
+  test('code around a value that changes what it is', async () => {
+    const hidden = async (from, to, name, file = PLAYWRIGHT) =>
+      blocks(edit(from, to, file), unread(name, file))
+    const template = (dir) =>
+      `const dir = '${dir}'\nexport default { testDir: \`\${dir}/x\` }\n`
+    await hidden(template('a'), template('b'), 'testDir')
+    const nested = (dir) =>
+      `export default { testDir: \`\${on ? \`//\${'${dir}'}\` : ''}\` }\n`
+    await hidden(nested('a'), nested('b'), 'testDir')
+    const made = (more) =>
+      `export default defineConfig(() => {\n  const c = { testDir: 'e2e' }\n${more}  return c\n})\n`
+    await hidden(
+      made(''),
+      made("  c.testDir = 'none'\n"),
+      'code that uses its values',
+    )
+    const tuned = (more) =>
+      `const c = { testDir: 'e2e' }\nfunction tune() {\n  c.testDir = 'none'\n}\n${more}export default c\n`
+    await hidden(tuned(''), tuned('tune()\n'), 'code that uses its values')
+    const plain = wrap("testDir: 'e2e'")
+    for (const own of [
+      "const defineConfig = (c) => ({ ...c, testDir: 'n' })",
+      "import { defineConfig } from './mine'",
+    ])
+      await blocks(
+        edit(plain, `${own}\n${plain}`),
+        `${PLAYWRIGHT}: testDir was 'e2e' and is not set`,
+        unread('a part of the config'),
+      )
+    await hidden(
+      plain,
+      wrap("testDir: 'e2e', get grep() { return /x/ }"),
+      'a part of the config',
+    )
+    for (const spread of [
+      "...(CI ? { 'testDir': 'n' } : {})",
+      "...(CI && { ['test' + 'Dir']: 'n' })",
+      '...(CI ? extra() : {})',
+      "...JSON.parse('{}')",
+    ])
+      await hidden(
+        plain,
+        wrap(`testDir: 'e2e', ${spread}`),
+        'a part of the config',
+      )
+    await passes(
+      edit(plain, wrap("testDir: 'e2e', ...(CI ? { workers: 2 } : {})")),
+    )
+  })
+  test('code that only looks like it is about the tests is none', async () => {
+    const file = (server, call) =>
+      `import { defineConfig } from '@playwright/test'\nlet server: ReturnType<typeof defineConfig>['webServer']\nclass Port { testDir = 1 }\nif (CI) {\n  server = { port: ${server} }\n}\nconst testDir = make(${call})\nexport default defineConfig({ testDir, webServer: server })\n`
+    await passes(edit(file(1, "['a', 'b']"), file(2, "['a', 'b']")))
+    await passes(
+      edit(file(1, "['a', 'b']"), file(1, '[\n  "a",\n  \'b\',\n],\n')),
+    )
+  })
+  test('code that reads a constant cannot change it, and a variable can', async () => {
+    const file = (kind, body) =>
+      `${kind} full = process.env.FULL === '1'\nif (full) {\n  ${body}\n}\nexport default { testDir: full ? 'a' : 'b' }\n`
+    await passes(edit(file('const', 'start(1)'), file('const', 'start(2)')))
+    await blocks(
+      edit(file('let', 'start(1)'), file('let', 'full = false')),
+      unread('code that uses its values'),
+    )
+  })
+  for (const [title, from, to, name] of [
+    [
+      'the second name of a const',
+      "const x = 1, dir = 'a'\nexport default { testDir: dir }\n",
+      "const x = 1, dir = 'b'\nexport default { testDir: dir }\n",
+      'testDir',
+    ],
+    [
+      'an enum',
+      "enum E { A = 'a' }\nexport default { testDir: E.A }\n",
+      "enum E { A = 'b' }\nexport default { testDir: E.A }\n",
+      'testDir',
+    ],
+    [
+      'an object that is the prototype',
+      "export default { testDir: 'a' }\n",
+      "export default { __proto__: { grep: /x/ }, testDir: 'a' }\n",
+      'a part of the config',
+    ],
+    [
+      'a condition',
+      wrap("testDir: 'a'"),
+      wrap("testDir: CI ? 'b' : 'a'"),
+      'testDir',
+    ],
+    [
+      'an export of another form',
+      "const c = { testDir: 'a' }\nexport { c as default }\n",
+      "const c = { testDir: 'b' }\nexport { c as default }\n",
+      'the config',
+    ],
+  ])
+    test(title, () => blocks(edit(from, to), unread(name)))
+  test('a file that the imported file imports', () =>
+    blocks(
+      {
+        before: {
+          [PLAYWRIGHT]:
+            "import { TAG } from './tags'\nexport default { grep: TAG }\n",
+          'tags.ts': "export { TAG } from './more/tag'\n",
+          'more/tag.ts': 'export const TAG = /a/\n',
+        },
+        after: { 'more/tag.ts': 'export const TAG = /b/\n' },
+      },
+      unread('grep'),
+    ))
+  test('a pattern that looks like a comment hides nothing', () =>
+    blocks(
+      pw("grep: /\\//, testDir: 'e2e'", "grep: /\\//, testDir: 'none'"),
+      `${PLAYWRIGHT}: testDir was 'e2e' and is 'none'`,
+    ))
+  test('a config that a function returns, and one that is merged', async () => {
+    const made = (dir) =>
+      `export default defineConfig(({ mode }) => {\n  const local = mode\n  return { plugins: [local], test: { include: ['${dir}'] } }\n})\n`
+    await blocks(
+      edit(made('a'), made('b'), 'vitest.config.ts'),
+      "vitest.config.ts: include was 'a' and is 'b'",
+    )
+    const merged = (dir) =>
+      `import base from './vite.config'\nexport default mergeConfig(base, defineConfig({ test: { include: ['${dir}'] } }))\n`
+    await blocks(
+      edit(merged('a'), merged('b'), 'vitest.config.ts'),
+      "vitest.config.ts: include was 'a' and is 'b'",
+    )
+  })
+})
+
+describe('a file that takes over from another one', () => {
+  const vitest = BASE['vitest.config.ts']
+  const loose = vitest.replace('lines: 80', 'lines: 10')
+  const isNew = (file, beside, tool) =>
+    new RegExp(
+      `^${file.replaceAll('.', '\\.')} is new, and ${tool} may load it instead of ${beside.replaceAll('.', '\\.')} \\(content [0-9a-f]{16}\\)$`,
+    )
+
+  const isNamed = (file, beside, tool) =>
+    new RegExp(
+      `^${file.replaceAll('.', '\\.')} is new beside ${beside.replaceAll('.', '\\.')}, and ${tool} loads it where something names it \\(content [0-9a-f]{16}\\)$`,
+    )
+
+  for (const [file, beside, tool, line = isNew] of [
+    ['vitest.config.mts', 'vitest.config.ts', 'Vitest'],
+    ['vite.config.ts', 'vitest.config.ts', 'Vitest'],
+    ['vitest.workspace.ts', 'vitest.config.ts', 'Vitest'],
+    ['vitest.workspace.json', 'vitest.config.ts', 'Vitest'],
+    ['packages/a/vitest.config.ts', 'vitest.config.ts', 'Vitest'],
+    ['playwright.config.ts', 'playwright.config.mts', 'Playwright'],
+    [
+      'playwright.fast.config.ts',
+      'playwright.config.mts',
+      'Playwright',
+      isNamed,
+    ],
+    ['eslint.config.js', 'eslint.config.mjs', 'ESLint'],
+    ['src/eslint.config.mjs', 'eslint.config.mjs', 'ESLint'],
+  ])
+    test(`${file} beside ${beside}`, () =>
+      blocks(
+        {
+          before: {
+            'playwright.config.mts': 'export default { retries: 0 }\n',
+            'eslint.config.mjs': 'export default []\n',
+          },
+          after: { [file]: 'export default {}\n' },
+        },
+        line(file, beside, tool),
+      ))
+  test('a new vitest.config beside a vite.config', () =>
+    blocks(
+      {
+        before: { 'app/vite.config.ts': vitest, 'app/package.json': {} },
+        remove: ['vitest.config.ts'],
+        after: { 'app/vitest.config.ts': loose },
+      },
+      'vitest.config.ts is gone, with its test settings',
+      /^app\/vitest\.config\.ts is new, and Vitest may load it instead of/,
+    ))
+
+  test('a plain rename is none, also beside a config it already outranked', async () => {
+    await passes({
+      before: { 'vite.config.ts': 'export default { base: 1 }\n' },
+      move: [['vitest.config.ts', 'vitest.config.mts']],
+    })
+    await passes({
+      before: {
+        'app/package.json': {},
+        'app/vitest.config.ts': `${vitest}//\n`,
+      },
+      move: [
+        ['app/vitest.config.ts', 'web/vitest.config.ts'],
+        ['app/package.json', 'web/package.json'],
+      ],
+    })
+  })
+  test('a rename that takes the place of another config', async () => {
+    await blocks(
+      {
+        before: {
+          'playwright.config.mts': 'export default { a: 1 }\n',
+          'playwright.config.cjs': 'export default { b: 2 }\n',
+        },
+        move: [['playwright.config.cjs', 'playwright.config.ts']],
+      },
+      isNew('playwright.config.ts', 'playwright.config.mts', 'Playwright'),
+    )
+  })
+  test('a rename after which the tool no longer finds the config', async () => {
+    await blocks(
+      { move: [['vitest.config.ts', 'vitest.old.config.ts']] },
+      'vitest.config.ts is gone, with its test settings',
+      isNamed('vitest.old.config.ts', 'vitest.config.ts', 'Vitest'),
+    )
+    await blocks(
+      { move: [['vitest.config.ts', 'docs/vitest.config.ts']] },
+      'vitest.config.ts is gone, with its test settings',
+      isNew('docs/vitest.config.ts', 'vitest.config.ts', 'Vitest'),
+    )
+  })
+
+  test('the first config of a tool is compared with the defaults it ran on', async () => {
+    const { blocked, notes } = await listOf({
+      after: {
+        'playwright.config.ts':
+          "export default { retries: 0, testDir: 'e2e' }\n",
+      },
+    })
+    assert.deepEqual(blocked, [])
+    assert.ok(
+      notes.includes(
+        'playwright.config.ts is new, and Playwright had no config there',
+      ),
+    )
+    await blocks(
+      {
+        after: {
+          'playwright.config.ts':
+            "export default { retries: 5, testIgnore: ['a/**'] }\n",
+        },
+      },
+      'playwright.config.ts: retries was not set and is 5',
+      "playwright.config.ts: testIgnore is new for 'a/**'",
+    )
+  })
+  test('the first config of a tool that nothing ran is printed', async () => {
+    const { blocked, notes } = await listOf({
+      before: {
+        ...scripts({ 'test:e2e': 'echo none' }),
+        [CI]: ci([{ run: 'pnpm check' }]),
+      },
+      after: { 'playwright.config.ts': 'export default { retries: 5 }\n' },
+    })
+    assert.deepEqual(blocked, [])
+    assert.ok(
+      notes.includes(
+        'playwright.config.ts is new, and Playwright had no config there',
+      ),
+    )
+  })
+
+  test('a file that arrives by a rename alone', async () => {
+    await blocks(
+      {
+        before: { 'docs/example.txt': 'script-shell=true\n' },
+        move: [['docs/example.txt', '.npmrc']],
+      },
+      '.npmrc: every package script now runs with script-shell=true',
+    )
+    await blocks(
+      {
+        standard: async () => ({
+          read: () => null,
+          reference: () => null,
+          assemble: () => null,
+        }),
+        before: { 'docs/example.txt': 'export const x = 1\n' },
+        move: [['docs/example.txt', 'standards/loops/more.mjs']],
+      },
+      /^standards\/loops\/more\.mjs differs from the standard's release/,
+    )
+  })
+  test('a file this program cannot judge is printed, new or gone', async () => {
+    const { blocked, notes } = await listOf({
+      before: { 'tsconfig.json': '{}\n', '.prettierrc': '{}\n' },
+      remove: ['tsconfig.json'],
+      after: {
+        'src/tsconfig.json': '{ "files": [] }\n',
+        'pnpm-workspace.yaml': 'packages: [a]\n',
+      },
+    })
+    assert.deepEqual(blocked, [])
+    assert.ok(
+      notes.includes(
+        'tsconfig.json is gone, and this program does not read it',
+      ),
+    )
+    for (const file of ['src/tsconfig.json', 'pnpm-workspace.yaml'])
+      assert.ok(
+        notes.includes(`${file} changed, and this program does not read it`),
+        file,
+      )
+  })
+
+  describe('the workflow folder that Gitea reads', () => {
+    const FORGE = '.gitea/workflows/ci.yml'
+    test('a new one, where the old one still holds the gates', () =>
+      blocks(
+        { after: { [FORGE]: ci([{ run: 'pnpm check' }]) } },
+        'CI on Gitea: no job runs `playwright test` any more',
+      ))
+    test('a gate that leaves it, and stays in the other', () =>
+      blocks(
+        {
+          before: { [FORGE]: BASE[CI] },
+          after: { [FORGE]: ci([{ run: 'pnpm check' }]) },
+        },
+        'CI on Gitea: no job runs `playwright test` any more',
+      ))
+    test('a new one without the approval job', () =>
+      blocks(
+        {
+          before: { [APPROVAL]: shipped },
+          after: { [FORGE]: BASE[CI] },
+        },
+        `Gitea no longer reads ${APPROVAL}, because .gitea/workflows is there`,
+      ))
+    test('the same gates in both are none', () =>
+      passes({ after: { [FORGE]: BASE[CI] } }))
   })
 })
 

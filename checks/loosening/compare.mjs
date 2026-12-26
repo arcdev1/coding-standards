@@ -5,7 +5,7 @@
 // holds what changed and may or may not loosen something: it is printed and blocks nothing.
 import { posix } from 'node:path'
 
-import { ciChanges, readCi, runTexts } from './ci.mjs'
+import { ciChanges, readCi, runTexts, startedBy } from './ci.mjs'
 import {
   calledScripts,
   checksLess,
@@ -15,8 +15,8 @@ import {
   sameCommand,
   toolText,
 } from './gate-commands.mjs'
-import { isTestConfig, testSettingChanges } from './test-settings.mjs'
 import { contentOf, plain } from './text.mjs'
+import { toolConfigChanges } from './tool-configs.mjs'
 
 const GATE_SCRIPTS = ['check', 'lint', 'typecheck', 'test', 'standards:check']
 const RUNNER = 'scripts/standards-sync.mjs'
@@ -38,8 +38,18 @@ const json = (tree, file) => {
 
 const quote = (reason) => (reason ? ` Reason given: "${reason}"` : '')
 // Files that decide what a gate finds, in a form this program cannot judge.
-const UNREAD =
-  /(^|\/)(eslint\.config\.[cm]?[jt]s|\.eslintignore|\.prettierignore|\.gitleaks\.toml|\.gitleaksignore)$/
+const UNREAD = new RegExp(
+  [
+    String.raw`(^|/)(eslint|prettier|stylelint|knip|drizzle)\.config\.[cm]?[jt]s$`,
+    String.raw`(^|/)\.(eslint|prettier|gitleaks|stylelint)ignore$`,
+    String.raw`(^|/)\.(prettier|stylelint|oxlint)rc(\.\w+)?$`,
+    String.raw`(^|/)(\.gitleaks\.toml|biome\.jsonc?|knip\.jsonc?)$`,
+    String.raw`(^|/)(tsconfig[\w.-]*\.json|\.npmrc|\.pnpmfile\.c?js|pnpm-workspace\.yaml)$`,
+  ].join('|'),
+)
+/** True for a file that a change adds or edits, or that arrives by a rename alone. */
+const isTouched = ({ changed, renamed }, file) =>
+  changed.has(file) || renamed.has(file)
 const lf = (text) => text?.replace(/\r\n/g, '\n') ?? null
 
 /** Each folder that holds a vendored standard, '' for the root, on either side. */
@@ -212,7 +222,7 @@ function configChanges({ before, after, folder, changes, trees }) {
       lines.push(`profile ${name}: was ${old.get(name)} and is ${entry}`)
   for (const entry of asList(was.local)) {
     const path = posix.join(folder, entry.path ?? entry)
-    if (changes.changed.has(path) || trees.after.read(path) === null)
+    if (isTouched(changes, path) || trees.after.read(path) === null)
       notes.push(`${path} changed, and this program does not judge its text`)
   }
   return { lines, notes }
@@ -347,7 +357,7 @@ async function ownFileChanges(input) {
       .filter((file) => sourceOf(file) !== null || TEXT.test(file))
   const own = ofApp(trees.after)
   const isUpdate = before.meta?.sha !== after.meta.sha
-  const touched = (file) => isUpdate || changes.changed.has(file)
+  const touched = (file) => isUpdate || isTouched(changes, file)
   // Each file by its path in the repository. The job's own file belongs to no folder.
   const compared = [
     ...own.map((file) => folder + file),
@@ -492,7 +502,8 @@ function scriptChanges({ before, after, trees, folder }) {
 function managerChanges({ trees, changes }) {
   const SETTING = /^\s*(script-?shell|node-?options)\b.*$/gim
   const read = (tree, file) => tree.read(file)?.match(SETTING) ?? []
-  return [...changes.changed]
+  return trees.after.files
+    .filter((file) => isTouched(changes, file))
     .filter((file) => /(^|\/)(\.npmrc|pnpm-workspace\.yaml)$/.test(file))
     .flatMap((file) => {
       const old = read(trees.before, file)
@@ -503,6 +514,42 @@ function managerChanges({ trees, changes }) {
             `${file}: every package script now runs with ${line.trim()}`,
         )
     })
+}
+
+// ---- CI, on each host that may run it ----
+
+function hostChanges({ before, after, scripts }) {
+  const files = [...before.files, ...after.files]
+  const has = (folder) => files.some((file) => file.startsWith(folder))
+  const forge = has('.gitea/workflows/')
+  const isBoth = forge && has('.github/workflows/')
+  // With one folder on both sides, both hosts read the same.
+  const hosts = isBoth ? ['GitHub', 'Gitea'] : [forge ? 'Gitea' : 'GitHub']
+  const skip = (file) => APPROVAL_FILE.test(file)
+  const ran = new Set()
+  const results = hosts.map((host) => {
+    const was = readCi({ tree: before, scripts, skip, host })
+    const is = readCi({ tree: after, scripts, skip, host })
+    for (const { tool } of was.commands) ran.add(tool)
+    const name = isBoth ? `CI on ${host}` : 'CI'
+    return ciChanges({ before: was, after: is, name })
+  })
+  const [read, reads] = [before, after].map((tree) => startedBy('Gitea', tree))
+  const unread = before.files.filter(
+    (file) =>
+      APPROVAL_FILE.test(file) &&
+      after.files.includes(file) &&
+      read(file) &&
+      !reads(file),
+  )
+  results.push({
+    lines: unread.map(
+      (file) =>
+        `Gitea no longer reads ${file}, because .gitea/workflows is there`,
+    ),
+    notes: [],
+  })
+  return { results, ran }
 }
 
 // ---- all of it ----
@@ -548,44 +595,27 @@ export async function compare({ before, after, changes, standard }) {
   // A script whose own text changed is told above. Here both sides read the old text, so
   // only what CI calls can differ.
   const called = { ...scripts.after, ...scripts.before }
-  const skip = (file) => APPROVAL_FILE.test(file)
+  const ci = hostChanges({ before, after, scripts: called })
+  const ran = new Set(ci.ran)
+  for (const text of Object.values(scripts.before))
+    for (const { tool } of gateCommands({ text, scripts: scripts.before }))
+      ran.add(tool)
+  const { renamed } = changes
   results.push(
-    ciChanges({
-      before: readCi({ tree: before, scripts: called, skip }),
-      after: readCi({ tree: after, scripts: called, skip }),
-    }),
+    ...ci.results,
+    ...toolConfigChanges({ before, after, renamed, ran }),
   )
-  for (const file of before.files.filter(isTestConfig)) {
-    // The same config under another extension, or where git says it went.
-    const stem = (path) => path.replace(/\.\w+$/, '')
-    const now = after.files.includes(file)
-      ? file
-      : after.files.find(
-          (path) =>
-            isTestConfig(path) &&
-            (stem(path) === stem(file) || changes.renamed.get(path) === file),
-        )
-    if (now === undefined)
-      results.push({
-        lines: [`${file} is gone, with its test settings`],
-        notes: [],
-      })
-    else if (after.read(now) !== before.read(file))
-      results.push(
-        testSettingChanges({
-          file: now,
-          before: before.read(file),
-          after: after.read(now),
-        }),
-      )
-  }
   results.push({ lines: managerChanges({ trees, changes }), notes: [] })
-  const unread = [...changes.changed].filter((file) => UNREAD.test(file))
+  const unread = (tree, isIt, what) =>
+    tree.files
+      .filter((file) => UNREAD.test(file) && isIt(file))
+      .map((file) => `${file} ${what}, and this program does not read it`)
   results.push({
     lines: [],
-    notes: unread.map(
-      (file) => `${file} changed, and this program does not read it`,
-    ),
+    notes: [
+      ...unread(after, (file) => isTouched(changes, file), 'changed'),
+      ...unread(before, (file) => !after.files.includes(file), 'is gone'),
+    ],
   })
   const unique = (key) => [
     ...new Set(results.flatMap((found) => found[key]).map(plain)),

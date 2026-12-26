@@ -650,6 +650,15 @@ test('a root config file that leads to an ignored root script stops the check', 
   )
 })
 
+test('a root that the app names may hold ignored scripts alone', () => {
+  const app = appWith(WORKSPACE, {
+    settings: { packages: ['.', ...WEB_AND_API.packages] },
+  })
+  rmSync(join(app, 'src'), { recursive: true })
+  commitWith(app, '/*.js\n/*.mjs\n/scripts/')
+  assertPasses(app)
+})
+
 test('a root config file may be compiled in place, and have any name', () => {
   const app = workspaceWith({
     tracked: {
@@ -1122,6 +1131,17 @@ test('a loop that the first releases see keeps its ID beside an indirect one', (
   write(app, { 'standards-baseline.json': { adopted: ADOPTED } })
   const out = assertFails(app, `${RULE} (§4)`, `${INDIRECT} (§4)`)
   assert.equal(out.split(`${RULE} (§4)`).length, 2, out)
+})
+
+test('a loop among ignored files that only a glob reaches is an indirect one', () => {
+  const app = appWith({
+    'src/a.ts': `export const all = import.meta.glob('./g/*.ts')\n`,
+    'src/g/b.ts': `import { c } from './c'\nexport const b = c\n`,
+    'src/g/c.ts': `import { b } from './b'\nexport const c = b\n`,
+  })
+  commitWith(app, '/src/g/')
+  const out = assertFails(app, `${INDIRECT} (§4): a loop of 2 files`)
+  assert.ok(!out.includes(`${RULE} (`), out)
 })
 
 // ---- an ignored build beside its source ----

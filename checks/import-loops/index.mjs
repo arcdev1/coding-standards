@@ -77,6 +77,18 @@ function strayFiles({ modules, ignores }) {
   return (path) => ignores(path) && !reached.has(path)
 }
 
+/** The modules that are no stray, each `late` when only a late import reaches it. */
+function ownModules({ modules, isStray, ignores }) {
+  const early = modules.map(({ source, dependencies }) => ({
+    source,
+    dependencies: dependencies.filter((d) => !d.late),
+  }))
+  const isLate = strayFiles({ modules: early, ignores })
+  return modules
+    .filter(({ source }) => !isStray(source))
+    .map((m) => ({ ...m, late: isLate(m.source) }))
+}
+
 const SOURCES = {
   '.js': ['.ts', '.tsx', '.d.ts'],
   '.jsx': ['.tsx', '.ts', '.d.ts'],
@@ -437,7 +449,7 @@ function readPackages({ app, packages, present, unnamed, ignores }) {
       }),
     )
   }
-  const own = all.filter(({ source }) => !isStray(source))
+  const own = ownModules({ modules: all, isStray, ignores })
   assertAllHeld({ modules: own, packages, present, unnamed, ignores })
   return { modules: own, unknown: unknown.filter((u) => !isStray(u.source)) }
 }
@@ -469,7 +481,7 @@ function readApp({ app, ignores }) {
   })
   const modules = preferSource({ modules: cruised, ignores })
   const isStray = strayFiles({ modules, ignores })
-  const own = modules.filter(({ source }) => !isStray(source))
+  const own = ownModules({ modules, isStray, ignores })
   assertComplete({ app, modules: own, isStray })
   return { modules: own, unknown: unknown.filter((u) => !isStray(u.source)) }
 }
@@ -481,7 +493,7 @@ function readApp({ app, ignores }) {
 function importsOf(modules) {
   const own = new Set(modules.map((m) => m.source))
   const imports = new Map()
-  for (const { source: from, dependencies } of modules)
+  for (const { source: from, dependencies, late: lateFile } of modules)
     for (const d of dependencies) {
       const to = d.resolved
       // `?raw` and `?url` read a file's text or address, not the module.
@@ -495,7 +507,8 @@ function importsOf(modules) {
       const at = `${from} -> ${to}`
       const before = imports.get(at)
       const late =
-        Boolean(d.late) || [from, to].some((f) => HIDDEN_FOLDER.test(f))
+        Boolean(d.late || lateFile) ||
+        [from, to].some((f) => HIDDEN_FOLDER.test(f))
       imports.set(at, {
         at,
         from,

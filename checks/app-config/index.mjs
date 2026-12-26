@@ -1,13 +1,24 @@
 // Reads the app's configuration files and names against the standard. It never runs a
-// config file: a value only a run could tell stops the check until the app states it.
+// config file, but for ESLint's own: a value only a run could tell stops the check until
+// the app states it.
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { basename, dirname, join, relative, sep } from 'node:path'
 
+import {
+  accessibility,
+  designSystemPage,
+  errorCodes,
+  poolOptions,
+  secondLibraries,
+} from './app-code.mjs'
+import { lintConfig } from './lint-config.mjs'
 import { createReader } from './read-config.mjs'
-import { commands, failureStops, hidesTool } from './scripts.mjs'
+import { commands, failureStops, hidesTool, narrowing } from './scripts.mjs'
 import { parseTags } from './tags.mjs'
+import { browserRuns, literalPorts } from './test-suites.mjs'
 
 const MAX_WORKERS = 8
 const SCRIPT_FILES = ['ts', 'mts', 'cts', 'js', 'mjs', 'cjs']
@@ -39,21 +50,30 @@ export async function run({ app, settings = {} }) {
     }
     return refs.flatMap((ref) => {
       if (!ref.unknown) return [reader.literal(ref)]
-      const statement = statements.find(
-        (s) => s.at === at && squeeze(s.expression) === ref.expression,
-      )
+      const source = sourceHash({ app, reader, ref })
+      const statement = stated(at, ref.expression)
       if (statement) {
-        statement.used = true
+        sameSource({ statement, source, tell })
         return [statement.value]
       }
       if (!unread.some((u) => u.at === at && u.expression === ref.expression))
-        unread.push({ at, expression: ref.expression })
+        unread.push({ at, expression: ref.expression, source })
       return []
     })
   }
 
-  const context = { app, ts, pkg, reader, tell, known, settings }
+  /** The app's entry for an expression at a place, or undefined. */
+  function stated(at, expression) {
+    const statement = statements.find(
+      (s) => s.at === at && squeeze(s.expression) === expression,
+    )
+    if (statement) statement.used = true
+    return statement
+  }
+
+  const context = { app, ts, pkg, reader, tell, known, settings, off }
   gateScripts(context)
+  gateArguments({ ...context, stated })
   typescript(context)
   importAlias(context)
   prettier(context)
@@ -61,13 +81,19 @@ export async function run({ app, settings = {} }) {
   toolVersions(context)
   componentsJson(context)
   const files = appFiles(app)
+  await lintConfig({ ...context, files, configFile })
+  secondLibraries(context)
+  errorCodes({ ...context, files })
+  poolOptions({ ...context, files })
+  accessibility({ ...context, files })
+  designSystemPage({ ...context, files, routes: `${routesFolder(app)}/` })
   fileNames({ ...context, files })
   csrf({ ...context, files })
   rootBoundary(context)
   designFile(context)
   supersededAdrs(context)
   vitest(context)
-  playwright(context)
+  playwright({ ...context, files })
   skipTags({ ...context, files })
 
   if (unread.length > 0)
@@ -75,7 +101,8 @@ export async function run({ app, settings = {} }) {
       [
         'these values are known only when the config runs. Write each as a constant, or state it in .standards.json, under "checks": { "app-config": { "values": [ … ] } }, with the value it has and the reason:',
         ...unread.map(
-          (u) => `      ${JSON.stringify({ ...u, value: '?', reason: '?' })}`,
+          ({ source, ...u }) =>
+            `      ${JSON.stringify({ ...u, value: '?', reason: '?', source })}`,
         ),
       ].join('\n'),
     )
@@ -131,6 +158,43 @@ function readStatements({ values = [] }) {
           `.standards.json: an entry of app-config "values"${entry.at ? ` (${entry.at})` : ''} has no "${key}"`,
         )
   return values.map((entry) => ({ ...entry }))
+}
+
+/**
+ * A short hash of the code behind an expression: the functions and constants of the app
+ * that it reaches, or the script file that a command runs. Undefined when there is none.
+ */
+function sourceHash({ app, reader, ref }) {
+  let texts
+  if (ref.node) {
+    texts = reader.sourceOf(ref.node)
+    if (texts.length === 1) return undefined
+  } else {
+    texts = ref.expression
+      .split(' ')
+      .filter((word) => /\.([cm]?[jt]s|sh)$/.test(word))
+      .map((word) => join(app, word))
+      .filter((path) => existsSync(path))
+      .map((path) => readFileSync(path, 'utf8'))
+    if (texts.length === 0) return undefined
+  }
+  return createHash('sha256')
+    .update(texts.join('\n'))
+    .digest('hex')
+    .slice(0, 12)
+}
+
+/** Reports a stated value whose code is not the code it was stated for. */
+function sameSource({ statement, source, tell }) {
+  if (source === undefined || statement.source === source) return
+  // A changed hash is a new place, so an entry without one, recorded in the baseline,
+  // never hides a later change.
+  const { at, expression } = statement
+  tell(
+    'stated-value',
+    statement.source === undefined ? at : `${at} ${source}`,
+    `.standards.json: the code behind \`${expression}\` at ${at} ${statement.source === undefined ? 'has no recorded state' : 'changed after its value was stated'}. Read it, correct "value" if it is no longer ${JSON.stringify(statement.value)}, and set "source": "${source}" in that entry (§2)`,
+  )
 }
 
 /** The rules the app turned off, without their prefix. */
@@ -272,6 +336,36 @@ function gateScripts({ pkg, tell, known }) {
       bad(
         'does not run `bddgen` first, so Playwright runs old specs or none (§2)',
       )
+  }
+}
+
+/** Reports a gate command that covers less than the whole app, or fewer of the rules. */
+function gateArguments({ pkg, off, tell, stated }) {
+  for (const { step, tool, runs } of GATE) {
+    const at = `package.json#scripts.${step}`
+    const list = commands(pkg.scripts ?? {}, step)
+    const all = list.filter(runs).map((command) => {
+      const exported = list
+        .slice(0, list.indexOf(command))
+        .filter(({ program }) => program === 'export')
+        .flatMap(({ args }) => args)
+      const env = [...exported, ...command.env]
+      return {
+        text: [...env, command.program, ...command.args].join(' '),
+        words: narrowing({ ...command, env }),
+      }
+    })
+    // gate-script reports a step that runs no tool. One full run is enough.
+    if (all.length === 0 || all.some(({ words }) => words.length === 0))
+      continue
+    if (all.some(({ text }) => stated(at, text)?.value === tool)) continue
+    if (off.has('gate-arguments')) continue
+    const [{ text, words }] = all
+    tell(
+      'gate-arguments',
+      at,
+      `package.json: the script "${step}" runs \`${text}\`, which checks less than the whole app, or by other rules. Remove ${words.map((word) => `\`${word}\``).join(', ')}, or say why it still checks everything in .standards.json, under app-config "values": ${JSON.stringify({ at, expression: text, value: tool, reason: '?' })} (§2)`,
+    )
   }
 }
 
@@ -796,6 +890,17 @@ function vitest(context) {
       'test.sequence.shuffle is not true, for every project. Set it, so no test depends on order (§11)',
     )
   if (
+    known('require-assertions', `${label}#test.expect.requireAssertions`, [
+      ...reader.follow(config, ['test', 'expect', 'requireAssertions']),
+      ...ofProjects(['expect', 'requireAssertions']),
+    ]).some((value) => value !== true)
+  )
+    tell(
+      'require-assertions',
+      `${label}#test.expect.requireAssertions`,
+      `${label}: a test that asserts nothing passes. Set test.expect.requireAssertions to true, for every project (§11)`,
+    )
+  if (
     values(['environment']).some(
       (value) => value !== undefined && value !== 'node',
     )
@@ -862,6 +967,17 @@ function playwright(context) {
     )
 
   bddConfig({ ...context, file, label, config, bad })
+  browserRuns({ ...context, file })
+  // The suite's own folders, and each one the config names.
+  const named = [config, projects.filter((project) => !project.unknown)]
+    .flatMap((refs) => reader.follow(refs, ['testDir']))
+    .map((ref) => reader.literal(ref))
+    .filter((folder) => typeof folder === 'string')
+    .map((folder) => folder.replace(/^\.\//, '').replace(/\/$/, ''))
+  literalPorts({
+    ...context,
+    folders: [...new Set(['features', 'playwright', 'e2e', ...named])],
+  })
 }
 
 /** True when the installed Playwright has `reducedMotion` as an option of `use`. */

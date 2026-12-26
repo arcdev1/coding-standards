@@ -2,11 +2,12 @@
 // database, makes no network call, reads no .env file and writes only to a temporary
 // folder: the Drizzle config is read as text, and `drizzle-kit generate` runs on a copy.
 //
-// Two things it cannot see:
+// Three things it cannot see:
 // - Moving the whole migrations folder starts its history anew, so an edit made in the
 //   same commit as the move is not reported.
 // - A snapshot edited by hand to match the schema hides drift, because no database runs
 //   the SQL to compare the two.
+// - A push behind a variable (`$KIT push`), or in a tool other than Drizzle Kit.
 import { execFileSync, spawnSync } from 'node:child_process'
 import {
   copyFileSync,
@@ -61,6 +62,7 @@ export function run({ app, settings }) {
       base: settings.base ?? 'main',
       place,
     }),
+    ...pushFindings({ app }),
   ]
   return { findings, explain: (fresh) => fresh.map(({ message }) => message) }
 }
@@ -548,6 +550,65 @@ function changedFindings({ cwd, out, base, place }) {
   ]
 }
 
+// ---- nothing changes a database past the migrations ----
+
+const QUOTES = '\\s\'"`,\\[\\]\\\\'
+// `drizzle-kit push`, with a version, a path to its program, or flags before the
+// command, and the same words as separate strings in a list of arguments.
+const PUSH = new RegExp(
+  `drizzle-kit(?:[/@][^${QUOTES}]*)?[${QUOTES}]+` +
+    `(?:-[\\w-]+(?:=[^${QUOTES}]*)?[${QUOTES}]+(?:(?!push\\b)[^-${QUOTES}][^${QUOTES}]*[${QUOTES}]+)?)*` +
+    'push\\b',
+  'g',
+)
+const PUSH_CALL = /\bpush(?:SQLite|MySQL|SingleStore)?Schema\s*\(/g
+const PROGRAM = /\.[cm]?[jt]s$/
+// Shell scripts, workflows, and files with no extension, which are scripts or a Dockerfile.
+const COMMANDS =
+  /\.(?:sh|bash|zsh|ya?ml|toml|mk)$|(?:^|\/)(?:Dockerfile[^/]*|\.?[^/.]+)$/
+// What a test run or a build leaves outside src/, packages, and this file.
+const NOT_READ =
+  /^(?!(?:.*\/)?src\/)(?:.*\/)?(?:(?:node_modules|playwright-report|test-results|blob-report|storybook-static|dist|dist-[^/]*|coverage|coverage-[^/]*)\/|standards\/migrations\/|scripts\/standards-sync\.mjs$)/
+
+/** Every place in the repository that would run `drizzle-kit push`. */
+function pushFindings({ app }) {
+  const git = gitIn(app)
+  const top = git('rev-parse', '--show-toplevel')
+  const inside = git('rev-parse', '--show-prefix') || '.'
+  // New files count before they are added, and files that git ignores do not.
+  const files = gitIn(top)('grep', '--untracked', '-lzIF', 'drizzle-kit')
+  return files.split('\0').flatMap((file) => {
+    if (!file || NOT_READ.test(file)) return []
+    const at = posix.relative(inside, file)
+    const report = (where, line) =>
+      finding(
+        'push',
+        where,
+        `runs \`drizzle-kit push\`${line ? ` (line ${line})` : ''}, which changes a database that then has no record of it. Delete it. Build every database, a test database too, with \`pnpm db:migrate\`, so the tests run the migrations.`,
+      )
+    const text = readFileSync(join(top, file), 'utf8')
+    if (posix.basename(file) === 'package.json')
+      return Object.entries(readJson(join(top, file), at).scripts ?? {})
+        .filter(([, command]) => command.search(PUSH) !== -1)
+        .map(([name]) => report(`${at}#${name}`))
+    const program = PROGRAM.test(file)
+    if (!program && !COMMANDS.test(file)) return []
+    const code = withoutComments(text, program)
+    const calls = /drizzle-kit\/api/.test(code) ? code.matchAll(PUSH_CALL) : []
+    return [...code.matchAll(PUSH), ...calls].map(({ index }) =>
+      report(at, code.slice(0, index).split('\n').length),
+    )
+  })
+}
+
+/** The text with its comments blank and its lines in place. */
+function withoutComments(text, program) {
+  const comment = program
+    ? /(?<=^|\s)(?:\/\*[\s\S]*?\*\/|\/\/.*)/gm
+    : /(?<=^|\s)#.*/gm
+  return text.replace(comment, (words) => words.replace(/[^\n]/g, ' '))
+}
+
 function contains(git, commit) {
   return git('rev-list', '--max-count=1', commit, '^HEAD') === ''
 }
@@ -579,8 +640,10 @@ function gitIn(cwd) {
         },
       ).trim()
     } catch (err) {
+      // It is how `git grep` says that it found nothing.
+      if (args[0] === 'grep' && err.status === 1 && !err.stderr) return ''
       throw new Error(
-        `git ${args[0]} failed, so an edited migration cannot be seen: ${(err.stderr || err.message).trim()}`,
+        `git ${args[0]} failed, so this check cannot judge the migrations: ${(err.stderr || err.message).trim()}`,
       )
     }
   }

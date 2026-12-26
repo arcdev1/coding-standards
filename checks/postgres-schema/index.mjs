@@ -28,6 +28,22 @@ const FIXES = {
     'A lock column is `version integer NOT NULL DEFAULT 0` (§7.3).',
   'standards/schema-fk-index':
     'Add an index that starts with the foreign key columns, or with those of them that are unique in the parent table (§7.5).',
+  'standards/schema-state-values':
+    'A text column with this name takes any word. Give it an enum type, or a CHECK that lists its values (§7.1).',
+  'standards/schema-event-time':
+    "A null in this column has to mean both 'has not happened' and 'time unknown'. Keep the state in a status column (an enum, or text with a CHECK that lists its values), and add a CHECK that names both, such as CHECK (deleted_at IS NULL OR status = 'deleted') (§7.1).",
+  'standards/schema-timeouts': `Without these limits one stuck statement can hold a connection or a lock for good. Set each on the database, in a migration that \`pnpm db:generate --custom\` makes. It reaches every role and names none (§7.5):
+  DO $$ BEGIN ${[
+    ['statement_timeout', '10s'],
+    ['lock_timeout', '3s'],
+    ['idle_in_transaction_session_timeout', '15s'],
+  ]
+    .map(
+      ([name, value]) =>
+        `EXECUTE format('ALTER DATABASE %I SET ${name} = %L', current_database(), '${value}');`,
+    )
+    .join(' ')} END $$;
+  A test database that is copied with TEMPLATE, or loaded from a plain dump, loses them: build it with the migrations.`,
 }
 
 /**

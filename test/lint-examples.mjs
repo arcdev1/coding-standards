@@ -621,7 +621,7 @@ export const examples = {
   'test-random': {
     pass: [
       [
-        'src/test/run-seed.ts',
+        'src/test/random-seed.ts',
         'export const seed = Number(process.env.TEST_SEED ?? Math.floor(Math.random() * 9))\n',
       ],
       [
@@ -645,17 +645,14 @@ export const examples = {
         'src/support/a.ts',
         "import type { Guard } from '#/test-support/guard'\n",
       ],
+      ['src/support/a-fns.ts', "import { clock } from '#/test-support/time'\n"],
       [
-        'src/support/a-fns.ts',
-        "import { clock } from '#/test-support/clock'\n",
-      ],
-      [
-        'src/context/server-clock.ts',
-        "import { clock } from '#/test-support/clock'\n",
+        'src/context/app-clock.ts',
+        "import { clock } from '#/test-support/time'\n",
       ],
       [
         'src/support/a.test.ts',
-        "import { clock } from '#/test-support/clock'\n",
+        "import { clock } from '#/test-support/time'\n",
       ],
       ['src/support/b.ts', "import { a } from 'some-lib/test-support/a'\n"],
     ],

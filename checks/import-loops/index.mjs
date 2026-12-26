@@ -11,7 +11,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join, posix, relative, sep } from 'node:path'
+import { dirname, join, posix, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -38,6 +38,17 @@ function filesIn({ app, wanted, skip = [] }) {
 }
 
 /**
+ * Whether the root package holds code of the app: a script outside the other packages
+ * that is no config file of a tool, and not the vendored runner.
+ */
+function rootHasSource({ app, others }) {
+  return filesIn({ app, wanted: SCRIPT, skip: others }).some(
+    (file) =>
+      file !== 'scripts/standards-sync.mjs' && !/^[^/]+\.config\./.test(file),
+  )
+}
+
+/**
  * The package folders the settings list, or null when they list none and the app is
  * one package. Throws on a package folder the settings do not account for, so a new
  * package cannot go unread.
@@ -55,9 +66,17 @@ function packageFolders({ app, settings }) {
     leftOut.some(({ reason }) => typeof reason !== 'string' || !reason.trim())
   )
     throw new Error('.standards.json: a "leftOut" entry has no reason')
-  const present = filesIn({ app, wanted: /(^|\/)package\.json$/ }).map((file) =>
+  // An app whose root is left out has switched the check off.
+  const coversRoot = (folder) => relative(app, resolve(app, folder)) === ''
+  if (leftOut.flatMap(({ folders }) => folders).some(coversRoot))
+    throw new Error(
+      '.standards.json: "leftOut" names the root package, which every app reads. Put "." in "packages", or name it nowhere if it holds no source file. To record the loops it already has, run `node scripts/standards-sync.mjs --baseline`',
+    )
+  const others = filesIn({ app, wanted: /\/package\.json$/ }).map((file) =>
     posix.dirname(file),
   )
+  // The root counts also when it has no package.json.
+  const present = ['.', ...others]
   const named = [...packages, ...leftOut.flatMap(({ folders }) => folders)]
   for (const folder of named) {
     if (named.indexOf(folder) !== named.lastIndexOf(folder))
@@ -67,10 +86,14 @@ function packageFolders({ app, settings }) {
         `.standards.json names ${folder}, and ${existsSync(join(app, folder)) ? 'it holds no package.json, or is not written as a plain path from the root' : 'there is no such folder'}`,
       )
   }
-  const missed = present.filter((folder) => !named.includes(folder))
+  const missed = others.filter((folder) => !named.includes(folder))
   if (missed.length > 0)
     throw new Error(
       `.standards.json does not name the package ${missed.join(', ')}: add it to "packages", or to "leftOut" with a reason`,
+    )
+  if (!named.includes('.') && rootHasSource({ app, others }))
+    throw new Error(
+      '.standards.json does not name the root package, and it holds source files: add "." to "packages"',
     )
   return { packages, present }
 }

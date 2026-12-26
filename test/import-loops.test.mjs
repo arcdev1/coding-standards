@@ -1,6 +1,6 @@
 // The import-loop check as an app runs it: through standards:check.
 import assert from 'node:assert/strict'
-import { mkdirSync, rmSync, symlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, rmSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
@@ -376,7 +376,10 @@ test('every package folder is listed, or left out with a reason', () => {
       { packages: ['.', 'apps/web'] },
       'does not name the package apps/api: add it',
     ],
-    [{ packages: ['apps/web', 'apps/api'] }, 'does not name the package .: '],
+    [
+      { packages: ['apps/web', 'apps/api'] },
+      'does not name the root package, and it holds source files',
+    ],
     [
       { packages: [...PACKAGES.packages, 'apps/gone'] },
       'names apps/gone, and there is no such folder',
@@ -390,7 +393,7 @@ test('every package folder is listed, or left out with a reason', () => {
       { packages: ['.', 'apps/web'], leftOut: [{ folders: ['apps/api'] }] },
       'a "leftOut" entry has no reason',
     ],
-    [{ leftOut: [{ folders: ['.'], reason: 'x' }] }, 'lists no folder'],
+    [{ leftOut: [{ folders: ['apps/web'], reason: 'x' }] }, 'lists no folder'],
     [{ packages: [] }, 'lists no folder'],
     [{ package: ['.'] }, '"package" is no setting'],
   ])
@@ -410,6 +413,41 @@ test('every package folder is listed, or left out with a reason', () => {
       },
     ),
   )
+})
+
+test('no setting takes the root package out of the check', () => {
+  const others = { packages: ['apps/web', 'apps/api'] }
+  for (const folder of ['.', './', '', 'apps/..'])
+    assertFails(
+      appWith(WORKSPACE, {
+        settings: { ...others, leftOut: [{ folders: [folder], reason: 'x' }] },
+      }),
+      '"leftOut" names the root package',
+      '--baseline',
+    )
+
+  // Nor does leaving out every package, with or without an empty list.
+  const all = {
+    leftOut: [{ folders: ['apps/web', 'apps/api'], reason: 'later' }],
+  }
+  for (const settings of [all, { ...all, packages: [] }])
+    assertFails(appWith(WORKSPACE, { settings }), '"packages" lists no folder')
+
+  // Nor does a root with no package.json.
+  const bare = appWith(WORKSPACE, { settings: others })
+  rmSync(join(bare, 'package.json'))
+  assertFails(bare, 'does not name the root package')
+})
+
+test('a workspace whose root holds no source does not name the root', () => {
+  const app = appWith(WORKSPACE, {
+    settings: { packages: ['apps/web', 'apps/api'] },
+  })
+  assert.ok(existsSync(join(app, 'scripts/standards-sync.mjs')))
+  rmSync(join(app, 'src'), { recursive: true })
+  assertPasses(app)
+  write(app, { 'tools/seed.ts': 'export const seed = 1\n' })
+  assertFails(app, 'does not name the root package')
 })
 
 test('each package is checked for what could not be read', () => {

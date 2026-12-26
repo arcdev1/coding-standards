@@ -23,14 +23,17 @@ are done. The README has the details under "Take 5.1 in an app that has 5.0".
 
 - Copy the 5.1.0 `scripts/standards-sync.mjs` first, then sync. The 5.0 runner cannot run the new
   checks, and fails with a message that says so.
-- Run `pnpm add -D dependency-cruiser@18.9.1 yaml@2.9.1`.
+- Run `pnpm add -D dependency-cruiser@18.9.1 yaml@2.9.1`. `import-loops` needs Node 22, 24, or 26 and
+  later.
 - Write the settings in `.standards.json` before the first `--baseline`, because that run fixes each
   rule's total. `permission-census` needs the names of your guards. `tanstack-lint` needs
   `clockModules` and `configModules` when your clock is not `src/context/clock.ts` or your
   environment is read outside `src/config/`.
 - Set `fetch-depth: 0` on the checkout of the CI job that runs `standards:check`. `migrations` reads
   the git history.
-- Run `node scripts/standards-sync.mjs --baseline`, with the test database running.
+- Run `node scripts/standards-sync.mjs --baseline`, with the test database running. Read the findings
+  in `standards-baseline.json`. Fix them or write `exempt` entries, and move the list in your own
+  permission test to `exempt`. Then run `--baseline` again to lower the counts.
 - Leave `'import/no-cycle': 'off'` in the app's ESLint config. `import-loops` covers what that rule
   does, and also the type-only imports that it skips.
 
@@ -39,7 +42,8 @@ Added:
 - `import-loops`, for `tanstack-start` and `capacitor-pwa`: it reads every import and refuses a loop
   between files. The failure lists the loop file by file and names the import that is cheapest to
   cut. The baseline records each import inside an old loop, so a new one fails. In a workspace,
-  `packages` in `.standards.json` lists the folders to read. No app can switch this check off.
+  `packages` in `.standards.json` lists the folders to read. No app can switch this check off, or
+  leave its root package out.
 - `ci-workflows`, for `tanstack-start`, `capacitor-pwa` and `python-fastapi`: it reads the GitHub and
   Gitea workflow files and checks action pins, runner and tool versions, the token, secrets, path
   filters, and concurrency (§12.1). An app whose CI runs on another service switches it off with that
@@ -85,8 +89,7 @@ Shortened, because a check now holds the detail and its message says what to cor
 
 - Profile `tanstack-start` §0 (`components.json`), §2 (the scripts), §3 (the dot suffixes), §4 (how
   to fix a loop, and barrels), §7.5 (`ensureQueryData`), §8.1 (how to write the census), and §11.1
-  (`@pending`). Each rule is still stated,
-  because an app that turns a check off still follows it.
+  (`@pending`). Each rule is still stated, because an app that turns a check off still follows it.
 
 ## 5.0.0 — 2026-12-25
 

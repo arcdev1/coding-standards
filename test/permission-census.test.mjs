@@ -10,7 +10,7 @@ import { ROOT, tempDir, write } from './support.mjs'
 const settings = {
   guards: ['requirePermission'],
   signedIn: ['authMiddleware'],
-  testGuards: ['testSupportEnabled', 'TEST_SUPPORT', 'testSupportMiddleware'],
+  testGuards: ['testOnlyEnabled', 'ONLY_IN_TESTS', 'testOnlyMiddleware'],
 }
 const OPEN = 'standards/edge-guard'
 const SIGNED_IN = 'standards/edge-permission'
@@ -24,7 +24,7 @@ export function requirePermission(request) {
 const IMPORTS = `import { createServerFn } from '@tanstack/react-start'
 import { createFileRoute } from '@tanstack/react-router'
 import { authMiddleware, requirePermission } from '#/auth/middleware'
-import { testSupportEnabled, TEST_SUPPORT } from '#/test-support/gate'
+import { testOnlyEnabled, ONLY_IN_TESTS } from '#/test-only/switch'
 `
 
 function makeApp(files) {
@@ -309,42 +309,42 @@ ${fn('.middleware([requirePermission(request)])')}`
 
 test('a test endpoint passes only when its first statement refuses', () => {
   const get = (body) => route(`{ handlers: { GET: async () => { ${body} } } }`)
-  const refuse = 'if (!testSupportEnabled()) return new Response(null)'
+  const refuse = 'if (!testOnlyEnabled()) return new Response(null)'
   for (const body of [
     refuse,
-    'if (!TEST_SUPPORT) { throw notFound() }',
-    'if (!TEST_SUPPORT || !request) return absent()',
+    'if (!ONLY_IN_TESTS) { throw notFound() }',
+    'if (!ONLY_IN_TESTS || !request) return absent()',
   ])
     assert.deepEqual(found(get(`${body}\nreturn 1`)), [], body)
   for (const body of [
     `await reset()\n${refuse}`,
-    'if (testSupportEnabled()) return absent()',
-    'if (!TEST_SUPPORT && !request) return absent()',
-    'if (!testSupportEnabled()) log()',
-    'testSupportEnabled()',
+    'if (testOnlyEnabled()) return absent()',
+    'if (!ONLY_IN_TESTS && !request) return absent()',
+    'if (!testOnlyEnabled()) log()',
+    'testOnlyEnabled()',
     'if (!otherFlag) return absent()',
   ])
     assert.deepEqual(found(get(`${body}\nreturn 1`)), openGet, body)
   // A flag that is a function is always true when nobody calls it.
   const gate = {
-    'src/test-support/gate.ts':
-      'export function testSupportEnabled() { return false }\n',
+    'src/test-only/switch.ts':
+      'export function testOnlyEnabled() { return false }\n',
   }
   assert.deepEqual(
-    found(get('if (!testSupportEnabled) return absent()'), gate),
+    found(get('if (!testOnlyEnabled) return absent()'), gate),
     openGet,
   )
   // The handler is one call of a function in another file.
   const clock = (body) => ({
-    'src/test-support/clock.ts': `import { TEST_SUPPORT } from './gate'\nexport async function moveClock(request) { ${body} }\n`,
+    'src/test-only/time.ts': `import { ONLY_IN_TESTS } from './switch'\nexport async function shiftNow(request) { ${body} }\n`,
   })
-  const delegated = `import { moveClock } from '#/test-support/clock'\n${route('{ handlers: { GET: ({ request }) => moveClock(request) } }')}`
+  const delegated = `import { shiftNow } from '#/test-only/time'\n${route('{ handlers: { GET: ({ request }) => shiftNow(request) } }')}`
   assert.deepEqual(
-    found(delegated, clock('if (!TEST_SUPPORT) return absent(); move()')),
+    found(delegated, clock('if (!ONLY_IN_TESTS) return absent(); move()')),
     [],
   )
   assert.deepEqual(
-    found(delegated, clock('move(); if (!TEST_SUPPORT) return absent()')),
+    found(delegated, clock('move(); if (!ONLY_IN_TESTS) return absent()')),
     openGet,
   )
 })

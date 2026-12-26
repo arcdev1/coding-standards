@@ -103,7 +103,6 @@ The sync copies these checks into `standards/`, beside this file:
   and the base branch ([§7.4](#74-migrations)).
 - **`permission-census`** finds every server function and route handler, and the guard each one names
   ([§8.1](#81-permissions-and-navigation)).
-
 - **`app-config`** reads the configuration files, the package scripts, and the file names. It never runs
   a config. A value that only a run could tell is stated in `.standards.json` with its reason.
 
@@ -616,7 +615,7 @@ playwright-bdd compiles the feature files into Playwright specs with `bddgen`.
   - CI migrates it with `db:migrate` before `test` and `test:e2e`.
   - Each `test:e2e` shard gets a container of its own.
 - **Keep tool versions in the repository:** Node in `.nvmrc`, and pnpm in `package.json`'s
-  `packageManager`. CI reads both files.
+  `packageManager`. CI reads both files and repeats neither version.
 - **Test the production build when the suite needs nothing that build omits.** A suite that needs
   test-only code (fault injection, a demo mode, a stub scanner) uses a test build. The test build can
   never ship as the production image, because it:

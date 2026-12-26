@@ -6,7 +6,7 @@
   "packages": ["dependency-cruiser@18.9.1", "typescript"],
   "wiring": { "kind": "run" },
   "settings": [
-    "packages: in a workspace, the package folders to read, each with its own tsconfig.json, such as [\"apps/web\", \"apps/api\"]. \".\" is the root package.",
+    "packages: in a workspace, the package folders to read, each with its own tsconfig.json, such as [\"apps/web\", \"apps/api\"]. \".\" is the root package, needed when the root holds source files.",
     "leftOut: the other package folders, as [{ \"folders\": [\"tools/worker\"], \"reason\": \"deployed on its own\" }]."
   ],
   "rules": [

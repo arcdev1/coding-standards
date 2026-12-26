@@ -694,7 +694,7 @@ function makeReader({ ts, names, kinds, parse, files, fileOf }) {
   /** Whether a handler starts by refusing every call outside tests. */
   const refusesOutsideTests = ({ node: fn, source }) => {
     if (!ts.isFunctionLike(fn) || !fn.body) return false
-    // `({ request }) => moveClock(request)` starts where moveClock does.
+    // `({ request }) => shiftNow(request)` starts where shiftNow does.
     const call = returnedBy(fn)
     if (call && ts.isCallExpression(call) && ts.isIdentifier(call.expression)) {
       const target = resolve(call.expression, source)

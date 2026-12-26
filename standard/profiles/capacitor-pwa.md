@@ -89,6 +89,9 @@ Node-side configs, and any server package. Every `tsconfig` declares `strict`,
 | `test`      | `vitest run`                                                      |
 | `test:e2e`  | `pnpm build && bddgen && playwright test`, against `vite preview` |
 
+`test:e2e` builds first because `vite preview` serves whatever `dist/` holds. An out-of-date build
+passes scenarios against old code.
+
 **The sync copies three checks into `standards/`, beside this file.** `standards:check` runs them, and
 `node scripts/standards-sync.mjs --init` prints what is still to do.
 
@@ -100,9 +103,6 @@ Node-side configs, and any server package. Every `tsconfig` declares `strict`,
 - **`migrations`** compares the server's Drizzle migrations with their journal, their snapshots, the
   schema, and the base branch ([§7.4](#74-migrations)). An app with no Drizzle server switches it off
   with that reason.
-
-`test:e2e` builds first because `vite preview` serves whatever `dist/` holds. An out-of-date build
-passes scenarios against old code.
 <!-- /slot -->
 
 <!-- slot: 3 -->

@@ -193,8 +193,10 @@ violation fails lint or the schema test, and so does an entry whose code was fix
   `{ "rule": "standards/named-export", "at": "src/plugin.ts", "count": 1, "reason": "…" }`.
   An entry with no reason fails `standards:check`.
 
-**Settings go in `.standards.json`,** and `--init` lists them for each check that is not in force yet.
-Each `check.json` holds the full list. This example has every check that takes settings:
+**Settings go in `.standards.json`.** Each `check.json` lists the settings of its check.
+`standards:check` names a setting that `permission-census` or `app-config` still needs. The settings
+of `import-loops`, which only a workspace needs, are further down. This example has every other check
+that takes settings:
 
 ```json
 {
@@ -211,15 +213,15 @@ Each `check.json` holds the full list. This example has every check that takes s
     "permission-census": {
       "guards": ["requirePermission"],
       "signedIn": ["authMiddleware"],
-      "testGuards": ["testSupportMiddleware"]
+      "testGuards": ["testOnlyMiddleware"]
     },
     "app-config": {
       "values": [
         {
           "at": "playwright.config.ts#workers",
-          "expression": "e2eWorkers()",
+          "expression": "browserWorkers()",
           "value": 4,
-          "reason": "it throws above 4"
+          "reason": "counts the cores, at most 4"
         }
       ],
       "rules": { "standards/file-name": { "off": "components are PascalCase on purpose" } }
@@ -256,10 +258,12 @@ own aliases. Without `packages` it reads the app as one package.
 }
 ```
 
-- `"."` is the root package: the files that are in no other package folder.
+- `"."` is the root package: the files that are in no other package folder. List it when the root holds
+  source files. The runner and a tool's config file, such as `eslint.config.js`, do not count.
+- `leftOut` cannot name the root package. Record its old loops with `--baseline` instead.
 - Each folder in `packages` has a `package.json` and a `tsconfig.json`. `dependency-cruiser` is
   installed at the root.
-- Every folder with a `package.json` is in `packages` or in `leftOut`, or the check fails. A new
+- Every other folder with a `package.json` is in `packages` or in `leftOut`, or the check fails. A new
   package then cannot go unread.
 - A loop between two packages fails as well.
 
@@ -286,17 +290,21 @@ Do this in one pull request.
 
 1. Copy the 5.1 `scripts/standards-sync.mjs` into the app, then run it with no arguments to sync. On an
    app that has checks already, `--init` does not sync.
-2. Run `pnpm add -D dependency-cruiser@18.9.1 yaml@2.9.1`.
+2. Run `pnpm add -D dependency-cruiser@18.9.1 yaml@2.9.1`. `import-loops` needs Node 22, 24, or 26 and
+   later, on developers' machines and in CI.
 3. Write the settings, and an `off` with its reason for each check that cannot apply. After you add an
-   `off`, sync again.
+   `off`, sync again. Then run `pnpm standards:check`. It fails until step 5, and names a setting
+   that `permission-census` or `app-config` still needs.
 4. Set `fetch-depth: 0` on the checkout of the CI job that runs `standards:check`. In a one-commit
    checkout, `migrations` stops and says so.
-5. Read the findings. Fix what takes a minute, and write an `exempt` entry with a reason for each that
-   has to stay.
-6. With the test database running, run `node scripts/standards-sync.mjs --baseline` and commit the file.
-7. Run `node scripts/standards-sync.mjs --init` until nothing is left to do.
-8. Delete the app's own test that listed each server function's permission, if it has one. Its list of
-   edges that need no permission becomes `exempt` entries.
+5. With the test database running, run `node scripts/standards-sync.mjs --baseline`. It writes every
+   finding to `standards-baseline.json`.
+6. Read `standards-baseline.json`. Fix what takes a minute, and write an `exempt` entry with a reason
+   for each finding that has to stay. If the app has its own test that lists each server function's
+   permission, delete it and move its list of edges that need no permission to `exempt`.
+7. Run `node scripts/standards-sync.mjs --baseline` again, which lowers the counts in `seeded`
+   to what is left. Commit the file.
+8. Run `node scripts/standards-sync.mjs --init` and do what is left. `pnpm standards:check` then passes.
 
 ## Changing the standard
 

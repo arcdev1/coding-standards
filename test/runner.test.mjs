@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
@@ -9,8 +15,11 @@ import {
   lint,
   makeApp,
   makeSource,
+  only,
+  profileChecks,
   readJson,
   runner,
+  WIRED,
   write,
 } from './support.mjs'
 
@@ -20,9 +29,8 @@ const sync = (app, from = source) => {
   assert.equal(code, 0, out)
   return out
 }
-const RULES = ['tanstack-lint', 'postgres-schema', 'import-loops'].flatMap(
-  (name) =>
-    readJson(source, `checks/${name}/check.json`).rules.map((r) => r.id),
+const RULES = Object.keys(WIRED).flatMap((name) =>
+  readJson(source, `checks/${name}/check.json`).rules.map((r) => r.id),
 )
 const CLEAN = {
   adopted: Object.fromEntries(RULES.map((id) => [id, 0])),
@@ -30,12 +38,9 @@ const CLEAN = {
   exempt: [],
 }
 
-const LINT_ALONE = {
-  'postgres-schema': { off: 'none' },
-  'import-loops': { off: 'none' },
-}
+const LINT_ALONE = only({ 'tanstack-lint': {} })
 
-/** An app that has adopted every check, so --check passes until a test breaks it. */
+/** An app that has adopted the WIRED checks, so --check passes until a test breaks it. */
 function adopted({ eslint, files, from } = {}) {
   const app = makeApp({
     eslint,
@@ -169,7 +174,9 @@ test('a check is switched off with a reason, and its files go', () => {
   const app = adopted()
   const off = (value) => {
     write(app, {
-      '.standards.json': { checks: { 'postgres-schema': { off: value } } },
+      '.standards.json': {
+        checks: only({ ...WIRED, 'postgres-schema': { off: value } }),
+      },
     })
     return runner(app, ['--source', source])
   }
@@ -184,7 +191,7 @@ test('a check is switched off with a reason, and its files go', () => {
   assert.equal(runner(app, ['--baseline']).code, 0)
   assertCheck(app)
   // Turned back on, it needs a sync.
-  write(app, { '.standards.json': {} })
+  write(app, { '.standards.json': { checks: only(WIRED) } })
   sync(app)
   assert.ok(existsSync(join(app, 'standards/postgres-schema/index.mjs')))
 })
@@ -192,7 +199,9 @@ test('a check is switched off with a reason, and its files go', () => {
 test('--check asks for a sync when .standards.json switched a check off since', () => {
   const app = adopted()
   write(app, {
-    '.standards.json': { checks: { 'postgres-schema': { off: 'none' } } },
+    '.standards.json': {
+      checks: only({ ...WIRED, 'postgres-schema': { off: 'none' } }),
+    },
   })
   assertCheck(app, /changed check postgres-schema since the last sync/)
 })
@@ -348,7 +357,7 @@ test('--init on a new app syncs, says what to do, and edits nothing of its own',
   )
   for (const line of [
     '"standards:check": "node scripts/standards-sync.mjs --check"',
-    'pnpm add -D eslint pg vitest dependency-cruiser@18.9.1 typescript',
+    'pnpm add -D eslint pg vitest',
     '/standards/',
     "import standards from './standards/tanstack-lint/index.mjs'",
     'await assertSchemaStandard({ client: db.$client })',
@@ -383,8 +392,6 @@ test('--init reports an adopted app as done', () => {
           eslint: '1',
           pg: '1',
           vitest: '1',
-          'dependency-cruiser': '1',
-          typescript: '1',
         },
       },
       '.prettierignore':
@@ -396,6 +403,43 @@ test('--init reports an adopted app as done', () => {
   assert.doesNotMatch(out, /\[to do\]/)
   assert.match(out, /Everything is in place/)
 })
+
+// What a sync brings to an app of each stack, whatever its other tests switch off.
+for (const [profile, names] of Object.entries({
+  'tanstack-start': [
+    'tanstack-lint',
+    'postgres-schema',
+    'import-loops',
+    'ci-workflows',
+    'migrations',
+    'permission-census',
+  ],
+  'capacitor-pwa': ['import-loops', 'ci-workflows', 'migrations'],
+  'python-fastapi': ['ci-workflows'],
+  'kotlin-spring': [],
+  'rust-cli': [],
+}))
+  test(`${profile}: a sync brings its checks, and --init names their packages`, () => {
+    assert.deepEqual(profileChecks(profile), names)
+    const app = makeApp({
+      files: { '.standards.json': { profiles: [profile] } },
+    })
+    sync(app)
+    const folder = join(app, 'standards')
+    assert.deepEqual(
+      existsSync(folder) ? readdirSync(folder).sort() : [],
+      [...names].sort(),
+    )
+    const { out } = runner(app, ['--init'])
+    const install = out.match(/pnpm add -D (.*)/)?.[1].split(' ') ?? []
+    for (const name of names) {
+      const { files, packages } = readJson(source, `checks/${name}/check.json`)
+      for (const file of files)
+        assert.ok(existsSync(join(folder, name, file)), `${name}/${file}`)
+      for (const pkg of packages)
+        assert.ok(install.includes(pkg), `${pkg} is not in: ${install}`)
+    }
+  })
 
 /** A source with one more check, of the kind --check runs itself. */
 function withRunCheck({ packages = [], code } = {}) {
@@ -432,7 +476,7 @@ test('--check runs a check of the "run" kind and holds it to the baseline', () =
   const app = adopted({
     files: {
       '.standards.json': {
-        checks: { words: { prefix: 'x' }, ...LINT_ALONE },
+        checks: { ...LINT_ALONE, words: { prefix: 'x' } },
       },
       'words.txt': 'a xa xb xb',
     },

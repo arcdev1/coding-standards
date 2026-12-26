@@ -4,22 +4,24 @@ import { mkdirSync, rmSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { makeApp, makeSource, readJson, runner, write } from './support.mjs'
+import {
+  makeApp,
+  makeSource,
+  only,
+  readJson,
+  runner,
+  write,
+} from './support.mjs'
 
 const RULE = 'standards/import-loop'
 const source = makeSource()
 
 /** An app with the loop check alone, synced, and seeded from `files` when told to. */
 function appWith(files, { seed = false, settings = {} } = {}) {
-  const off = { off: 'not under test' }
   const app = makeApp({
     files: {
       '.standards.json': {
-        checks: {
-          'tanstack-lint': off,
-          'postgres-schema': off,
-          'import-loops': settings,
-        },
+        checks: only({ 'import-loops': settings }),
       },
       'eslint.config.js': 'export default []\n',
       'src/db/schema-standard.test.ts': 'export {}\n',

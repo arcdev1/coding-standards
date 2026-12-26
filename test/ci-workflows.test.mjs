@@ -9,6 +9,7 @@ import { run } from '../checks/ci-workflows/index.mjs'
 import {
   makeApp,
   makeSource,
+  only,
   readJson,
   ROOT,
   runner,
@@ -482,11 +483,7 @@ test('the runner holds it to a baseline that unrelated edits leave valid', () =>
   const app = makeApp({
     files: {
       '.standards.json': {
-        checks: {
-          'ci-workflows': {},
-          'import-loops': { off: 'none' },
-          'postgres-schema': { off: 'none' },
-        },
+        checks: only({ 'tanstack-lint': {}, 'ci-workflows': {} }),
       },
       [CI]: workflow({ job: 'runs-on: ubuntu-latest' }),
     },

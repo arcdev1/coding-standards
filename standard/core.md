@@ -749,9 +749,9 @@ shows the change. The menu cannot offer what the server refuses.
 - **Every transport edge names the permission it needs.** A server function, RPC, or
   handler that reads or changes protected data declares its permission in its
   middleware. The middleware refuses the call with `FORBIDDEN` before the handler runs.
-  One test enumerates every edge and fails one that declares no permission. That test
-  lists by name, with the reason, each edge that needs only a signed-in caller (the
-  caller's own sign-in settings) or not even that (a public read). Why: nobody can
+  One check enumerates every edge and fails one that declares no permission. An edge that
+  needs only a signed-in caller (the caller's own sign-in settings), or not even that (a
+  public read), is listed by name with the reason. Why: nobody can
   forget the permission and ship a new edge guarded by sign-in alone.
 - **Use one signed-in shell for every role.** Every signed-in page renders under one
   layout route with one guard and one navigation, whatever the person's role. A role

@@ -3,7 +3,7 @@ name: tanstack-start
 title: TanStack Start
 summary: Full-stack React on TanStack Start, with Drizzle over PostgreSQL, Better Auth, shadcn/ui, Vitest and playwright-bdd.
 references: postgres, drizzle, ci, test-harness, tanstack-testing, visual-directions
-checks: tanstack-lint, postgres-schema, import-loops
+checks: tanstack-lint, postgres-schema, import-loops, ci-workflows, migrations, permission-census
 ---
 
 <!-- slot: stack -->
@@ -87,7 +87,7 @@ Use this framework primitive for each concern:
 (or set `{ functions: false }` if you enable it), so lint allows the module order in
 [§5](#5-module-organization).
 
-The sync copies three checks into `standards/`, beside this file:
+The sync copies these checks into `standards/`, beside this file:
 
 - **`tanstack-lint`** holds the lint rules this standard needs. They cover forms, the date and
   number wrappers, page waits, suppressions with no reason, `TODO` comments, exports and imports,
@@ -96,8 +96,15 @@ The sync copies three checks into `standards/`, beside this file:
   [§7.1](#71-schema-and-data-modeling), [§7.3](#73-optimistic-locking) and
   [§7.5](#75-round-trips-and-connections).
 - **`import-loops`** reads every import and refuses a loop between files
-  ([§4](#4-project-structure)). `standards:check` runs it, so there is nothing to wire in. It
-  needs the `dependency-cruiser` package.
+  ([§4](#4-project-structure)).
+- **`ci-workflows`** reads the GitHub and Gitea workflow files
+  ([§12.1](#121-continuous-integration-and-deploys)).
+- **`migrations`** compares the Drizzle migrations with their journal, their snapshots, the schema,
+  and the base branch ([§7.4](#74-migrations)).
+- **`permission-census`** finds every server function and route handler, and the guard each one names
+  ([§8.1](#81-permissions-and-navigation)).
+
+You wire in the first two. `standards:check` runs the others itself.
 
 Spread the lint rules last in the config, after the app's own blocks:
 
@@ -176,12 +183,9 @@ loops covers files as well as slices, inside one folder and across folders.
 - **What counts:** `import`, `import type`, `import()`, and `export … from`, in tests and scripts
   too. A type-only import in a generated `*.gen.ts` file does not count, because the router's tree
   names the router's type and nobody edits that file.
-- **To fix a loop, start with the import the failure names.** The message lists the loop file by
-  file and names the import that is cheapest to cut. Move the type or the function it brings in to
-  a file that both can import.
-- **An old loop stays in `standards-baseline.json`, import by import.** A new import inside it
-  fails, and so does one that brings another file into it. A file outside the loop may still import
-  a file in it. After you rename a file in an old loop, change its name in the baseline by hand.
+- **An old loop stays in `standards-baseline.json`, import by import.** A file outside the loop may
+  still import a file in it. After you rename a file in an old loop, change its name in the baseline
+  by hand.
 - **In review, look at `import.meta.glob` and at an `import()` whose path is built at run time.**
   The check cannot follow either one.
 
@@ -332,7 +336,10 @@ is `CONFLICT` or `NOT_FOUND`.
 The schema is in `src/db/`, and Drizzle Kit is the migration tool.
 
 - **`db:generate`** writes the timestamped migration together with its snapshot and journal entry.
-  Commit the generated `.sql` and the `meta/` snapshot.
+  Commit all three. `standards/migration-*` checks that they agree with each other and with the
+  schema.
+- **Never edit or remove a migration that has reached the trunk.** A database that ran it never runs
+  it again. `standards/migration-changed` compares it with the trunk.
 - **`db:migrate`** applies the pending files.
 - **For SQL the schema DSL can't express**, generate an empty, tracked migration with
   `pnpm db:generate --custom`.
@@ -418,10 +425,10 @@ export function roleAuthorizes(role: string | null, request: Permissions): boole
   (`createMiddleware({ type: 'function' })`). The middleware runs the session middleware, reads the
   caller's role, and throws `AppError('FORBIDDEN')` unless `roleAuthorizes` grants the request. A
   server function lists it alone: `.middleware([requirePermission({ order: ['refund'] })])`.
-- **A Vitest test checks that every server function declares its permission.** It reads every source
-  file declaring `createServerFn`. It fails a server function unless one of these is true:
-  - its `.middleware([...])` names `requirePermission`
-  - the test's list of session-only and public functions names it, by export name, with the reason
+- **The `permission-census` check fails an edge that names no permission.** `guards` in
+  `.standards.json` names the middleware that asks for one. An edge that needs only a sign-in, or
+  nothing, is an `exempt` entry in `standards-baseline.json` with its reason. The check proves that a
+  guard is named. The guard's own test proves that it refuses.
 - **Write the navigation as data.** One module lists the entries (label, route, icon, and
   `requires`, the permission its page needs). `navFor(role)` keeps the entries `roleAuthorizes`
   grants.
@@ -602,12 +609,15 @@ playwright-bdd compiles the feature files into Playwright specs with `bddgen`.
 <!-- /slot -->
 
 <!-- slot: 12.1 -->
+- **`ci-workflows` checks what a workflow file can prove:** pinned actions and runners, tool versions
+  read from files, the token's access, secrets, path filters, and the cancelled run. In review, look
+  at what it cannot read: a script the workflow calls, and the pipeline file of any other CI service.
 - **Run CI's database as a PostgreSQL service container** at production's major version. Name it
   inside the test-database family, so the guard in [§11](#11-testing) accepts it.
   - CI migrates it with `db:migrate` before `test` and `test:e2e`.
   - Each `test:e2e` shard gets a container of its own.
 - **Keep tool versions in the repository:** Node in `.nvmrc`, and pnpm in `package.json`'s
-  `packageManager`. CI reads both files and repeats neither version.
+  `packageManager`. CI reads both files.
 - **Test the production build when the suite needs nothing that build omits.** A suite that needs
   test-only code (fault injection, a demo mode, a stub scanner) uses a test build. The test build can
   never ship as the production image, because it:

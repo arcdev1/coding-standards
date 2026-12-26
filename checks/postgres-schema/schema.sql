@@ -5,7 +5,8 @@
 -- hand edit. One statement and no parameters, so any stack's driver can run it.
 --
 -- Returns (rule, table_name, at, detail). A row with rule 'table' lists a table that
--- was read; every other row is a violation, and `at` names it in the baseline.
+-- was read; every other row is a violation, and `at` names it in the baseline. The
+-- three timeouts belong to the database, so their rows name no table.
 
 WITH tables AS (
   SELECT c.oid, n.nspname || '.' || c.relname AS name
@@ -24,11 +25,16 @@ WITH tables AS (
 columns AS (
   SELECT t.oid, t.name, a.attnum, a.attname, a.attnotnull,
     -- A domain counts as the type under it.
-    coalesce(nullif(y.typbasetype, 0), a.atttypid)::regtype AS type,
-    pg_get_expr(d.adbin, d.adrelid) AS default_value
+    b.oid::regtype AS type, b.typcategory AS category,
+    pg_get_expr(d.adbin, d.adrelid) AS default_value,
+    -- The type itself limits the values: an enum, or a domain with a CHECK.
+    b.typtype = 'e' OR EXISTS (
+      SELECT 1 FROM pg_constraint c WHERE c.contypid = y.oid AND c.contype = 'c'
+    ) AS closed_type
   FROM tables t
   JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum > 0 AND NOT a.attisdropped
   JOIN pg_type y ON y.oid = a.atttypid
+  JOIN pg_type b ON b.oid = coalesce(nullif(y.typbasetype, 0), y.oid)
   LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
 ),
 indexes AS (
@@ -42,6 +48,34 @@ indexes AS (
   JOIN pg_class c ON c.oid = i.indexrelid
   JOIN pg_am m ON m.oid = c.relam
   WHERE i.indisvalid
+),
+checks AS (
+  SELECT conrelid AS oid, conkey AS keys, pg_get_constraintdef(oid) AS definition
+  FROM pg_constraint
+  WHERE contype = 'c'
+),
+-- The columns that hold one of a closed set of values. PostgreSQL writes a CHECK with
+-- IN as `(status = ANY (...`, and casts a varchar first: `((status)::text = ANY (...`.
+states AS (
+  SELECT c.oid, c.attnum, c.attname
+  FROM columns c
+  WHERE c.closed_type OR (c.category = 'S' AND EXISTS (
+    SELECT 1 FROM checks k
+    CROSS JOIN unnest(ARRAY[
+      '(' || quote_ident(c.attname) || ' = ',
+      '((' || quote_ident(c.attname) || ')::text = '
+    ]) AS start
+    CROSS JOIN unnest(ARRAY['ANY (', '''']) AS value
+    WHERE k.oid = c.oid AND strpos(k.definition, start || value) > 0
+  ))
+),
+limits AS (
+  SELECT split_part(c, '=', 1) AS name, split_part(c, '=', 2) AS value
+  FROM pg_db_role_setting s
+  JOIN pg_database d ON d.oid = s.setdatabase AND d.datname = current_database()
+  CROSS JOIN unnest(s.setconfig) AS c
+  -- setrole 0 is every role. A test's role is not the live one, so a role's own value says nothing.
+  WHERE s.setrole = 0
 )
 SELECT 'table' AS rule, name AS table_name, name AS at, '' AS detail
 FROM tables
@@ -134,4 +168,47 @@ WHERE NOT EXISTS (
     -- A partial index serves the key only when it leaves out nothing but nulls.
     AND (i.predicate IS NULL OR i.predicate = ANY (k.not_null))
 )
+
+UNION ALL
+SELECT 'standards/schema-state-values', c.name, c.name || '.' || c.attname, 'is ' || c.type
+FROM columns c
+WHERE c.attname IN ('status', 'state', 'kind', 'role', 'phase', 'stage')
+  AND c.category = 'S'
+  AND NOT EXISTS (SELECT 1 FROM states s WHERE s.oid = c.oid AND s.attnum = c.attnum)
+  -- A foreign key takes its values from the other table.
+  AND NOT EXISTS (
+    SELECT 1 FROM pg_constraint f
+    WHERE f.conrelid = c.oid AND f.contype = 'f' AND c.attnum = ANY (f.conkey)
+  )
+
+UNION ALL
+SELECT 'standards/schema-event-time', c.name, c.name || '.' || c.attname,
+  coalesce('no CHECK names it with ' || (
+    SELECT string_agg(s.attname, ' or ' ORDER BY s.attnum) FROM states s
+    -- A kind or a role is a closed set too, and says nothing about an event.
+    WHERE s.oid = c.oid AND s.attname ~ '(^|_)(status|state|outcome|phase|stage)$'
+  ), 'no status column')
+FROM columns c
+WHERE c.category = 'D' AND NOT c.attnotnull
+  -- The names of an event that a row has or has not had. A time of another name, such
+  -- as expires_at or last_seen_at, says when and hides no yes or no.
+  AND c.attname ~ ('^(abandoned|accepted|activated|answered|approved|archived|banned|blocked'
+    '|cancell?ed|claimed|closed|completed|confirmed|consumed|deactivated|decided|declined'
+    '|deleted|delivered|disabled|dismissed|ended|expired|failed|finished|locked|merged'
+    '|opened|paid|processed|published|read|redeemed|refunded|rejected|released|removed'
+    '|resolved|retired|reviewed|revoked|seen|sent|settled|shipped|signed|started|stopped'
+    '|submitted|suspended|used|verified|voided|withdrawn)_at$')
+  AND NOT EXISTS (
+    SELECT 1 FROM checks k
+    JOIN states s ON s.oid = k.oid AND s.attnum = ANY (k.keys)
+    WHERE k.oid = c.oid AND c.attnum = ANY (k.keys)
+  )
+
+UNION ALL
+SELECT 'standards/schema-timeouts', '', n, coalesce('is ' || l.value || ', which is no limit', 'not set')
+FROM unnest(ARRAY[
+  'statement_timeout', 'lock_timeout', 'idle_in_transaction_session_timeout'
+]) AS n
+LEFT JOIN limits l ON l.name = n
+WHERE l.value IS NULL OR l.value ~ '^\s*0*(\.0*)?\s*[a-z]*\s*$'
 ORDER BY 1, 3

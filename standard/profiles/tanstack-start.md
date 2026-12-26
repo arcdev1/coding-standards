@@ -100,7 +100,7 @@ The sync copies these checks into `standards/`, beside this file:
 - **`postgres-schema`** is a test that reads the migrated database. It checks the rules of
   [§7.1](#71-schema-and-data-modeling), [§7.3](#73-optimistic-locking) and
   [§7.5](#75-round-trips-and-connections).
-- **`import-loops`** reads every import and refuses a loop between files
+- **`import-loops`** reads every import, and refuses a loop between files and an import up the layers
   ([§4](#4-project-structure)).
 - **`ci-workflows`** reads the GitHub and Gitea workflow files
   ([§12.1](#121-continuous-integration-and-deploys)).
@@ -201,8 +201,8 @@ loops covers files as well as slices, inside one folder and across folders.
 - **An old loop stays in `standards-baseline.json`, import by import.** A file outside the loop may
   still import a file in it. After you rename a file in an old loop, change its name in the baseline
   by hand.
-- **In review, look at `import.meta.glob` and at an `import()` whose path is built at run time.**
-  The check cannot follow either one.
+- **The check follows `import.meta.glob` and an `import()` with a built path,** or refuses one that it
+  cannot follow. It also refuses an import that points up the layers.
 
 Cross-cutting code has these fixed homes:
 
@@ -624,9 +624,9 @@ tag `@route:/clips/$id`.
 <!-- /slot -->
 
 <!-- slot: 14 -->
-1. **TanStack specifics?** The `server-only` marker is in place ([§6](#6-server--client-boundary)),
-   the error status is mapped ([§9](#9-errors-and-middleware)), and the `db:*` scripts are used
-   ([§7.4](#74-migrations)).
+1. **TanStack specifics?** A module that holds a secret is the leaf with the `server-only` marker
+   ([§6](#6-server--client-boundary)). No screen fetches on mount what its route could load
+   ([§7.5](#75-round-trips-and-connections)).
 <!-- /slot -->
 
 <!-- slot: 12 -->

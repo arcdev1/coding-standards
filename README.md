@@ -139,7 +139,7 @@ to `standards/<name>/`. You import it, and never edit it.
 | ------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
 | `tanstack-lint`     | ESLint rules for a TanStack Start app, on ESLint 9 or 10                                     | `eslint`                                                |
 | `postgres-schema`   | A test that reads a migrated PostgreSQL 15+ database's catalog                               | `pg`, `vitest`                                          |
-| `import-loops`      | Refuses a loop of imports between files, types included                                      | `dependency-cruiser` 18, `typescript`, a `tsconfig.json` |
+| `import-loops`      | Refuses a loop of imports between files, and an import that points up the layers             | `dependency-cruiser` 18, `typescript`, a `tsconfig.json` |
 | `ci-workflows`      | Rules for GitHub and Gitea workflow files                                                    | `yaml` 2                                                |
 | `migrations`        | Compares Drizzle migrations with their journal, snapshots, schema, and git history, and refuses `drizzle-kit push` | `drizzle-kit` 0.x, `typescript`, the full git history   |
 | `permission-census` | A census of the guard on each server function, route handler, page and test endpoint         | `typescript`                                            |
@@ -167,7 +167,8 @@ A check reaches your app in one of three ways, named by `wiring.kind` in its `ch
 - `run`: `standards:check` runs it. There is nothing to wire in, and it fails when the check is missing.
 
 Each rule has an ID, such as `standards/form-submit`, listed with its section of the
-standard in the check's `check.json`. The files make no network call and read no secret.
+standard in the check's `check.json`. `standards:check` reads no secret. Only the step of `host-rules`
+and the job `standards-approval` ask the Git host, with a token that reads.
 
 No check reads what a test run or a build leaves outside `src/` in `playwright-report`,
 `test-results`, `blob-report`, `storybook-static`, `dist`, `dist-*` or `coverage-*`, and `import-loops`
@@ -188,9 +189,6 @@ name starts with a dot, or, in a workspace, a root config file when the settings
 - **Three kinds of ignored build still count:** one behind an ignored symlink to a folder, one inside a
   submodule or another repository in the app, and one in a package that the settings name and that is
   read in full, because git ignores its `package.json` or all of its scripts.
-- **A build beside its source can hide a loop on a local run.** With an ignored `b.js` beside `b.ts`, an
-  import of `./b` leads to the build. The loop is then missed, or reported under the build's name. A
-  run with no build finds it, so in CI run the check before the build.
 - **An ignored build is still opened,** so one that `dependency-cruiser` cannot parse stops the check.
 
 **`standards:check` runs the shipped lint rules itself,** with their own config. A comment, a later block
@@ -229,13 +227,17 @@ violation fails lint or the schema test, and so does an entry whose code was fix
 
 **Settings go in `.standards.json`.** Each `check.json` lists the settings of its check.
 `standards:check` names a setting that `permission-census` or `app-config` still needs. The settings
-of `import-loops`, which only a workspace needs, are further down. This example has every other check
+of `import-loops` for a workspace are further down. This example has every other check
 that takes settings:
 
 ```json
 {
   "owner": 12345,
   "checks": {
+    "import-loops": {
+      "sharedHomes": ["src/content"],
+      "compositionRoots": ["src/lib/auth.ts"]
+    },
     "tanstack-lint": {
       "submitHelpers": ["submitForm"],
       "clockModules": ["src/lib/clock.ts"],
@@ -295,6 +297,9 @@ that takes settings:
 
 - **`owner`** is the number of the owner's account on the git host. The checks that ask who approved or
   marked a pull request read it.
+- **`import-loops`** needs no setting. `sharedHomes` names a folder or file outside `src/lib`,
+  `src/db` and `src/error` that no slice owns: it may import no slice either. `compositionRoots` names
+  each file that wires slices together.
 - **`tanstack-lint`** takes the clock from `src/context/clock.ts` and the environment from
   `src/config/`. Set `clockModules` or `configModules` when yours are elsewhere. A list that names a
   missing file stops the lint.

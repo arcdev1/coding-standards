@@ -210,10 +210,15 @@ through other slices. Every import counts, including one that brings in only a t
 that runs late, and one that re-exports a name. Why: slices in a loop can only be
 understood, tested, and moved together, and each new import makes the group larger.
 
+- **Imports also point down between the layers.**
+  - A shared home imports no slice.
+  - A data-access module imports no transport edge, component, hook or route.
+  - A slice's logic imports no component, hook or route.
 - **To remove a loop, move what both slices need into a module below them.** Where that
   does not fit, pass it in as an argument.
 - **A module that wires slices together may import the slices it wires.** This is the
   composition root, here the auth singleton. The slices it wires never import it back.
+  The project's settings name each one.
 
 <!-- profile: 4 -->
 
@@ -868,12 +873,8 @@ gets it wrong fails no check.
 
 ## 10. User experience and UI
 
-- **Let the domain and its users decide the experience.** This standard sets no layout.
-  Whether a record opens in a sheet, a modal, a split view, or its own page is a product
-  decision. Make it against the domain and validate it with its users.
-- **Prefer established, accessible patterns.** First use the platform conventions and
-  the component-library primitives your users already understand. Adopt a novel
-  interaction only where it clearly serves them.
+**This standard sets no layout.** Whether a record opens in a sheet, a modal, a split view,
+or its own page is a product decision, made with the people who use the app.
 
 <!-- profile: 10 -->
 
@@ -1499,56 +1500,53 @@ never a violation, and any rule in this file wins over it.
 
 ## 14. Review checklist
 
-Check the diff against these, in order. The first is automated. Spend human and agent
-attention on the rest.
+The gate checks what a tool can check. This list is what it does not see. Spend your
+attention here. On a stack whose profile names few checks, also read the diff against the
+rules that no check holds.
 
-1. **Automated gate green?** Don't hand-review what it catches
-   ([§2](#2-formatting-lint-and-types-automated)).
-2. **Stack-first?** No hand-written version of a framework primitive, no formatting
-   outside its wrapper, no edited generated code
+1. **Gate green, and its exceptions true?** Do not review again what it catches
+   ([§2](#2-formatting-lint-and-types-automated)). Read the reason of every exemption,
+   suppression and setting that the change adds. Each one is unavoidable or links the
+   owner's decision ([§5.3](#53-comments)).
+2. **Stack-first?** No hand-written version of a framework primitive
    ([§0](#0-first-principle-idiomatic-stack-first)).
-3. **Boundary intact?** No client can reach server-only code or a secret
-   ([§6](#6-server--client-boundary)). Every new edge and navigation entry names its
-   permission, and no code compares a role's name
+3. **Right permission?** A check sees that a guard is there. You see whether it asks for
+   the right permission, and whether its test shows a refusal
    ([§8.1](#81-permissions-and-navigation)).
-4. **Data and state rules?** No boolean column, and no timestamp used as a flag
-   ([§7.1](#71-schema-and-data-modeling)). No invalid state or move you can name, and
-   the write guards a stored move ([§8.2](#82-state-machines)).
-5. **Data-access shape?** Owner scope on every query that could cross owners, finders
-   that never throw, a duplicate value thrown as `CONFLICT`, transactional aggregate writes
-   ([§7.2](#72-data-access-modules-repositories)).
-6. **Locking?** A `version` compare-and-swap in SQL ([§7.3](#73-optimistic-locking)).
-7. **Migrations generated?** Generated and run through the named scripts, and never
-   edited by hand. Raw SQL only in a tracked custom migration ([§7.4](#74-migrations)).
-8. **Round trips within budget?** One level of server calls, no query in a loop, a
-   growing list capped, a new predicate indexed, no outside call inside a transaction,
-   and statement counts tested ([§7.5](#75-round-trips-and-connections)).
-9. **Errors?** App error codes for a failure that ends the request
-   ([§9](#9-errors-and-middleware)). A `Result` only where the direct caller branches on
-   it, never to abort a transaction ([§5.2](#52-return-values)).
-10. **Validation in the right place?** One lenient shared schema, cleaning in the
-    service, owner from context ([§8](#8-domain--service-layer-and-validation)).
-11. **Module order, signatures, returns, and comments?** As [§5](#5-module-organization)
-    says. Every suppression, exemption entry, and kept deviation the change adds is
-    shown to be unavoidable or links the owner's decision ([§5.3](#53-comments)). An
-    instruction file the change edits restates nothing ([§5.4](#54-agent-instructions)).
-12. **Tests at the right level?** They test behavior through the exported API on an
-    isolated database. Every new test fails with its behavior broken, repeats no other,
-    and passes in shuffled order. It gives the same result on a machine five times
-    slower and when run thirty times ([§11](#11-testing)).
-13. **Behavior covered end to end?** A `.feature` file reflects every distinct behavior
-    a user sees that the diff adds, changes, fixes, or removes
-    ([§11.1](#111-end-to-end-coverage)). No scenario is skipped, only unbuilt behavior
-    is tagged `@pending`, and none repeats another or a faster test. Every `Then` fails
-    with the feature removed.
-14. **Design system kept?** Semantic tokens only, `DESIGN.md` and `/design-system`
-    updated, four views checked, and a new direction picked by the owner
-    ([§10.1](#101-visual-design)). Any new exemption has its reason, and someone went
-    through the page with the keyboard ([§10.2](#102-accessibility)).
-15. **CI and secrets?** No secret reaches pull-request CI, a new deploy secret opens
-    only for the branch that deploys, every action and image is pinned, and the lanes
-    follow [§12.1](#121-continuous-integration-and-deploys). A push lane split in two is
-    a recorded trial, and its last job fails closed.
+4. **No secret in the wrong place?** None reaches a client
+   ([§6](#6-server--client-boundary)), a log, or pull-request CI. A new deploy secret
+   opens only for the branch that deploys
+   ([§12.1](#121-continuous-integration-and-deploys)).
+5. **States and moves?** No invalid state or move that you can name, and the write guards
+   a stored move ([§8.2](#82-state-machines)).
+6. **Data access?** Every query that could cross owners has the owner's scope. Writes that
+   belong together share a transaction
+   ([§7.2](#72-data-access-modules-repositories)). A stale version is refused
+   ([§7.3](#73-optimistic-locking)).
+7. **Migration safe on the data that is there?** It says what happens to old rows, how
+   long it locks a table, and how to go back ([§7.4](#74-migrations)).
+8. **Round trips?** One level of server calls, no awaits in sequence that could run
+   together, no query in a loop, and no outside call inside a transaction
+   ([§7.5](#75-round-trips-and-connections)).
+9. **Failures?** A `Result` only where the direct caller branches on it, and never to
+   abort a transaction ([§5.2](#52-return-values)). The user sees each failure that
+   matters to them ([§9](#9-errors-and-middleware)).
+10. **Input?** One lenient shared schema, cleaning in the service, owner from context
+    ([§8](#8-domain--service-layer-and-validation)).
+11. **Names and comments?** Names say what a thing is. A comment says only what the code
+    cannot ([§5.3](#53-comments)). An instruction file restates nothing
+    ([§5.4](#54-agent-instructions)).
+12. **Would each new test fail?** Break the behavior in your mind, or in the code. A test
+    that still passes proves nothing. None repeats another ([§11](#11-testing)).
+13. **Behavior covered end to end?** A check sees that a scenario opens a page. You see
+    whether a scenario shows each distinct behavior that the diff adds, changes, fixes, or
+    removes, and whether its `Then` steps fail with the feature removed
+    ([§11.1](#111-end-to-end-coverage)).
+14. **Looked at?** The author checked four views and went through the page with the
+    keyboard. `DESIGN.md` and `/design-system` show what is new, and the owner picked a
+    new direction ([§10.1](#101-visual-design), [§10.2](#102-accessibility)).
+15. **CI still proves it?** No lane lost a check
+    ([§12.1](#121-continuous-integration-and-deploys)).
 <!-- profile: 14 -->
 16. **Code smells?** Go through [§13](#13-code-smell-baseline) and flag findings as
     judgment calls, not hard violations.

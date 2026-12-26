@@ -136,8 +136,8 @@ its concept in each ring it touches (`src/domain/project.ts`).
   `main`. `db` may import the analytics module, which imports nothing from `db`.
 - **No file imports itself back, directly or through other files.** `standards/import-loop` checks it,
   inside one ring as well as between rings. `import type`, `import()`, and `export … from` count. Old
-  loops stay in `standards-baseline.json`, import by import. In review, look at `import.meta.glob` and at an `import()` whose path is built at run time,
-  because the check cannot follow them.
+  loops stay in `standards-baseline.json`, import by import. The check follows
+  `import.meta.glob` and an `import()` with a built path, or refuses one that it cannot follow.
 - **Never import `db` in a component.** Every write then goes through the repository.
 - **Add no barrels** (an `index.ts` that re-exports other modules).
 - **The client and a server package never import each other.** The wire contract is JSON at `/api/*`.

@@ -64,6 +64,10 @@ Added:
   `repo-delete-throws`, `repo-error-code`, `sql-raw`, `source-file` and `ui-app-code`. The two promise
   rules need type information, which `@tanstack/eslint-config` gives. Without it, lint stops and says what
   to set.
+- `import-loops` refuses an import that points up the layers: `shared-home-import`, `repo-layer-import`
+  and `slice-logic-import`. It has the settings `sharedHomes` and `compositionRoots`. It finds loops
+  through `import.meta.glob`, a computed `import()`, and folders under `src/` named like a build
+  (`indirect-loop`), and refuses an import that it cannot follow (`computed-import`).
 - `ci-workflows` has nine new rules: a time limit on every job, a gate and a secret scan that can fail
   each pull request, a smoke check after each deploy, a guarded ready mark, versions of tools and images,
   and three ways round older rules. The step `standards/ci-workflows/ready-mark.mjs` guards the mark.
@@ -87,6 +91,7 @@ Rules whose meaning changes:
   of values. A text column that holds a state has an enum type or a `CHECK`.
 - Core §7.4 and profile `tanstack-start` §7.4: no script pushes the schema to a database. The profile
   listed `db:push` among the scripts before.
+- Core §4: a shared home imports no slice, and data access and logic import nothing from the layers above.
 - Core §5.1: an exported function has at most two positional parameters, and never a boolean beside
   another. Before, this was a preference.
 - Core §7.5: a data-access function whose name starts with `list`, `search` or `page` sets a limit or has
@@ -111,6 +116,8 @@ Rules whose meaning changes:
 
 Shortened:
 
+- Core §14, the review checklist, names only what the gate does not see.
+- Core §10 no longer says how to choose an interaction. Nobody could tell when that was broken.
 - Core §13 names the source of the code smells and no longer lists them.
 - Core §12.1 no longer asks for the time of each part of the local gate.
 - Profile `tanstack-start` §10.1 no longer names the color format of a token.
@@ -130,6 +137,7 @@ Fixed:
   found. A tracked file is never taken as ignored, whatever `.gitignore` says.
 - An app only syncs, unless its baseline records a loop among ignored files: then run
   `node scripts/standards-sync.mjs --baseline` once, to drop the entries that no longer count.
+- An ignored build beside its source no longer hides a loop from `import-loops` on a local run.
 - `migrations` keeps the git settings that a CI container gives in `GIT_CONFIG_*`.
 
 ## 5.1.0 — 2026-12-26

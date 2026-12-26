@@ -1,0 +1,18 @@
+{
+  "name": "ci-workflows",
+  "title": "GitHub and Gitea workflow files",
+  "files": ["index.mjs"],
+  "packages": ["yaml@2.9.1"],
+  "wiring": { "kind": "run" },
+  "settings": [],
+  "rules": [
+    { "id": "standards/ci-action-pin", "section": "12.1" },
+    { "id": "standards/ci-runner-version", "section": "12.1" },
+    { "id": "standards/ci-tool-version", "section": "12.1" },
+    { "id": "standards/ci-permissions", "section": "12.1" },
+    { "id": "standards/ci-pull-request-target", "section": "12.1" },
+    { "id": "standards/ci-secret", "section": "12.1" },
+    { "id": "standards/ci-path-filter", "section": "12.1" },
+    { "id": "standards/ci-concurrency", "section": "12.1" }
+  ]
+}

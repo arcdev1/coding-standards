@@ -171,7 +171,7 @@ under `ios/` or `android/`.
 `import-loops` also leaves out a file that git ignores, such as a bundle a build writes beside its
 source, unless a file that the check reads imports it. A generated file that such a file imports, such
 as a route tree, counts like any other. The check does not read a package in `leftOut`, a folder whose
-name starts with a dot, or a root config file when the settings do not name ".".
+name starts with a dot, or, in a workspace, a root config file when the settings do not name ".".
 
 - **In a workspace,** the settings need not name a package when git ignores its `package.json` and every
   script in it. The check fails, and says to name it, when a file that it reads imports from such a

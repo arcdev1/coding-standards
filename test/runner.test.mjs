@@ -30,12 +30,12 @@ const CLEAN = {
 }
 
 /** An app that has adopted both checks, so --check passes until a test breaks it. */
-function adopted({ eslint, files } = {}) {
+function adopted({ eslint, files, from } = {}) {
   const app = makeApp({
     eslint,
     files: { 'standards-baseline.json': CLEAN, ...files },
   })
-  sync(app)
+  sync(app, from)
   return app
 }
 
@@ -381,6 +381,94 @@ test('--init reports an adopted app as done', () => {
   const { out } = runner(app, ['--init'])
   assert.doesNotMatch(out, /\[to do\]/)
   assert.match(out, /Everything is in place/)
+})
+
+/** A source with one more check, of the kind --check runs itself. */
+function withRunCheck({ packages = [] } = {}) {
+  const from = makeSource()
+  write(from, {
+    'checks/words/check.json': {
+      name: 'words',
+      title: 'No forbidden word',
+      files: ['index.mjs'],
+      packages,
+      wiring: { kind: 'run' },
+      settings: [],
+      rules: [{ id: 'standards/word', section: '3' }],
+    },
+    'checks/words/index.mjs': `import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+export function run({ app, settings }) {
+  const file = join(app, 'words.txt')
+  if (!existsSync(file)) throw new Error('there is no words.txt')
+  const findings = readFileSync(file, 'utf8').split(/\\s+/)
+    .filter((word) => word.startsWith(settings.prefix))
+    .map((at) => ({ rule: 'standards/word', at }))
+  return { findings, explain: (fresh) => [\`new: \${fresh.map((f) => f.at)}\`] }
+}
+`,
+  })
+  commitAll(from)
+  return from
+}
+
+test('--check runs a check of the "run" kind and holds it to the baseline', () => {
+  const app = adopted({
+    files: {
+      '.standards.json': {
+        checks: { words: { prefix: 'x' }, 'postgres-schema': { off: 'none' } },
+      },
+      'words.txt': 'a xa xb xb',
+    },
+    from: withRunCheck(),
+  })
+  assertCheck(app, /does not record standards\/word/)
+  assert.match(
+    runner(app, ['--baseline']).out,
+    /standards\/word: adopted with 3/,
+  )
+  assertCheck(app)
+  write(app, { 'words.txt': 'a xa xb xb xc' })
+  assertCheck(app, /new: xc\n/)
+  write(app, { 'words.txt': 'a xa xb xb xb' })
+  assertCheck(app, /new: xb,xb,xb\n/)
+  // One leaving does not make room for another.
+  write(app, { 'words.txt': 'a xc xb xb' })
+  assertCheck(
+    app,
+    /new: xc\n[^]*allows more of standards\/word than there is, at xa/,
+  )
+  assert.equal(runner(app, ['--baseline']).code, 0)
+  assertCheck(app, /new: xc\n/)
+  const { seeded } = readJson(app, 'standards-baseline.json')
+  assert.deepEqual(seeded, { 'standards/word': { xb: 2 } })
+  // A check that cannot judge the app fails, and never passes in silence.
+  rmSync(join(app, 'words.txt'))
+  assertCheck(app, /words could not judge this app: there is no words\.txt/)
+  assert.equal(runner(app, ['--baseline']).code, 1)
+})
+
+test('--check fails when a pinned package is missing or of another major', () => {
+  const app = adopted({
+    files: {
+      '.standards.json': {
+        checks: { words: { prefix: 'x' }, 'postgres-schema': { off: 'none' } },
+      },
+      'words.txt': 'a',
+    },
+    from: withRunCheck({ packages: ['@scope/tool@2.1.0'] }),
+  })
+  const { out } = runner(app, ['--init'])
+  assert.match(out, /pnpm add -D eslint @scope\/tool@2\.1\.0/)
+  runner(app, ['--baseline'])
+  assertCheck(app, /words needs @scope\/tool@2\.1\.0, and none is installed/)
+  const install = (version) =>
+    write(app, { 'node_modules/@scope/tool/package.json': { version } })
+  install('3.0.0')
+  assertCheck(app, /and 3\.0\.0 is installed/)
+  install('2.4.0')
+  runner(app, ['--baseline'])
+  assertCheck(app)
 })
 
 test('--check opens no network connection', () => {

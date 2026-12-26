@@ -140,6 +140,12 @@ to `standards/<name>/`. You import it, and never edit it.
 | `tanstack-lint`   | ESLint rules for a TanStack Start app, on ESLint 9 or 10       | `eslint`       |
 | `postgres-schema` | A test that reads a migrated PostgreSQL 15+ database's catalog | `pg`, `vitest` |
 
+A check reaches your app in one of three ways, named by `wiring.kind` in its `check.json`:
+
+- `eslint`: you spread its rules in your ESLint config.
+- `test`: a test of yours calls it.
+- `run`: `standards:check` runs it. There is nothing to wire in, so nothing can unwire it.
+
 Each rule has an ID, such as `standards/form-submit`, listed with its section of the
 standard in the check's `check.json`. The files make no network call and read no secret.
 
@@ -205,7 +211,12 @@ To switch off a check that cannot apply, give the reason and sync again:
    `pnpm test`; the schema tests need PostgreSQL 15 or later installed (`PG_BIN` names its
    `bin` folder) and start a cluster of their own. A new check is a folder with a
    `check.json`, named in a profile's front matter (`checks: a, b`). It holds no Markdown,
-   because consumers' CI treats Markdown as documentation and skips its tests.
+   because consumers' CI treats Markdown as documentation and skips its tests. A check of the
+   `run` kind exports `run({ app, settings })` from `index.mjs`. It returns
+   `{ findings: [{ rule, at }], explain }`, and it throws when it cannot judge the app.
+   `explain(fresh)` returns the messages for the findings the baseline does not allow. Leave it
+   out to print each one's rule and place. A package named as `name@version` in `check.json`
+   must be installed at that major version.
 5. Bump [`VERSION`](VERSION) (semver — see [`CHANGELOG.md`](CHANGELOG.md) for what
    MAJOR/MINOR/PATCH mean) and add a `CHANGELOG.md` entry.
 6. Open a PR and merge it.

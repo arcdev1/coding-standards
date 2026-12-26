@@ -18,6 +18,9 @@ const HIDDEN = 'standards/hidden-edge'
 const TEST_ENDPOINT = 'standards/test-endpoint'
 const PAGE = 'standards/page-guard'
 const BASELINE = 'standards-baseline.json'
+/** What makes a request handler in Nitro and in h3, on which Nitro is built. */
+const NITRO_HANDLER =
+  /\b(define(Lazy|Cached|Route|WebSocket)?(Event)?Handler|(lazy|cached)?[eE]ventHandler|fromNodeMiddleware|fromWebHandler|toEventHandler)\b/
 const SETTINGS = ['guards', 'signedIn', 'testGuards', 'dirs']
 const ROUTES = [
   'createFileRoute',
@@ -38,7 +41,11 @@ export function run({ app, settings }) {
   const names = readSettings(settings)
   refuseEmptyReasons(app)
   const ts = appTypeScript(app)
-  const { files, fileOf, silence } = sourceFiles({ ts, app, dirs: names.dirs })
+  const { files, fileOf, entries, silence } = sourceFiles({
+    ts,
+    app,
+    dirs: names.dirs,
+  })
   const parsed = new Map()
   const texts = new Map(files.map((file) => [file.path, file]))
   const parse = (path) => {
@@ -78,6 +85,7 @@ export function run({ app, settings }) {
       .filter(({ level }) => level === 'signedIn')
       .map((edge) => ({ ...edge, rule: SIGNED_IN })),
     ...addedBy({ first: first.edges, closer: closer.edges, texts }),
+    ...unreadEntries({ ts, files, entries, parse }),
     ...closer.pages().map((page) => ({ ...page, rule: PAGE })),
   ]
   const note = silence
@@ -109,15 +117,69 @@ function addedBy({ first, closer, texts }) {
   })
 }
 
+/**
+ * Files that answer requests in a way the census does not read. Each is a finding, so
+ * that a new way into the server cannot appear in silence.
+ */
+function unreadEntries({ ts, files, entries, parse }) {
+  const handlers = files
+    .filter(({ text }) => NITRO_HANDLER.test(text))
+    .map(({ path }) => path)
+    .filter((path) => !entries.includes(path))
+    .filter((path) => definesNitroHandler({ ts, source: parse(path) }))
+  return [...entries, ...handlers].sort().map((path) => ({
+    rule: HIDDEN,
+    at: `${path}#entry`,
+    path,
+    line: 1,
+    isEntry: true,
+  }))
+}
+
+/** Whether a file calls a function of Nitro or h3 that makes a request handler. */
+function definesNitroHandler({ ts, source: { node: file, imports, own } }) {
+  const isNitro = (name) =>
+    /^(nitro|nitropack|h3)(\/|$)/.test(imports.get(name)?.from ?? '')
+  const makesHandler = (called) => {
+    if (ts.isPropertyAccessExpression(called))
+      return (
+        ts.isIdentifier(called.expression) &&
+        isNitro(called.expression.text) &&
+        NITRO_HANDLER.test(called.name.text)
+      )
+    if (!ts.isIdentifier(called)) return false
+    const { text } = called
+    const imported = imports.get(text)
+    if (imported) return isNitro(text) && NITRO_HANDLER.test(imported.name)
+    // Nitro can supply the name where the file neither imports nor declares it.
+    return /^define/.test(text) && NITRO_HANDLER.test(text) && !own.has(text)
+  }
+  const visit = (node) =>
+    (ts.isCallExpression(node) && makesHandler(node.expression)) ||
+    ts.forEachChild(node, visit) ||
+    false
+  return visit(file)
+}
+
 const explain = (names) => (finding) => {
   const { rule, at, path, line } = finding
   const { problem, fix } =
-    rule === PAGE ? aboutPage(finding) : aboutEdge(finding, names)
+    rule === PAGE
+      ? aboutPage(finding)
+      : finding.isEntry
+        ? ABOUT_ENTRY
+        : aboutEdge(finding, names)
   const section = rule === TEST_ENDPOINT ? '11.1' : '8.1'
   return `${path}:${line} ${problem.replace('RULE', `(${rule}, §${section})`)}. ${fix}, add { "rule": "${rule}", "at": "${at}", "reason": "…" } to "exempt" in ${BASELINE}.`
 }
 
 const because = (why) => (why ? `: ${why}` : '')
+
+const ABOUT_ENTRY = {
+  problem:
+    'can answer requests by itself, and the census does not read this file RULE',
+  fix: 'Move what it answers to a route with a server block, which the census reads. If it has to stay, read it, and once every request it answers is safe without a guard here',
+}
 
 function aboutPage({ why }) {
   return {

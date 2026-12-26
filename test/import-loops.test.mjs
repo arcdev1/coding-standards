@@ -18,6 +18,14 @@ import {
 } from './support.mjs'
 
 const RULE = 'standards/import-loop'
+const INDIRECT = 'standards/indirect-loop'
+const COMPUTED = 'standards/computed-import'
+const HOME = 'standards/shared-home-import'
+const REPO = 'standards/repo-layer-import'
+const LOGIC = 'standards/slice-logic-import'
+const ADOPTED = Object.fromEntries(
+  [RULE, INDIRECT, COMPUTED, HOME, REPO, LOGIC].map((rule) => [rule, 0]),
+)
 const source = makeSource()
 
 /** An app with the loop check alone, synced, and seeded from `files` when told to. */
@@ -29,7 +37,7 @@ function appWith(files, { seed = false, settings = {} } = {}) {
       },
       'eslint.config.js': 'export default []\n',
       'src/db/schema-standard.test.ts': 'export {}\n',
-      'standards-baseline.json': seed ? {} : { adopted: { [RULE]: 0 } },
+      'standards-baseline.json': seed ? {} : { adopted: ADOPTED },
       ...files,
     },
   })
@@ -234,7 +242,7 @@ test('an exempt entry needs a reason', () => {
   const exempt = (reason) =>
     write(app, {
       'standards-baseline.json': {
-        adopted: { [RULE]: 0 },
+        adopted: ADOPTED,
         exempt: ['src/a.ts -> src/b.ts', 'src/b.ts -> src/a.ts'].map((at) => ({
           rule: RULE,
           at,
@@ -642,6 +650,15 @@ test('a root config file that leads to an ignored root script stops the check', 
   )
 })
 
+test('a root that the app names may hold ignored scripts alone', () => {
+  const app = appWith(WORKSPACE, {
+    settings: { packages: ['.', ...WEB_AND_API.packages] },
+  })
+  rmSync(join(app, 'src'), { recursive: true })
+  commitWith(app, '/*.js\n/*.mjs\n/scripts/')
+  assertPasses(app)
+})
+
 test('a root config file may be compiled in place, and have any name', () => {
   const app = workspaceWith({
     tracked: {
@@ -874,3 +891,309 @@ function stub(app, { modules, version = '18.9.1' }) {
     'cli.cjs': `console.log(${JSON.stringify(JSON.stringify({ modules }))})\n`,
   })
 }
+
+// ---- the layers (§4) ----
+
+const ORDER = {
+  'src/order/order.ts': 'export const order = 1\n',
+  'src/order/order-fns.ts': 'export const orderFns = 1\n',
+  'src/order/order-validators.ts': 'export type Order = 1\n',
+}
+
+test('a shared home that imports a slice fails, also for a type', () => {
+  for (const home of ['lib', 'db', 'error'])
+    assertFails(
+      appWith({
+        ...ORDER,
+        [`src/${home}/x.ts`]: `import type { Order } from '#/order/order-validators'\nexport type X = Order\n`,
+      }),
+      `${HOME} (§4): src/${home}/x.ts:1 imports src/order/order-validators.ts (types only)`,
+      '"compositionRoots"',
+    )
+})
+
+test('a shared home may import a shared home, and a test or the wiring any slice', () => {
+  assertPasses(
+    appWith({
+      ...ORDER,
+      'src/db/index.ts': 'export const db = 1\n',
+      'src/lib/id.ts': `import { db } from '#/db/index'\nexport const id = db\n`,
+      'src/lib/id.test.ts': `import { order } from '#/order/order'\norder\n`,
+      'src/lib/__tests__/id.ts': `import { order } from '#/order/order'\norder\n`,
+      'src/routes/index.tsx': `import { order } from '#/order/order'\nexport const r = order\n`,
+      'src/start.ts': `import { order } from '#/order/order'\nexport const s = order\n`,
+      'src/lib/tree.gen.ts': `import { order } from '#/order/order'\nexport const t = order\n`,
+    }),
+  )
+})
+
+const WIRED = {
+  ...ORDER,
+  'src/lib/auth.ts': `import { order } from '#/order/order'\nexport const auth = order\n`,
+  'src/lib/late.ts': `import { order } from '#/order/order'\nexport const late = order\n`,
+}
+
+test('a composition root may import slices, and no other file of its home', () => {
+  const out = assertFails(
+    appWith(WIRED, { settings: { compositionRoots: ['src/lib/auth.ts'] } }),
+    `${HOME} (§4): src/lib/late.ts:1`,
+  )
+  assert.ok(!out.includes('src/lib/auth.ts:1'), out)
+})
+
+test('a composition root is still held to the other two rules', () => {
+  assertFails(
+    appWith(
+      {
+        'src/components/card.tsx': 'export const card = 1\n',
+        'src/order/order.ts': `import { card } from '#/components/card'\nexport const o = card\n`,
+      },
+      { settings: { compositionRoots: ['src/order/order.ts'] } },
+    ),
+    `${LOGIC} (§4): src/order/order.ts:1`,
+  )
+})
+
+test('a shared home that the app names, as a folder or one file, is held to the rule', () => {
+  const files = {
+    ...ORDER,
+    'src/i18n/locale.ts': 'export const locale = 1\n',
+    'src/lib/date.ts': `import { locale } from '#/i18n/locale'\nexport const d = locale\n`,
+  }
+  assertFails(appWith(files), `${HOME} (§4): src/lib/date.ts:1`)
+  for (const home of ['src/i18n', 'src/i18n/locale.ts']) {
+    const settings = { sharedHomes: [home] }
+    assertPasses(appWith(files, { settings }))
+    assertFails(
+      appWith(
+        {
+          ...files,
+          'src/i18n/locale.ts': `import { order } from '#/order/order'\nexport const locale = order\n`,
+        },
+        { settings },
+      ),
+      `${HOME} (§4): src/i18n/locale.ts:1`,
+    )
+  }
+})
+
+test('a setting that names nothing real is refused', () => {
+  for (const [settings, text] of [
+    [{ sharedHomes: 'src/i18n' }, '"sharedHomes" is a list of paths'],
+    [{ sharedHomes: ['src/gone'] }, '"sharedHomes" names "src/gone"'],
+    [{ sharedHomes: ['src'] }, '"sharedHomes" names "src"'],
+    [{ sharedHomes: ['src/order/deep'] }, '"sharedHomes" names'],
+    [{ compositionRoots: ['src/order'] }, '"compositionRoots" names'],
+    [{ compositionRoots: [3] }, '"compositionRoots" names 3'],
+  ]) {
+    const app = appWith({ ...ORDER, 'src/order/deep/a.ts': 'export {}\n' })
+    write(app, {
+      '.standards.json': { checks: only({ 'import-loops': settings }) },
+    })
+    runner(app, ['--source', source])
+    assertFails(app, text)
+  }
+})
+
+test('data access that imports the edge or the interface fails', () => {
+  for (const [path, to] of [
+    ['order/order-fns.ts', '#/order/order-fns'],
+    ['order/order-queries.ts', '#/order/order-queries'],
+    ['auth/auth-middleware.ts', '#/auth/auth-middleware'],
+    ['components/card.tsx', '#/components/card'],
+    ['routes/index.tsx', '#/routes/index'],
+    ['hooks/use-x.ts', '#/hooks/use-x'],
+  ])
+    assertFails(
+      appWith({
+        [`src/${path}`]: 'export const x = 1\n',
+        'src/order/order-repo.ts': `import { x } from '${to}'\nexport const r = x\n`,
+      }),
+      `${REPO} (§4): src/order/order-repo.ts:1 imports src/${path}`,
+    )
+})
+
+test('the logic of a slice that imports the interface fails', () => {
+  for (const [path, to] of [
+    ['components/card.tsx', '#/components/card'],
+    ['routes/index.tsx', '#/routes/index'],
+    ['order/use-order.ts', './use-order'],
+  ])
+    assertFails(
+      appWith({
+        [`src/${path}`]: 'export const x = 1\n',
+        'src/order/order.ts': `import { x } from '${to}'\nexport const r = x\n`,
+      }),
+      `${LOGIC} (§4): src/order/order.ts:1 imports src/${path}`,
+    )
+})
+
+test('the interface files of a slice, and its data access, are no logic file', () => {
+  assertPasses(
+    appWith({
+      'src/db/index.ts': 'export const db = 1\n',
+      'src/components/card.tsx': 'export const card = 1\n',
+      'src/order/order-repo.ts': `import { db } from '#/db/index'\nexport const r = db\n`,
+      'src/order/order.ts': `import { r } from './order-repo'\nexport const o = r\n`,
+      'src/order/order-page.tsx': `import { card } from '#/components/card'\nexport const p = card\n`,
+      'src/order/use-order.ts': `import { card } from '#/components/card'\nexport const u = card\n`,
+      'src/order/order-queries.ts': `import { card } from '#/components/card'\nexport const q = card\n`,
+    }),
+  )
+})
+
+// ---- imports that dependency-cruiser does not report ----
+
+const back = (call) => ({
+  'src/a.ts': `export const all = ${call}\n`,
+  'src/parts/b.ts': `import { all } from '../a'\nexport const b = all\n`,
+})
+
+test('a loop through a glob or a computed import fails under its own ID', () => {
+  for (const call of [
+    "import.meta.glob('./parts/*.ts')",
+    "import.meta.glob('/src/parts/*.ts', { eager: true })",
+    "import.meta.glob(['#/parts/*.{ts,tsx}', '!./parts/c.ts'])",
+    '(name: string) => import(`./parts/${name}.ts`)',
+  ]) {
+    const out = assertFails(appWith(back(call)), `${INDIRECT} (§4): a loop of`)
+    assert.ok(!out.includes(`${RULE} (`), out)
+  }
+})
+
+test('a glob that loads none of its importers passes', () => {
+  for (const call of [
+    "import.meta.glob(['./parts/*.ts', '!./parts/b.ts'])",
+    "import.meta.glob('./parts/*.ts', { query: '?raw', import: 'default' })",
+    "import.meta.glob('./parts/*.ts', { as: 'url' })",
+    "import.meta.glob('./notes/*.md')",
+    "Object.keys(import.meta.glob('./parts/*.ts'))",
+    '() => import(`./other`)',
+  ])
+    assertPasses(
+      appWith({ ...back(call), 'src/other.ts': 'export const o = 1\n' }),
+    )
+})
+
+test('an import whose path nothing can follow is a finding, once for each', () => {
+  for (const [call, written] of [
+    ['(n: string) => import(n)', 'n'],
+    ['(n: string) => import(`${n}`)', '`${n}`'],
+    ['(n: string) => import(`./gone/${n}.ts`)', '`./gone/${n}.ts`'],
+    ['import.meta.glob([`./${x}/*.ts`])', '[`./${x}/*.ts`]'],
+  ])
+    assertFails(
+      appWith({ 'src/a.ts': `const x = 1\nexport const all = ${call}\n` }),
+      `${COMPUTED} (§4): src/a.ts:2 imports ${written}`,
+    )
+  const app = appWith(
+    { 'src/a.ts': 'export const f = (n: string) => import(n)\n' },
+    { seed: true },
+  )
+  assertPasses(app)
+  write(app, {
+    'src/a.ts':
+      'export const f = (n: string) => import(n)\nexport const g = (m: string) => import(m)\n',
+  })
+  const out = assertFails(app, 'src/a.ts:2 imports m')
+  assert.ok(!out.includes('imports n,'), out)
+})
+
+test('a computed import in a test, a script or a comment is allowed', () => {
+  const call = 'export const f = (n: string) => import(n)\n'
+  assertPasses(
+    appWith({
+      'src/a.test.ts': call,
+      'src/test/load.ts': call,
+      'scripts/run.mjs': 'const n = "x"\nexport const f = () => import(n)\n',
+      'src/b.ts': "// import(n)\nexport const b = 'import(n)'\n",
+    }),
+  )
+})
+
+test('a loop in a folder under src with the name of a build is seen', () => {
+  for (const name of ['build', 'dist', 'coverage', '.hidden']) {
+    const loop = {
+      [`src/order/${name}/a.ts`]: `import { b } from './b'\nexport const a = b\n`,
+      [`src/order/${name}/b.ts`]: `import { a } from './a'\nexport const b = a\n`,
+    }
+    assertFails(appWith(loop), `${INDIRECT} (§4): a loop of 2 files`)
+  }
+})
+
+test('a loop that the first releases see keeps its ID beside an indirect one', () => {
+  const app = appWith({
+    'src/a.ts': `import { b } from './b'\nexport const a = [b, import.meta.glob('./parts/*.ts')]\n`,
+    'src/b.ts': `import { a } from './a'\nexport const b = a\n`,
+    'src/parts/c.ts': `import { a } from '../a'\nexport const c = a\n`,
+  })
+  runner(app, ['--baseline'])
+  write(app, { 'standards-baseline.json': { adopted: ADOPTED } })
+  const out = assertFails(app, `${RULE} (§4)`, `${INDIRECT} (§4)`)
+  assert.equal(out.split(`${RULE} (§4)`).length, 2, out)
+})
+
+test('a loop among ignored files that only a glob reaches is an indirect one', () => {
+  const app = appWith({
+    'src/a.ts': `export const all = import.meta.glob('./g/*.ts')\n`,
+    'src/g/b.ts': `import { c } from './c'\nexport const b = c\n`,
+    'src/g/c.ts': `import { b } from './b'\nexport const c = b\n`,
+  })
+  commitWith(app, '/src/g/')
+  const out = assertFails(app, `${INDIRECT} (§4): a loop of 2 files`)
+  assert.ok(!out.includes(`${RULE} (`), out)
+})
+
+// ---- an ignored build beside its source ----
+
+function built(files, ignored = '*.js\n!eslint.config.js') {
+  const app = appWith(files)
+  commitWith(app, ignored)
+  return app
+}
+
+test('an ignored build beside its source does not hide a loop', () => {
+  for (const [written, sourceFile, build] of [
+    ['./b', 'b.ts', 'b.js'],
+    ['./b.js', 'b.ts', 'b.js'],
+    ['./b', 'b.tsx', 'b.js'],
+    ['./b', 'b.tsx', 'b.jsx'],
+    ['./b', 'b.ts', 'b.mjs'],
+    ['./b.mjs', 'b.mts', 'b.mjs'],
+  ])
+    assertFails(
+      built(
+        {
+          'src/a.ts': `import { b } from '${written}'\nexport const a = b\n`,
+          [`src/${sourceFile}`]: `import { a } from './a'\nexport const b = a\n`,
+          [`src/${build}`]: 'export const b = 1\n',
+        },
+        'src/*.js\nsrc/*.jsx\nsrc/*.mjs',
+      ),
+      `${RULE} (§4): a loop of 2 files`,
+    )
+})
+
+test('an ignored script that is no build of the file beside it stays apart', () => {
+  assertPasses(
+    built(
+      {
+        'src/a.ts': `import { b } from './b.mjs'\nimport u from './c.js?url'\nexport const a = [b, u]\n`,
+        'src/b.ts': `import { a } from './a'\nexport const b = a\n`,
+        'src/b.mjs': 'export const b = 1\n',
+        'src/c.ts': `import { a } from './a'\nexport const c = a\n`,
+        'src/c.js': 'export const c = 1\n',
+      },
+      'src/*.js\nsrc/*.mjs',
+    ),
+  )
+})
+
+test('a tracked script beside a type file is the file that runs', () => {
+  const files = {
+    'src/a.ts': `import { b } from './b.js'\nexport const a = b\n`,
+    'src/b.ts': `import { a } from './a'\nexport const b = a\n`,
+    'src/b.js': 'export const b = 1\n',
+  }
+  assertPasses(built(files, '/other/'))
+})

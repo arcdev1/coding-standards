@@ -164,6 +164,11 @@ const nearest = (app, name) =>
     .map((dir) => join(dir, name))
     .find((path) => existsSync(path))
 
+// What a test run or a build leaves behind, also when git does not ignore it. Under
+// src/ such a name is the app's own.
+const LEFTOVER =
+  /^(?!src\/|.*\/src\/)(.*\/|)(playwright-report|test-results|blob-report|storybook-static|(dist|coverage)-[^/]*)\//
+
 /**
  * The app's own files, without what git ignores, a dot folder, a public asset or the
  * vendored checks.
@@ -173,9 +178,8 @@ function appFiles(app) {
     !path
       .split('/')
       .some((part) => part.startsWith('.') || part === 'node_modules') &&
-    !/^(standards|public|dist|build|coverage|playwright-report|test-results)\//.test(
-      path,
-    )
+    !/^(standards|public|dist|build|coverage)\//.test(path) &&
+    !LEFTOVER.test(path)
   if (foldersUp(app).some((dir) => existsSync(join(dir, '.git')))) {
     const listed = execFileSync(
       'git',

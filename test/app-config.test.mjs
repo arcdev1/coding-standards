@@ -1,23 +1,17 @@
 // app-config: what each rule accepts and what it refuses, on small apps.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import {
-  chmodSync,
-  cpSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-} from 'node:fs'
+import { chmodSync, cpSync, mkdirSync, rmSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { run } from '../checks/app-config/index.mjs'
 import {
   ROOT,
-  commitAll,
+  leftovers,
   makeApp,
   makeSource,
+  only,
   readJson,
   runner,
   tempDir,
@@ -445,6 +439,22 @@ test('file-name and file-suffix', async () => {
   })
 })
 
+test('what a test run or a build leaves behind is not read', async () => {
+  const files = leftovers({
+    'TraceView.server.js': '',
+    'order.feature': '@skip\nFeature: Order\n  Scenario: Pay\n',
+  })
+  await accepts(files)
+  // Nor in a repository that does not ignore it.
+  const app = appWith(files)
+  execFileSync('git', ['init', '-q', app])
+  assert.deepEqual((await run({ app })).findings, [])
+  await refuses(
+    { 'src/test-results/OrderForm.tsx': '' },
+    'file-name src/test-results/OrderForm.tsx',
+  )
+})
+
 test('csrf', async () => {
   const start = "import { createStart } from '@tanstack/react-start'\n"
   const fns = `import { createServerFn } from '@tanstack/react-start'
@@ -752,23 +762,24 @@ test('each message names the file, the fix and the section', async () => {
 
 test('standards:check runs it from where the sync puts it', () => {
   const source = makeSource()
-  commitProfile(source)
   const { 'DESIGN.md': missing, ...rest } = CONFORMING
   assert.ok(missing)
   const app = makeApp({
     files: {
       ...rest,
+      // import-loops runs in every app, so each import leads somewhere.
+      'src/components/boundaries.tsx':
+        'export const Failed = () => null\nexport const Missing = () => null\n',
+      'node_modules/@tanstack/react-router/package.json': {},
+      'node_modules/@playwright/test/package.json': {},
       '.standards.json': {
-        checks: {
-          'postgres-schema': { off: 'none' },
-          'tanstack-lint': { off: 'none' },
-          'import-loops': { off: 'none' },
-        },
+        checks: only({ 'app-config': {} }),
       },
     },
   })
   assert.equal(runner(app, ['--source', source]).code, 0)
-  assert.equal(runner(app, ['--baseline']).code, 0)
+  const seeded = runner(app, ['--baseline'])
+  assert.equal(seeded.code, 0, seeded.out)
   assert.deepEqual(readJson(app, 'standards-baseline.json').seeded, {
     'standards/design-file': { 'DESIGN.md': 1 },
   })
@@ -778,12 +789,3 @@ test('standards:check runs it from where the sync puts it', () => {
   assert.equal(code, 1)
   assert.match(out, /standards\/tool-versions: \.nvmrc is missing or empty/)
 })
-
-/** Names the check in the profile of a source, as the release does. */
-function commitProfile(source) {
-  const file = 'standard/profiles/tanstack-start.md'
-  const text = readFileSync(join(source, file), 'utf8')
-  if (/^checks:.*\bapp-config\b/m.test(text)) return
-  write(source, { [file]: text.replace(/^checks: /m, 'checks: app-config, ') })
-  commitAll(source)
-}

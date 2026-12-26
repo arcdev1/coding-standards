@@ -17,7 +17,14 @@ import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
 import { run } from '../checks/migrations/index.mjs'
-import { ROOT, commitAll, readJson, tempDir, write } from './support.mjs'
+import {
+  ROOT,
+  commitAll,
+  leftovers,
+  readJson,
+  tempDir,
+  write,
+} from './support.mjs'
 
 const git = (dir, ...args) =>
   execFileSync('git', ['-C', dir, ...args], {
@@ -101,6 +108,20 @@ test('generated and committed migrations pass, and the check writes nothing', ()
   const { repo, app } = makeApp()
   assert.deepEqual(found(app), [])
   assert.equal(git(repo, 'status', '--porcelain'), '')
+})
+
+test('what a test run or a build leaves behind is not read', () => {
+  const { app } = makeApp()
+  write(
+    app,
+    leftovers({
+      '0009_old.sql': 'select 1;\n',
+      'drizzle/0009_old.sql': 'select 1;\n',
+      'drizzle/meta/_journal.json': '{',
+      'schema.ts': schema("old: text('old'),"),
+    }),
+  )
+  assert.deepEqual(found(app), [])
 })
 
 test('an app in a subfolder of its repository is judged the same way', () => {

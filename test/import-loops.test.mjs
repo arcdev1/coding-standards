@@ -1,25 +1,28 @@
 // The import-loop check as an app runs it: through standards:check.
 import assert from 'node:assert/strict'
-import { mkdirSync, rmSync, symlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, rmSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { makeApp, makeSource, readJson, runner, write } from './support.mjs'
+import {
+  leftovers,
+  makeApp,
+  makeSource,
+  only,
+  readJson,
+  runner,
+  write,
+} from './support.mjs'
 
 const RULE = 'standards/import-loop'
 const source = makeSource()
 
 /** An app with the loop check alone, synced, and seeded from `files` when told to. */
 function appWith(files, { seed = false, settings = {} } = {}) {
-  const off = { off: 'not under test' }
   const app = makeApp({
     files: {
       '.standards.json': {
-        checks: {
-          'tanstack-lint': off,
-          'postgres-schema': off,
-          'import-loops': settings,
-        },
+        checks: only({ 'import-loops': settings }),
       },
       'eslint.config.js': 'export default []\n',
       'src/db/schema-standard.test.ts': 'export {}\n',
@@ -374,7 +377,10 @@ test('every package folder is listed, or left out with a reason', () => {
       { packages: ['.', 'apps/web'] },
       'does not name the package apps/api: add it',
     ],
-    [{ packages: ['apps/web', 'apps/api'] }, 'does not name the package .: '],
+    [
+      { packages: ['apps/web', 'apps/api'] },
+      'does not name the root package, and it holds source files',
+    ],
     [
       { packages: [...PACKAGES.packages, 'apps/gone'] },
       'names apps/gone, and there is no such folder',
@@ -388,7 +394,7 @@ test('every package folder is listed, or left out with a reason', () => {
       { packages: ['.', 'apps/web'], leftOut: [{ folders: ['apps/api'] }] },
       'a "leftOut" entry has no reason',
     ],
-    [{ leftOut: [{ folders: ['.'], reason: 'x' }] }, 'lists no folder'],
+    [{ leftOut: [{ folders: ['apps/web'], reason: 'x' }] }, 'lists no folder'],
     [{ packages: [] }, 'lists no folder'],
     [{ package: ['.'] }, '"package" is no setting'],
   ])
@@ -408,6 +414,78 @@ test('every package folder is listed, or left out with a reason', () => {
       },
     ),
   )
+})
+
+test('no setting takes the root package out of the check', () => {
+  const others = { packages: ['apps/web', 'apps/api'] }
+  for (const folder of ['.', './', '', 'apps/..'])
+    assertFails(
+      appWith(WORKSPACE, {
+        settings: { ...others, leftOut: [{ folders: [folder], reason: 'x' }] },
+      }),
+      '"leftOut" names the root package',
+      '--baseline',
+    )
+
+  // Nor does leaving out every package, with or without an empty list.
+  const all = {
+    leftOut: [{ folders: ['apps/web', 'apps/api'], reason: 'later' }],
+  }
+  for (const settings of [all, { ...all, packages: [] }])
+    assertFails(appWith(WORKSPACE, { settings }), '"packages" lists no folder')
+
+  // Nor does a root with no package.json.
+  const bare = appWith(WORKSPACE, { settings: others })
+  rmSync(join(bare, 'package.json'))
+  assertFails(bare, 'does not name the root package')
+})
+
+const LOOP = {
+  'a.js': `import './b.js'\n`,
+  'b.js': `import './a.js'\n`,
+}
+
+test('what a test run or a build leaves behind is not read', () => {
+  assertPasses(
+    appWith({
+      ...CLEAN,
+      ...leftovers(LOOP),
+      'ios/App/App/public/assets/a.js': LOOP['a.js'],
+      'ios/App/App/public/assets/b.js': LOOP['b.js'],
+      'android/app/src/main/assets/public/a.js': LOOP['a.js'],
+      'android/app/src/main/assets/public/b.js': LOOP['b.js'],
+    }),
+  )
+
+  // The app's own code is, also under such a name.
+  for (const folder of ['src/test-results', 'src/coverage-rules', 'reports'])
+    assertFails(
+      appWith({
+        [`${folder}/a.ts`]: `import './b'\n`,
+        [`${folder}/b.ts`]: `import './a'\n`,
+      }),
+      `${folder}/a.ts:1 imports ${folder}/b.ts`,
+    )
+})
+
+test('a report in a workspace is no source of its root', () => {
+  const app = appWith(
+    { ...WORKSPACE, ...leftovers({ ...LOOP, 'package.json': {} }) },
+    { settings: { packages: ['apps/web', 'apps/api'] } },
+  )
+  rmSync(join(app, 'src'), { recursive: true })
+  assertPasses(app)
+})
+
+test('a workspace whose root holds no source does not name the root', () => {
+  const app = appWith(WORKSPACE, {
+    settings: { packages: ['apps/web', 'apps/api'] },
+  })
+  assert.ok(existsSync(join(app, 'scripts/standards-sync.mjs')))
+  rmSync(join(app, 'src'), { recursive: true })
+  assertPasses(app)
+  write(app, { 'tools/seed.ts': 'export const seed = 1\n' })
+  assertFails(app, 'does not name the root package')
 })
 
 test('each package is checked for what could not be read', () => {

@@ -3,6 +3,7 @@ name: python-fastapi
 title: Python on FastAPI
 summary: A Python HTTP backend on FastAPI and PostgreSQL (psycopg 3), with pydantic, a Drizzle-owned schema, pytest, ruff, pyright and uv. Usually the server half of an app whose UI is a separate frontend.
 references: postgres, ci, test-harness
+checks: ci-workflows
 ---
 
 <!-- slot: stack -->
@@ -49,6 +50,10 @@ as a wheel.
 
 **import-linter** checks the import rule ([§4](#4-project-structure)). It uses an `independence`
 contract over the slices and a `forbidden` contract from `app.core` to each slice.
+
+**The sync copies one check into `standards/`, beside this file.** `ci-workflows` reads the GitHub and
+Gitea workflow files ([§12.1](#121-continuous-integration-and-deploys)). `standards:check` runs it, and
+it needs Node and the `yaml` package.
 
 | Step        | Command, from the backend root                                                      |
 | ----------- | ----------------------------------------------------------------------------------- |

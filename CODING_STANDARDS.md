@@ -182,12 +182,11 @@ Use this framework primitive for each concern:
   nothing else. Put a component the app writes (a theme toggle) elsewhere in `components/`.
 - **Change a primitive in one of three ways:** wrap it, use its variants and `className`, or
   change the tokens in the entry CSS.
-- **Commit `components.json`.** The generator requires it. Set:
-  - `style: "new-york"`, `tsx: true`, `rsc: false`, `iconLibrary: "lucide"`
-  - `tailwind.cssVariables: true`, and `tailwind.config: ""` (Tailwind v4 has no JS config)
-  - `tailwind.baseColor`: the base that matches the app's token hue (`neutral` for achromatic),
-    even for a hand-tuned palette
-  - aliases on the repo's `#/` path: `components`, `ui`, `utils: "#/lib/utils"`, `lib`, `hooks`
+- **Commit `components.json`.** The generator requires it. It sets the `new-york` style, TSX without
+  RSC, `lucide` icons, CSS variables, an empty `tailwind.config` (Tailwind v4 has no JS config), and
+  every alias on the `#/` path, with `utils` as `#/lib/utils`. `standards/components-json` prints the
+  key to correct. In review, check that `tailwind.baseColor` is the base that matches the app's token
+  hue (`neutral` for achromatic), even for a hand-tuned palette.
 - **Never run a fresh `shadcn init` on an app that already has `components/ui/`.** `init`
   regenerates the base primitives and rewrites the Tailwind entry CSS, which destroys hand-tuned
   tokens and any brand layer. Write `components.json` by hand instead, then use `add` only.
@@ -253,17 +252,28 @@ with another, the step keeps its name and runs the combined command.
 (or set `{ functions: false }` if you enable it), so lint allows the module order in
 [§5](#5-module-organization).
 
-The sync copies three checks into `standards/`, beside this file:
+The sync copies these checks into `standards/`, beside this file:
 
 - **`tanstack-lint`** holds the lint rules this standard needs. They cover forms, the date and
   number wrappers, page waits, suppressions with no reason, `TODO` comments, exports and imports,
-  and the shape of the data-access module.
+  the shape of the data-access module, clock and environment reads in services, lost error causes,
+  mocked databases, session reads, and literal colors.
 - **`postgres-schema`** is a test that reads the migrated database. It checks the rules of
   [§7.1](#71-schema-and-data-modeling), [§7.3](#73-optimistic-locking) and
   [§7.5](#75-round-trips-and-connections).
 - **`import-loops`** reads every import and refuses a loop between files
-  ([§4](#4-project-structure)). `standards:check` runs it, so there is nothing to wire in. It
-  needs the `dependency-cruiser` package.
+  ([§4](#4-project-structure)).
+- **`ci-workflows`** reads the GitHub and Gitea workflow files
+  ([§12.1](#121-continuous-integration-and-deploys)).
+- **`migrations`** compares the Drizzle migrations with their journal, their snapshots, the schema,
+  and the base branch ([§7.4](#74-migrations)).
+- **`permission-census`** finds every server function and route handler, and the guard each one names
+  ([§8.1](#81-permissions-and-navigation)).
+- **`app-config`** reads the configuration files, the package scripts, and the file names. It never runs
+  a config. A value that only a run could tell is stated in `.standards.json` with its reason.
+
+You wire in the first two. `standards:check` runs the others itself. Every app runs `import-loops`.
+An app records its old loops in the baseline and never switches the check off.
 
 Spread the lint rules last in the config, after the app's own blocks:
 
@@ -291,15 +301,9 @@ export default [
 - **In review, check that no field value is in `useState`.** `standards/form-submit` checks only the
   submit path. A server error (a taken email) may be there until the field is next edited.
 
-The five steps are package scripts:
-
-| Script      | Runs                                              |
-| ----------- | ------------------------------------------------- |
-| `check`     | `prettier --check .`                              |
-| `lint`      | `eslint`                                          |
-| `typecheck` | `tsc --noEmit`                                    |
-| `test`      | `vitest`, the unit/integration suite              |
-| `test:e2e`  | `bddgen && playwright test`, the end-to-end suite |
+The five steps are package scripts: `check` runs `prettier --check .`, `lint` runs `eslint`,
+`typecheck` runs `tsc --noEmit`, `test` runs `vitest`, and `test:e2e` runs
+`bddgen && playwright test`.
 
 ---
 
@@ -316,13 +320,11 @@ The five steps are package scripts:
 
 - **A dash (kebab-case) names a module.** The whole name is one concept: `app-error.ts`,
   `auth-client.ts`, `order-repo.ts`.
-- **A dot marks a delimiter a tool or the framework acts on:**
-  - file-based route segments (`posts.$postId.tsx` → `/posts/$postId`)
-  - generated files (`*.gen.ts`)
-  - ecosystem suffixes tools glob (`.test`, `.config`, `.d`)
+- **A dot marks a delimiter a tool or the framework acts on:** a route segment
+  (`posts.$postId.tsx` → `/posts/$postId`), a generated file (`*.gen.ts`), or a suffix a tool globs
+  (`.test`, `.config`, `.d`).
 - **Never mark a layer with a dot** (`*.service.ts`, `*.middleware.ts`). No tool globs those
   suffixes, and inside a file-based routes folder a dot already means a route segment.
-- **To choose:** if a tool globs the suffix, use a dot. Otherwise use a dash.
 
 ---
 
@@ -371,10 +373,9 @@ Slices are under `src/`, one folder each. Inside a slice, the filename suffix na
 | `<slice>-fns.ts`        | The transport edge: server functions over the service ([§6](#6-server--client-boundary))         |
 | `<slice>-queries.ts`    | TanStack Query options over the server functions ([§0](#0-first-principle-idiomatic-stack-first)) |
 
-- **Put no `index.ts` in a slice folder.** Import the specific module instead
-  ([§6](#6-server--client-boundary)). A slice holds server-only modules (`-repo`, the service)
-  beside its one client-safe module (`-validators`). A barrel (an `index.ts` that re-exports them)
-  would pull server code into any client importer.
+- **Put no `index.ts` in a slice folder.** Import the specific module instead. A barrel (an `index.ts`
+  that re-exports the slice's modules) pulls its server-only ones into any client importer
+  ([§6](#6-server--client-boundary)).
 - **Give each aggregate one client-safe module, the `-validators.ts`.** It is what the browser may
   import from the slice. List the client-safe modules in a manifest the boundary test reads, so
   the test enforces the split.
@@ -386,12 +387,9 @@ loops covers files as well as slices, inside one folder and across folders.
 - **What counts:** `import`, `import type`, `import()`, and `export … from`, in tests and scripts
   too. A type-only import in a generated `*.gen.ts` file does not count, because the router's tree
   names the router's type and nobody edits that file.
-- **To fix a loop, start with the import the failure names.** The message lists the loop file by
-  file and names the import that is cheapest to cut. Move the type or the function it brings in to
-  a file that both can import.
-- **An old loop stays in `standards-baseline.json`, import by import.** A new import inside it
-  fails, and so does one that brings another file into it. A file outside the loop may still import
-  a file in it. After you rename a file in an old loop, change its name in the baseline by hand.
+- **An old loop stays in `standards-baseline.json`, import by import.** A file outside the loop may
+  still import a file in it. After you rename a file in an old loop, change its name in the baseline
+  by hand.
 - **In review, look at `import.meta.glob` and at an `import()` whose path is built at run time.**
   The check cannot follow either one.
 
@@ -815,7 +813,10 @@ and ordering then change in one place for people, agents, and CI.
 The schema is in `src/db/`, and Drizzle Kit is the migration tool.
 
 - **`db:generate`** writes the timestamped migration together with its snapshot and journal entry.
-  Commit the generated `.sql` and the `meta/` snapshot.
+  Commit all three. `standards/migration-*` checks that they agree with each other and with the
+  schema.
+- **Never edit or remove a migration that has reached the trunk.** A database that ran it never runs
+  it again. `standards/migration-changed` compares it with the trunk.
 - **`db:migrate`** applies the pending files.
 - **For SQL the schema DSL can't express**, generate an empty, tracked migration with
   `pnpm db:generate --custom`.
@@ -949,7 +950,7 @@ pooler.
   - The one call is a guard function. It returns every fact the guard needs: session, second factor,
     account state, terms owed, role.
   - Read it through `queryClient.query(guardQueryOptions())` with a `staleTime` of a minute to a
-    few. Never use `ensureQueryData`, which is deprecated and returns invalidated data.
+    few. Never use `ensureQueryData`.
   - Keep only an answer that admits the person. The guard removes the query before it redirects.
     Sign-out and a tenant switch remove or invalidate it.
   - Pass the answer down through route context, so no component calls `authClient.useSession()`.
@@ -1059,6 +1060,10 @@ the data-access layer. It owns the rules that neither of them can.
 
 A rule across fields ("an order needs at least one line item") belongs in the service.
 
+`standards/service-clock` and `standards/service-random` fail a direct read of the clock or of
+`Math.random()` in service code. The clock module is `src/context/clock.ts`, or the one the
+`clockModules` setting names.
+
 The shared schema is Zod, with **no `.transform()`**. The one schema then works in both the
 server-function validator and the form's `validators`:
 
@@ -1089,9 +1094,9 @@ shows the change. The menu cannot offer what the server refuses.
 - **Every transport edge names the permission it needs.** A server function, RPC, or
   handler that reads or changes protected data declares its permission in its
   middleware. The middleware refuses the call with `FORBIDDEN` before the handler runs.
-  One test enumerates every edge and fails one that declares no permission. That test
-  lists by name, with the reason, each edge that needs only a signed-in caller (the
-  caller's own sign-in settings) or not even that (a public read). Why: nobody can
+  One check enumerates every edge and fails one that declares no permission. An edge that
+  needs only a signed-in caller (the caller's own sign-in settings), or not even that (a
+  public read), is listed by name with the reason. Why: nobody can
   forget the permission and ship a new edge guarded by sign-in alone.
 - **Use one signed-in shell for every role.** Every signed-in page renders under one
   layout route with one guard and one navigation, whatever the person's role. A role
@@ -1129,10 +1134,10 @@ export function roleAuthorizes(role: string | null, request: Permissions): boole
   (`createMiddleware({ type: 'function' })`). The middleware runs the session middleware, reads the
   caller's role, and throws `AppError('FORBIDDEN')` unless `roleAuthorizes` grants the request. A
   server function lists it alone: `.middleware([requirePermission({ order: ['refund'] })])`.
-- **A Vitest test checks that every server function declares its permission.** It reads every source
-  file declaring `createServerFn`. It fails a server function unless one of these is true:
-  - its `.middleware([...])` names `requirePermission`
-  - the test's list of session-only and public functions names it, by export name, with the reason
+- **The `permission-census` check fails an edge that names no permission.** `guards` in
+  `.standards.json` names the middleware that asks for one. An edge that needs only a sign-in, or
+  nothing, is an `exempt` entry in `standards-baseline.json` with its reason. The check proves that a
+  guard is named. The guard's own test proves that it refuses.
 - **Write the navigation as data.** One module lists the entries (label, route, icon, and
   `requires`, the permission its page needs). `navFor(role)` keeps the entries `roleAuthorizes`
   grants.
@@ -1696,14 +1701,14 @@ describes.
 
 playwright-bdd compiles the feature files into Playwright specs with `bddgen`.
 
-- **Exclude `@pending` at generation**: `defineBddConfig({ tags: 'not @pending', … })`. Keep the
-  default `missingSteps`.
+- **Exclude `@pending` at generation** (`tags: 'not @pending'`), and keep the default `missingSteps`.
 - **Give each Playwright worker its own database and app server.** One shared server with
   `workers: 1` is acceptable only while the full suite takes under five minutes. The mechanics are
   in [`CODING_STANDARDS.tanstack-testing.md`](CODING_STANDARDS.tanstack-testing.md).
 - **Run against a build, never the dev server.** `vite dev` compiles each page on first request,
   which slows the suite on every page.
-- **Set `contextOptions: { reducedMotion: 'reduce' }`** in the Playwright `use` block.
+- **Set `reducedMotion: 'reduce'` in the Playwright `use` block**, under `contextOptions`, or directly
+  in a Playwright version that has the option.
 - **Create a seeded session with the auth library's own sign-in.** Call it from a test-only route
   under `/api/test/`, which returns the cookies the pages would set.
 - **Start waiting for the response before the action:**
@@ -1962,6 +1967,9 @@ warm-up, and fail the run on anything but success. The scheduled run makes the s
 builds and packages a deploy makes and publishes nothing. A broken deploy path then
 shows within a day of the change that broke it, or within a week on a weekly schedule.
 
+- **`ci-workflows` checks what a workflow file can prove:** pinned actions and runners, tool versions
+  read from files, the token's access, secrets, path filters, and the cancelled run. In review, look
+  at what it cannot read: a script the workflow calls, and the pipeline file of any other CI service.
 - **Run CI's database as a PostgreSQL service container** at production's major version. Name it
   inside the test-database family, so the guard in [§11](#11-testing) accepts it.
   - CI migrates it with `db:migrate` before `test` and `test:e2e`.

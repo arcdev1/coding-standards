@@ -33,6 +33,8 @@
 //
 //   { "checks": { "postgres-schema": { "off": "DynamoDB, no PostgreSQL" } } }
 //
+// A check whose check.json says `"required": true` cannot be switched off.
+//
 // Each one is vendored, byte for byte, to <dest>/standards/<name>/. A check of the
 // "run" kind is run by --check itself. For any other kind, the app wires it
 // in with a few lines that --init prints. What the check found on the day the app
@@ -541,6 +543,18 @@ async function fetchCanonical({
       ],
       config: checks,
     })
+    for (const [name, { off }] of Object.entries(checks)) {
+      if (off === undefined) continue
+      const manifest = `${CHECK_DIR}/${name}/${CHECK_MANIFEST}`
+      const check = parseCheck({
+        text: await source.file(manifest, head),
+        name,
+      })
+      if (check.required)
+        throw fatal(
+          `${CONFIG_FILE} switches off ${name}, which every app runs. Delete its "off" and sync again. Then run \`node scripts/standards-sync.mjs --baseline\`, which records what the app already has.`,
+        )
+    }
     const fetchedChecks = await Promise.all(
       wanted.map((name) => fetchCheck({ name, source, head })),
     )
@@ -1237,9 +1251,13 @@ async function runInit({ dest, source }) {
                   ...check.settings.map((s) => `  - ${s}`),
                 ]
               : []),
-            `An app the check cannot apply to switches it off with a reason:`,
-            `  "checks": { "${check.name}": { "off": "<why it cannot apply>" } }`,
-            `and then runs standards:sync again.`,
+            ...(check.required
+              ? []
+              : [
+                  `An app the check cannot apply to switches it off with a reason:`,
+                  `  "checks": { "${check.name}": { "off": "<why it cannot apply>" } }`,
+                  `and then runs standards:sync again.`,
+                ]),
           ]
         : [],
     )

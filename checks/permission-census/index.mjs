@@ -14,6 +14,10 @@ const SIGNED_IN = 'standards/edge-permission'
 const BASELINE = 'standards-baseline.json'
 const SETTINGS = ['guards', 'signedIn', 'testGuards', 'dirs']
 const SOURCE = /(?<!\.d)\.[cm]?[jt]sx?$/
+// What a test run or a build leaves behind, when "dirs" names a folder that holds it.
+// Under src/ such a name is the app's own.
+const LEFTOVER =
+  /^(?!src\/|.*\/src\/)(.*\/|)(playwright-report|test-results|blob-report|storybook-static|dist|(dist|coverage)-[^/]*)\//
 const ROUTE_TREE = /(^|\/)routeTree\.gen\.[jt]s$/
 const TEST = /\.(test|spec)\.[cm]?[jt]sx?$/
 const ROUTES = [
@@ -155,7 +159,8 @@ function sourceFiles(app, dir) {
     } catch (err) {
       throw new Error(`${path} cannot be read (${err.code})`)
     }
-    if (stat.isDirectory()) return sourceFiles(app, path)
+    if (stat.isDirectory())
+      return LEFTOVER.test(`${path}/`) ? [] : sourceFiles(app, path)
     return SOURCE.test(name) && !TEST.test(name) ? [path] : []
   })
 }
@@ -694,7 +699,7 @@ function makeReader({ ts, names, kinds, parse, files, fileOf }) {
   /** Whether a handler starts by refusing every call outside tests. */
   const refusesOutsideTests = ({ node: fn, source }) => {
     if (!ts.isFunctionLike(fn) || !fn.body) return false
-    // `({ request }) => moveClock(request)` starts where moveClock does.
+    // `({ request }) => shiftNow(request)` starts where shiftNow does.
     const call = returnedBy(fn)
     if (call && ts.isCallExpression(call) && ts.isIdentifier(call.expression)) {
       const target = resolve(call.expression, source)

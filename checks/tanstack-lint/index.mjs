@@ -239,7 +239,7 @@ function isPing(node) {
 
 /**
  * True for a mock that only wraps the real module: every member it replaces calls the
- * original, as `{ ...actual, withTenant: (…a) => { hook(); return actual.withTenant(…a) } }`.
+ * original, as `{ ...actual, withLedger: (…a) => { hook(); return actual.withLedger(…a) } }`.
  */
 function wrapsOriginal(factory, context) {
   if (!factory || !isFunction(factory)) return false
@@ -881,6 +881,21 @@ const SOURCE = 'src/**/*.{ts,tsx}'
 // Written by the shadcn generator.
 const GENERATED_UI = 'src/components/ui/**'
 const NOT_OURS = [
+  // What a test run or a build leaves behind. Under src/ such a name is the app's own.
+  ...[
+    'dist',
+    'dist-*',
+    'build',
+    'coverage',
+    'coverage-*',
+    'playwright-report',
+    'test-results',
+    'blob-report',
+    'storybook-static',
+    '.output',
+    '.features-gen',
+  ].map((folder) => `**/${folder}/**`),
+  '!src/**',
   // Written by the router plugin.
   '**/*.gen.ts',
   // Vendored agent skills.

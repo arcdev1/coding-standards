@@ -76,6 +76,36 @@ export function makeSource() {
   return dir
 }
 
+/** The checks a profile names, from its front matter. */
+export function profileChecks(profile) {
+  const file = join(ROOT, 'standard/profiles', `${profile}.md`)
+  const [, names = ''] =
+    readFileSync(file, 'utf8').match(/^checks: *(.*)$/m) ?? []
+  return names.split(',').flatMap((name) => name.trim() || [])
+}
+
+/**
+ * The `checks` of an app's .standards.json that uses only these, given with their
+ * settings, and those no app may switch off. The rest of the profile is off, so a
+ * check added to it later breaks no test of another.
+ */
+export function only(settings) {
+  const rest = profileChecks('tanstack-start').filter(
+    (name) =>
+      !(name in settings) &&
+      !readJson(ROOT, `checks/${name}/check.json`).required,
+  )
+  return {
+    ...Object.fromEntries(
+      rest.map((name) => [name, { off: 'not under test' }]),
+    ),
+    ...settings,
+  }
+}
+
+/** The checks an app has to wire in. import-loops runs beside them in every app. */
+export const WIRED = { 'tanstack-lint': {}, 'postgres-schema': {} }
+
 const ESLINT_CONFIG = `import parser from '@typescript-eslint/parser'
 import standards from './standards/tanstack-lint/index.mjs'
 
@@ -97,7 +127,7 @@ test('schema', async () => {
 })
 `
 
-/** An app with the runner, ESLint and every check wired in; `files` override any. */
+/** An app with the runner, ESLint and the WIRED checks; `files` override any. */
 export function makeApp({ eslint = 'eslint10', files = {} } = {}) {
   const dir = tempDir('app')
   const modules = join(dir, 'node_modules')
@@ -109,8 +139,12 @@ export function makeApp({ eslint = 'eslint10', files = {} } = {}) {
   )
   for (const name of ['dependency-cruiser', 'typescript'])
     symlinkSync(join(ROOT, 'node_modules', name), join(modules, name))
+  // A file that imports a check which is off would import a file that is not there.
+  const { checks = {} } = files['.standards.json'] ?? {}
+  const uses = (name) => checks[name]?.off === undefined
   write(dir, {
     'package.json': { name: 'app', type: 'module' },
+    '.standards.json': { checks: only(WIRED) },
     'tsconfig.json': {
       compilerOptions: {
         module: 'ESNext',
@@ -122,8 +156,12 @@ export function makeApp({ eslint = 'eslint10', files = {} } = {}) {
       join(ROOT, 'scripts/standards-sync.mjs'),
       'utf8',
     ),
-    'eslint.config.js': ESLINT_CONFIG,
-    'src/db/schema-standard.test.ts': WIRED_TEST,
+    'eslint.config.js': uses('tanstack-lint')
+      ? ESLINT_CONFIG
+      : 'export default []\n',
+    'src/db/schema-standard.test.ts': uses('postgres-schema')
+      ? WIRED_TEST
+      : 'export {}\n',
     ...files,
   })
   return dir
@@ -165,3 +203,19 @@ export function lint(dir) {
 export function readJson(dir, file) {
   return JSON.parse(readFileSync(join(dir, file), 'utf8'))
 }
+
+/** `files` in each folder that a test run or a build leaves behind. */
+export const leftovers = (files) =>
+  Object.fromEntries(
+    [
+      'playwright-report/trace/assets',
+      'test-results/order',
+      'blob-report',
+      'storybook-static/assets',
+      'dist-ssr/assets',
+      'coverage-e2e',
+      'e2e/playwright-report/trace',
+    ].flatMap((folder) =>
+      Object.entries(files).map(([file, text]) => [`${folder}/${file}`, text]),
+    ),
+  )

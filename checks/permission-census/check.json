@@ -7,7 +7,7 @@
   "settings": [
     "guards (this or signedIn is required): the middleware that asks for a permission, as [\"requirePermission\"]. It counts in a server function's .middleware([...]), in a route's server.middleware, in one method's middleware, or as the call that wraps a route handler.",
     "signedIn: the middleware that asks only for a signed-in caller, as [\"authMiddleware\"]. An edge that names one and no guard is reported under standards/edge-permission.",
-    "testGuards: what keeps a test endpoint closed outside tests, as [\"testSupportEnabled\"]. It counts as middleware, or when the handler's first statement is `if (!testSupportEnabled()) return …`.",
+    "testGuards: what keeps a test endpoint closed outside tests, as [\"testOnlyEnabled\"]. It counts as middleware, or when the handler's first statement is `if (!testOnlyEnabled()) return …`.",
     "dirs: the folders that hold the app's source; [\"src\"] when left out."
   ],
   "rules": [

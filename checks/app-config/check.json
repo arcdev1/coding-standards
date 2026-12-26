@@ -7,7 +7,7 @@
     "kind": "run"
   },
   "settings": [
-    "values: what a config value is when only a run could tell, as [{ \"at\": \"playwright.config.ts#workers\", \"expression\": \"e2eWorkers()\", \"value\": 4, \"reason\": \"parses E2E_WORKERS, 1 to 4\" }]. The check prints the entries it needs.",
+    "values: what a config value is when only a run could tell, as [{ \"at\": \"playwright.config.ts#workers\", \"expression\": \"browserWorkers()\", \"value\": 4, \"reason\": \"counts the cores, at most 4\" }]. The check prints the entries it needs.",
     "suffixes: more file suffixes a tool reads, as [{ \"suffix\": \"stories\", \"reason\": \"Storybook globs *.stories.tsx\" }].",
     "rules: single rules the app turns off, as { \"standards/file-name\": { \"off\": \"why\" } }."
   ],

@@ -35,18 +35,17 @@ for (const vitest of ['vitest4', 'vitest5']) {
 import pg from 'pg'
 export const db = { $client: new pg.Pool(${JSON.stringify({ host, port, user, database })}) }
 `,
-        // Stands in for the package, which this app does not install.
-        'server-only.mjs': 'export {}\n',
-        'vitest.config.ts': `const path = (file) => new URL(file, import.meta.url).pathname
-export default {
-  resolve: {
-    alias: {
-      '#': path('./src'),
-      '@tanstack/react-start/server-only': path('./server-only.mjs'),
-    },
-  },
+        'vitest.config.ts': `export default {
+  resolve: { alias: { '#': new URL('./src', import.meta.url).pathname } },
 }
 `,
+        // Stands in for the package, of which the app uses the marker only.
+        'node_modules/@tanstack/react-start/package.json': {
+          name: '@tanstack/react-start',
+          type: 'module',
+          exports: { './server-only': './server-only.js' },
+        },
+        'node_modules/@tanstack/react-start/server-only.js': 'export {}\n',
       },
     })
     const modules = join(app, 'node_modules')

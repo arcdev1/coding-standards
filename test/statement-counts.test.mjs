@@ -2,7 +2,8 @@
 // that apps build a connection, and the two rules on throwaway apps.
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, symlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, symlinkSync } from 'node:fs'
+import { devNull } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 
@@ -327,6 +328,41 @@ test('what it cannot read stops it, with the reason', () => {
   assert.throws(() => found(bare, [readFn]), /git/)
 })
 
+test('git keeps the settings of a CI container, and not the folder of a hook', () => {
+  const app = makeApp({ 'src/order/order.test.ts': inTest(readFn) })
+  const withEnv = (env, work) => {
+    const old = Object.keys(env).map((name) => [name, process.env[name]])
+    Object.assign(process.env, env)
+    try {
+      return work()
+    } finally {
+      for (const [name, value] of old)
+        if (value === undefined) delete process.env[name]
+        else process.env[name] = value
+    }
+  }
+  // Another user owns the checkout, and no file of settings says that it is safe.
+  const container = {
+    GIT_TEST_ASSUME_DIFFERENT_OWNER: '1',
+    GIT_CONFIG_GLOBAL: devNull,
+    GIT_CONFIG_NOSYSTEM: '1',
+  }
+  withEnv(container, () =>
+    assert.throws(() => found(app, [readFn]), /dubious ownership/),
+  )
+  const safe = {
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: 'safe.directory',
+    GIT_CONFIG_VALUE_0: '*',
+  }
+  withEnv({ ...container, ...safe }, () =>
+    assert.deepEqual(found(app, [readFn]), []),
+  )
+  withEnv({ GIT_DIR: '/nowhere' }, () =>
+    assert.deepEqual(found(app, [readFn]), []),
+  )
+})
+
 // ---- as an app runs it ----
 
 test('adopting it waits for no new test, and a request listed later needs one', () => {
@@ -386,12 +422,23 @@ it('breaks its budget', () => read(2))
       ['drizzle-orm', 'drizzle-orm'],
     ])
       symlinkSync(join(ROOT, 'node_modules', from), join(modules, name))
+    // Its printed report has colors in one shell and none in another.
     const { stdout, stderr } = spawnSync(
       process.execPath,
-      [join(modules, 'vitest/vitest.mjs'), 'run'],
+      [
+        join(modules, 'vitest/vitest.mjs'),
+        ...['run', '--reporter=json', '--outputFile=report.json'],
+      ],
       { cwd: app, encoding: 'utf8' },
     )
-    const out = stdout + stderr
-    assert.match(out, /1 failed \| 1 passed/, out)
-    assert.match(out, /sent 1 statement, and its budget is 2/)
+    assert.ok(existsSync(join(app, 'report.json')), stdout + stderr)
+    const [file] = readJson(app, 'report.json').testResults
+    const [keeps, breaks] = file.assertionResults
+    assert.equal(keeps.title, 'keeps its budget')
+    assert.equal(keeps.status, 'passed', keeps.failureMessages[0])
+    assert.equal(breaks.status, 'failed')
+    assert.match(
+      breaks.failureMessages[0],
+      /sent 1 statement, and its budget is 2/,
+    )
   })

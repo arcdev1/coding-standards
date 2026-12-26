@@ -1,7 +1,7 @@
 {
   "name": "migrations",
   "title": "Drizzle migrations match their journal, their snapshots, the schema and the base branch, and nothing pushes a schema past them",
-  "files": ["index.mjs"],
+  "files": ["index.mjs", "git-ignored.mjs"],
   "packages": ["drizzle-kit", "typescript"],
   "wiring": {
     "kind": "run"

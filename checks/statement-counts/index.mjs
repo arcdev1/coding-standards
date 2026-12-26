@@ -14,6 +14,8 @@ import { join } from 'node:path'
 
 import ts from 'typescript'
 
+import { gitEnv } from './git-ignored.mjs'
+
 const LIST = 'standards/statement-requests'
 const TEST = 'standards/statement-count-test'
 const COUNTER = 'assertStatementCount'
@@ -103,16 +105,12 @@ function countedRequests(app) {
 
 /** The test files that name the counter, new ones too, without those git ignores. */
 function filesThatCount(app) {
-  // A git hook sets variables that name another folder or index.
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')),
-  )
   const args = ['grep', '--untracked', '-lzIF', COUNTER]
   const tests = ['test', 'spec'].map((kind) => `*.${kind}.*`)
   try {
     return execFileSync('git', [...args, '--', ...tests], {
       cwd: app,
-      env,
+      env: gitEnv(),
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     })

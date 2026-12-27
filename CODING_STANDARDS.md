@@ -1573,9 +1573,10 @@ The mechanics of both checks are in
   - **Let a test hold a queue.** Code that queues or batches has a way to hold and
     release its work. A test of ordering or of a bound holds the queue until every
     request is in it. It never relies on concurrent requests arriving together.
-  - **Run the throttled test run once,** where the repository has one. The author of a
-    change to a test of a limit, a timeout, a queue, or a clock runs it before the first
-    push, with as many workers as CI. A gate over several changes does not repeat it.
+  - **Do not add a slowed-down test run,** one that holds back the processor or the
+    workers to imitate a slower machine, and remove one that exists. CI and the
+    development sandboxes are modest machines, so the normal run already shows a test
+    that depends on speed. Fix such a test by the rules above.
 - **No test depends on the order tests run in.** Each test builds the state it reads, or
   a `beforeEach` resets what tests change. A `beforeAll` holds only state that no test
   changes. The unit and integration runner shuffles test order on every run and prints
@@ -1974,10 +1975,11 @@ reorders a CI job, or touches a label, an area, a shard, or a cache.
   - Batch related changes into one pull request, since every merge bills a push run and
     a full run. A note about a change (a handoff, an ADR amendment, a roadmap line) goes
     in the pull request it describes, never in a follow-up of its own.
-- **Test thoroughly before the push, and keep CI light and independent.** The local gate
-  is the thorough run, because a developer machine is usually faster and answers sooner.
-  CI proves the change on a clean machine that no contributor, human or agent, can skip
-  or vouch for. A quick check that runs in both places is therefore intended.
+- **Test before the push, and keep CI light and independent.** The local gate runs the
+  per-commit gate steps and the scenarios that the change touches. A fault found there
+  costs no CI run, so this holds on a machine no faster than CI. CI proves the change on a
+  clean machine that no contributor, human or agent, can skip or vouch for. A quick check
+  that runs in both places is therefore intended.
   - Match the local gate to CI in what changes a result: the runtime version, where the
     database runs, and which environment variables are set. When CI finds a fault the
     local gate could not show, close that difference too.

@@ -13,6 +13,22 @@ app records what it already has with `--baseline`, so none of its existing code 
 code is held to the check. `standards:check` still fails between the sync and that first
 `--baseline`, so both go in one pull request.
 
+## 6.0.0 — 2026-12-27
+
+A slowed-down test run is no longer allowed. It took 60% and 71% of the two gates measured for
+4.10.0, and found nothing the normal run had not shown. CI and the development sandboxes are modest
+machines, so the normal run already shows a test that depends on speed. This is MAJOR, because a
+repository that has such a run now breaks a rule.
+
+- Core §11: do not add a slowed-down test run, one that holds back the processor or the workers to
+  imitate a slower machine, and remove one that exists. It replaces the rule to run the throttled
+  test run once. The rule that no test depends on how fast the machine is stays, and so does the
+  worker cap.
+
+To adopt, delete the script of the slowed-down run, its config, and the instructions that call for
+it. Where CI or a gate script ran it, `standards-approval` can print the removal for the owner to
+approve.
+
 ## 5.2.0 — 2026-12-26
 
 `standards:check` now sees the ways round it that 5.1 left open, and checks more of the standard.

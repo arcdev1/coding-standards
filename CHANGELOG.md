@@ -24,6 +24,9 @@ repository that has such a run now breaks a rule.
   imitate a slower machine, and remove one that exists. It replaces the rule to run the throttled
   test run once. The rule that no test depends on how fast the machine is stays, and so does the
   worker cap.
+- Core §12.1: the local gate runs the per-commit gate steps and the scenarios that the change
+  touches, because a fault found there costs no CI run. It is no longer called the thorough run on
+  the ground that a developer machine is usually faster. The rule to match it to CI stays.
 
 To adopt, delete the script of the slowed-down run, its config, and the instructions that call for
 it. Where CI or a gate script ran it, `standards-approval` can print the removal for the owner to

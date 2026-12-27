@@ -1433,10 +1433,11 @@ reorders a CI job, or touches a label, an area, a shard, or a cache.
   - Batch related changes into one pull request, since every merge bills a push run and
     a full run. A note about a change (a handoff, an ADR amendment, a roadmap line) goes
     in the pull request it describes, never in a follow-up of its own.
-- **Test thoroughly before the push, and keep CI light and independent.** The local gate
-  is the thorough run, because a developer machine is usually faster and answers sooner.
-  CI proves the change on a clean machine that no contributor, human or agent, can skip
-  or vouch for. A quick check that runs in both places is therefore intended.
+- **Test before the push, and keep CI light and independent.** The local gate runs the
+  per-commit gate steps and the scenarios that the change touches. A fault found there
+  costs no CI run, so this holds on a machine no faster than CI. CI proves the change on a
+  clean machine that no contributor, human or agent, can skip or vouch for. A quick check
+  that runs in both places is therefore intended.
   - Match the local gate to CI in what changes a result: the runtime version, where the
     database runs, and which environment variables are set. When CI finds a fault the
     local gate could not show, close that difference too.

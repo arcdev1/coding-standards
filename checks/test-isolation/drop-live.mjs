@@ -82,7 +82,7 @@ export function dropLive({ reader }) {
     // The comments go and their lines stay.
     const text = reader
       .text(path)
-      .replace(path.endsWith('.sql') ? /--.*$/gm : /(^|\s)#.*$/gm, '')
+      .replace(path.endsWith('.sql') ? /--.*$/gm : /(^|[^\S\n])#.*$/gm, '')
     if (!DROPS.test(text)) return []
     return [FORCED, DROPDB, TERMINATES].flatMap((pattern) => {
       const match = text.match(pattern)

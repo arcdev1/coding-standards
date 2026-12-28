@@ -844,6 +844,18 @@ for (const [name, from, to] of [
     )
   })
 
+test('a config file that names all of src/ does not end the proof', async () => {
+  const app = shopWith({
+    ...MANY,
+    'vite.config.ts': `export default { resolve: { alias: { '@': './src' } } }\n`,
+  })
+  const broken = await checkWith(app, "'**/*.gen.*'", "'**'")
+  await assert.rejects(
+    broken.run({ app }),
+    /knip did not judge \d+ of \d+ files/,
+  )
+})
+
 test('a setting that hides too much, or gives no reason, is refused', async () => {
   const entry = (files, reason = 'found by name') => ({
     entry: [{ files, reason }],

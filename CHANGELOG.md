@@ -90,6 +90,9 @@ setting that it does not know.
   `if` of the step, of its job and of the jobs that this one needs.
 - **`other-record`** follows an id inside a nested object behind `.pick()`.
 
+**`standards-sync.mjs` refuses a flag that it does not know,** before it writes anything. Before, such a flag started a
+sync. `--help` prints each flag.
+
 **Also:** the lint rules that look for a name of the app now say which setting holds it, such as `duplicateModule`.
 `drop-live-database` names the right line in a shell script that has comments.
 `standards:init` now names `typescript` for `tanstack-lint` and `drizzle-kit` for `postgres-schema`, which both already

@@ -15,6 +15,7 @@ import {
   sameCommand,
   toolText,
 } from './gate-commands.mjs'
+import { hookChanges } from './hook-changes.mjs'
 import { contentOf, plain } from './text.mjs'
 import { toolConfigChanges } from './tool-configs.mjs'
 
@@ -516,10 +517,12 @@ function settingChanges({ before, after }) {
       if (tightens === 'removed' && added.length === 0) continue
       const text = `${name}: setting ${key}${added.length ? `, added ${added.join(', ')}` : ''}${removed.length ? `, removed ${removed.join(', ')}` : ''}`
       // The check, or this setting of it, came with the release the change adopts. One
-      // that no check describes is no such setting.
+      // that no check describes is no such setting. `"exceptions": ["entry"]` in check.json
+      // names a setting that lets findings through, and the owner sees those all the same.
       const isNew =
         !describes(before.manifests[name], key) &&
-        describes(after.manifests[name], key)
+        describes(after.manifests[name], key) &&
+        !after.manifests[name].exceptions?.includes(key)
       ;(isNew ? notes : lines).push(text)
     }
   }
@@ -823,6 +826,7 @@ export async function compare({
       settingChanges(app),
       await ownFileChanges(app),
       scriptChanges(app),
+      hookChanges(app),
     ]
     // A repository with several apps says which one each line is about.
     const name = folders.length > 1 ? `${folder || './'} ` : ''

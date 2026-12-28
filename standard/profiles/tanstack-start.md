@@ -3,7 +3,7 @@ name: tanstack-start
 title: TanStack Start
 summary: Full-stack React on TanStack Start, with Drizzle over PostgreSQL, Better Auth, shadcn/ui, Vitest and playwright-bdd.
 references: postgres, drizzle, ci, test-harness, tanstack-testing, visual-directions
-checks: tanstack-lint, postgres-schema, import-loops, ci-workflows, migrations, permission-census, app-config, indexed-access, text-entries, bdd-coverage, statement-counts, host-rules, client-canary, agent-files, loosening
+checks: tanstack-lint, postgres-schema, import-loops, dead-code, ci-workflows, migrations, permission-census, app-config, indexed-access, text-entries, bdd-coverage, statement-counts, host-rules, client-canary, agent-files, loosening
 ---
 
 <!-- slot: stack -->
@@ -109,7 +109,12 @@ The sync copies these checks into `standards/`, beside this file: [note]
 
 - **`tanstack-lint`** holds the lint rules this standard needs.
 - **`postgres-schema`** is a test that reads the migrated database.
-- **`import-loops`** reads every import, and refuses a loop between files and an import up the layers.
+- **`import-loops`** reads every import, and refuses a loop between files, an import up the layers,
+  and an import of another slice's repository.
+- **`dead-code`** runs knip, and refuses what nothing uses and what only tests use. It loads the config
+  files of the app's tools, so one that needs a variable gets a value under `env` in `.standards.json`.
+  `entry` there names, with the reason, a file that a tool finds by its name and knip does not know,
+  and the owner approves each one.
 - **`ci-workflows`** reads the GitHub and Gitea workflow files.
 - **`migrations`** compares the Drizzle migrations with their journal, their snapshots, the schema,
   and the base branch, and refuses `drizzle-kit push`.
@@ -134,8 +139,8 @@ The sync copies these checks into `standards/`, beside this file: [note]
 - **`loosening`** lists what a change loosens in these guards, for the owner's approval.
 
 You wire in the first two. `standards:check` runs the others itself. [check: standards:check] Every app runs `import-loops`,
-`agent-files` and `loosening`, and never switches one of them off. An app records its old loops, and
-how far its agent files are over the limit, in the baseline.
+`dead-code`, `agent-files` and `loosening`, and never switches one of them off. An app records its old
+loops, its old unused code, and how far its agent files are over the limit, in the baseline.
 
 Spread the lint rules last in the config, after the app's own blocks: [waiting]
 
@@ -573,7 +578,7 @@ These files hold the checks: [check: accessibility-check; waiting]
 
 | File                                | Holds                                                                     |
 | ----------------------------------- | ------------------------------------------------------------------------- |
-| `src/lib/contrast.ts`               | Color parsing (hex, `oklch`), compositing a translucent color, WCAG ratio |
+| `src/test/contrast.ts`              | Color parsing (hex, `oklch`), compositing a translucent color, WCAG ratio |
 | `src/styles.contrast.test.ts`       | The token pairs, each with what uses it, measured in each theme           |
 | `features/steps/a11y.ts`            | The browser check: page tracking, states, themes, widths, exemptions      |
 | `a11y-exemptions.json`              | `tokens` and `pages`, each entry with a `reason`                          |
@@ -583,6 +588,17 @@ The mechanics of both checks are in
 <!-- /slot -->
 
 <!-- slot: 11 -->
+- **What only tests use is in one of these places:** [check: test-only-export] `src/test/`, `src/test-support/`, a folder
+  named `__tests__`, `__mocks__` or `__fixtures__`, a test file, or `features/`, `e2e/`, `playwright/`
+  or `tests/` beside `src/`. The check counts scripts and config files as production. It leaves types
+  out, because a fake needs the type of what it replaces.
+- **Mark a hook for tests with `@internal` and the reason, in a doc comment right above the export.** [check: test-only-export, loosening]
+  The approval job lists each hook, and only the owner accepts it.
+
+  ```ts
+  /** @internal A test holds the queue until every request is in it. */
+  export function holdQueue() {}
+  ```
 - **Set the worker cap** as Vitest's `maxWorkers` and Playwright's `workers`. [check: vitest-config, playwright-config] How the worker
   databases are migrated once:
   [`CODING_STANDARDS.tanstack-testing.md`](CODING_STANDARDS.tanstack-testing.md).

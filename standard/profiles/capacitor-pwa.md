@@ -3,7 +3,7 @@ name: capacitor-pwa
 title: Offline-first PWA with Capacitor
 summary: The client of an offline-first app: a Vite React SPA on TanStack Router, installable as a PWA, wrapped by Capacitor, with domain data on the device in Dexie and an optional small server API.
 references: ci, test-harness, visual-directions
-checks: import-loops, ci-workflows, migrations, indexed-access, agent-files, loosening
+checks: import-loops, dead-code, ci-workflows, migrations, indexed-access, agent-files, loosening
 ---
 
 <!-- slot: stack -->
@@ -117,6 +117,12 @@ passes scenarios against old code.
 - **`import-loops`** reads every import, and refuses a loop between files
   ([§4](#4-project-structure)). [check: standards:check] A workspace lists its package folders in `.standards.json`. Every app
   runs this check. An app records its old loops in the baseline and never switches the check off.
+- **`dead-code`** runs knip, and refuses what nothing uses
+  ([§2](#2-formatting-lint-and-types-automated)) and what only tests use ([§11](#11-testing)). [check: standards:check] It
+  loads the config files of the app's tools, so one that needs a variable gets a value under `env` in
+  `.standards.json`. `entry` there names, with the reason, a file that a tool finds by its name and
+  knip does not know, and the owner approves each one. An app records its old findings in the baseline
+  and never switches the check off.
 - **`ci-workflows`** reads the GitHub and Gitea workflow files
   ([§12.1](#121-continuous-integration-and-deploys)). [note]
 - **`migrations`** compares the server's Drizzle migrations with their journal, their snapshots, the
@@ -329,6 +335,11 @@ The client has no HTTP edge, so a thrown error ends at the user. [note] It is sh
 <!-- /slot -->
 
 <!-- slot: 11 -->
+- **What only tests use is in one of these places:** [check: test-only-export] `src/test/`, a folder named `__tests__`,
+  `__mocks__` or `__fixtures__`, a test file, or `e2e/`, `features/`, `playwright/` or `tests/` beside
+  `src/`. The check counts scripts and config files as production, and leaves types out.
+- **Mark a hook for tests with `@internal` and the reason, in a doc comment right above the export.** [check: test-only-export, loosening]
+  The approval job lists each hook, and only the owner accepts it.
 - **Run device modules on `fake-indexeddb`**, because the shipping engine on the device is IndexedDB. [waiting]
   - It implements the IndexedDB spec under Node, and Dexie runs its real code over it. A unit test
     then exercises real indexes, transactions, and upgrades. The E2E suite runs the browser's own

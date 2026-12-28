@@ -17,6 +17,11 @@ code is held to the check. `standards:check` still fails between the sync and th
 
 Repairs of the checks that 6.6.0 brought, after a trial on real apps.
 
+**Repaired:**
+
+- **`schema-hand-edited`** compares an app whose index calls an extension's function by its schema, and one with
+  a column of an extension's type, such as `citext`. Both stopped the check.
+
 ## 6.6.0 — 2026-12-28
 
 Fewer false alarms in the check for unused code, and more rules with a check. Old faults stay in the

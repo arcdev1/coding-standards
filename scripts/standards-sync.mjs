@@ -216,8 +216,9 @@ export function partialChecks({ profiles, checks }) {
 
 /**
  * The text of the standard and of each reference as the sync writes them for one app,
- * without their headers: { body, references, profiles }, the last two parsed. filesFor()
- * adds the headers. `profiles` and `locals` are
+ * without their headers: { body, references, profiles }, the last two parsed, and `core`,
+ * the part of the body that no profile fills. filesFor() adds the headers. `profiles` and
+ * `locals` are
  * { text, scope }, `references` are texts, and `checks` are the manifests of the checks
  * that the app has.
  */
@@ -249,9 +250,11 @@ export function textsFor({ core, profiles, locals, references, checks }) {
     // A local profile keeps its labels: the checks they name are the app's own.
     ...own,
   ]
+  const labelledCore = labelled(core, parts)
   return {
+    core: labelledCore,
     body: assemble({
-      core: labelled(core, parts),
+      core: labelledCore,
       profiles: parsedProfiles,
       references: parsedReferences,
     }),
@@ -1300,8 +1303,8 @@ async function lintProblems({ dest, check }) {
 }
 
 /**
- * Runs a check of the "run" kind. Its index.mjs exports `run({ app, settings, owner })`, which
- * returns { findings: [{ rule, at }], explain?(fresh) } and throws when it cannot
+ * Runs a check of the "run" kind. Its index.mjs exports
+ * `run({ app, settings, owner, parseProfile })`, which returns { findings: [{ rule, at }], explain?(fresh) } and throws when it cannot
  * judge the app. `explain` turns the findings the baseline does not allow into messages.
  */
 async function runVendored({ dest, check }) {
@@ -1311,7 +1314,7 @@ async function runVendored({ dest, check }) {
   let result
   try {
     const { run } = await import(pathToFileURL(path).href)
-    result = await run({ app: dest, settings, owner })
+    result = await run({ app: dest, settings, owner, parseProfile })
   } catch (err) {
     throw new Error(`${check.name} could not judge this app: ${err.message}`)
   }

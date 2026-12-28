@@ -554,6 +554,26 @@ test('--check compares the generated header too, and a sync repairs it', () => {
   assert.match(sync(app), /already up to date/)
 })
 
+test('--check prints a change of the checks that a local profile lists', () => {
+  const app = adopted()
+  const git = (...args) => execFileSync('git', ['-C', app, ...args])
+  write(app, { '.gitignore': 'node_modules\n' })
+  commitAll(app)
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+  const { checks } = readJson(app, '.standards.json')
+  write(app, {
+    '.standards.json': { checks, local: 'docs/own.md' },
+    'docs/own.md': '---\nname: own\nchecks: import-loops\n---\n',
+  })
+  sync(app)
+  const { code, out } = runner(app, ['--check'])
+  assert.equal(code, 0, out)
+  assert.match(
+    out,
+    /local profile docs\/own\.md: added\. It covers the whole app, and lists the checks import-loops/,
+  )
+})
+
 test('line endings do not count as a hand edit', () => {
   const text = adopted()
   for (const file of ['CODING_STANDARDS.md', 'CODING_STANDARDS.postgres.md'])

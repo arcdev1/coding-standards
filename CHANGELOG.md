@@ -13,19 +13,35 @@ app records what it already has with `--baseline`, so none of its existing code 
 code is held to the check. `standards:check` still fails between the sync and that first
 `--baseline`, so both go in one pull request.
 
-## 6.3.1 — 2026-12-28
+## 6.4.0 — 2026-12-28
 
-The approval check accepts the labels that the sync writes for an app, and no hand edit of a generated
-header passes any more. No rule and no text of the standard changes.
+The approval check accepts the labels that the sync writes for an app. A change to what a profile covers
+or checks now needs the owner's approval, and no hand edit of a generated header passes any more.
 
 **What an app does:** copy the new `scripts/standards-sync.mjs` into the app, then sync, in one pull
-request. The new check needs the new runner. No code of the app's own has to change.
+request. The new check needs the new runner. No code of the app's own has to change, and an app whose
+profiles do not change gets no new line.
 
 **The owner may have to approve these files once more.** The approval job runs from the app's default
 branch, so the old check still judges the pull request that brings this version. In an app that has
 switched a check off, or has several profiles, it lists `CODING_STANDARDS.md`, and often some of the
 reference files, as different from the release. After that pull request is merged, a correct sync no
 longer puts them on the list.
+
+Rule whose meaning changes:
+
+- Core §12, "Only the owner approves a loosened guard": a change to the checks that a profile lists, or to
+  the folder that it covers, needs the owner too. It decides which rules say `waiting` and are reviewed by
+  hand. Before, such a change could take `waiting` off a label or add it, with a note at most.
+  `loosening` holds this. It gives a line for:
+  - a local profile that lists other checks, covers another folder, or is dropped
+  - a local profile that is added with a `scope` or with checks
+  - a profile of the standard that is added, when that changes a label of the text. One that is dropped
+    or covers another folder had a line before.
+
+  Each line says what changed, such as `it covered "jobs/" and now covers "web/"`. The sentences of a
+  local profile still get a note only. So does a local profile that moves to another file with the same
+  checks and folder, which had a line before.
 
 Fixed:
 

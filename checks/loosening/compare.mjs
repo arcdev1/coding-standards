@@ -78,7 +78,6 @@ function readApp({ tree, folder }) {
     meta,
     config,
     checks: config.checks ?? {},
-    profiles: (config.profiles ?? DEFAULT_PROFILES).map((p) => p.name ?? p),
     adopted: baseline.adopted ?? {},
     seeded: baseline.seeded ?? {},
     exempt: baseline.exempt ?? [],
@@ -232,7 +231,7 @@ function baselineChanges({ before, after, folder, changes, trees }) {
 const asList = (value) =>
   value === undefined || value === null ? [] : [].concat(value)
 
-function configChanges({ before, after, folder, changes, trees }) {
+function configChanges({ before, after }) {
   const lines = []
   const notes = []
   const [was, is] = [before.config, after.config]
@@ -243,26 +242,186 @@ function configChanges({ before, after, folder, changes, trees }) {
     lines.push(
       `owner in .standards.json: was ${show(was.owner)} and is ${show(is.owner)}`,
     )
-  for (const key of ['local', 'references']) {
-    const [old, now] = [was, is].map((config) => asList(config[key]).map(show))
-    for (const entry of old)
-      if (!now.includes(entry))
-        lines.push(`${key} in .standards.json: dropped ${entry}`)
-    for (const entry of now)
-      if (!old.includes(entry))
-        notes.push(`${key} in .standards.json: added ${entry}`)
+  const [old, now] = [was, is].map((config) =>
+    asList(config.references).map(show),
+  )
+  for (const entry of old)
+    if (!now.includes(entry))
+      lines.push(`references in .standards.json: dropped ${entry}`)
+  for (const entry of now)
+    if (!old.includes(entry))
+      notes.push(`references in .standards.json: added ${entry}`)
+  return { lines, notes }
+}
+
+// ---- the profiles: those of the standard, and the app's own ----
+
+/**
+ * What the entries of one profile cover, in words that differ whenever the scopes do: a
+ * folder stands in quotes, so none can read as the whole app.
+ */
+const coverOf = (entries) =>
+  [
+    ...new Set(
+      entries.map(({ scope }) =>
+        scope ? JSON.stringify(scope) : 'the whole app',
+      ),
+    ),
+  ]
+    .sort()
+    .join(' and ')
+
+/** The entries of `list` by the profile that `keyOf` names: a profile may stand there twice. */
+function byProfile(list, keyOf) {
+  const found = new Map()
+  for (const entry of list) {
+    const key = keyOf(entry)
+    found.set(key, [...(found.get(key) ?? []), entry])
   }
-  const entries = ({ profiles }) =>
-    new Map((profiles ?? DEFAULT_PROFILES).map((p) => [p.name ?? p, show(p)]))
-  const old = entries(was)
-  for (const [name, entry] of entries(is))
-    if (old.has(name) && old.get(name) !== entry)
-      lines.push(`profile ${name}: was ${old.get(name)} and is ${entry}`)
-  for (const entry of asList(was.local)) {
-    const path = posix.join(folder, entry.path ?? entry)
-    if (isTouched(changes, path) || trees.after.read(path) === null)
-      notes.push(`${path} changed, and this program does not judge its text`)
+  return found
+}
+
+const listed = (checks) => `the checks ${checks.join(', ')}`
+
+/**
+ * A profile decides where a label says `waiting`: by the checks that it lists, and by the
+ * part of the app that it covers.
+ */
+async function standardProfileChanges({
+  before,
+  after,
+  trees,
+  folder,
+  standard,
+}) {
+  const lines = []
+  const notes = []
+  const [was, is] = [before, after].map(({ config }) =>
+    byProfile(
+      asList(config.profiles ?? DEFAULT_PROFILES).map((entry) =>
+        typeof entry === 'string' ? { name: entry } : entry,
+      ),
+      ({ name }) => name,
+    ),
+  )
+  for (const [name, entries] of was) {
+    if (!is.has(name))
+      lines.push(`profile ${name}: dropped, with its rules and checks`)
+    else if (coverOf(is.get(name)) !== coverOf(entries))
+      lines.push(
+        `profile ${name}: it covered ${coverOf(entries)} and now covers ${coverOf(is.get(name))}`,
+      )
   }
+  const added = [...is.keys()].filter((name) => !was.has(name))
+  if (added.length === 0 || after.meta === null) return { lines, notes }
+  const release = await standard?.(after.meta)
+  for (const name of added) {
+    const start = `profile ${name}: added. It covers ${coverOf(is.get(name))}`
+    const which = 'which labels of the standard that changes'
+    if (release === undefined) {
+      notes.push(`${start}, and only the approval job says ${which}`)
+      continue
+    }
+    const change = release.labelsWith?.({
+      config: after.config,
+      readApp: (path) => trees.after.read(posix.join(folder, path)),
+      name,
+      added,
+    })
+    if (!change) lines.push(`${start}, and nobody can say here ${which}`)
+    else if (change.labels.length > 0) {
+      const { checks, labels } = change
+      const [from, to] = labels[0]
+      const brings =
+        checks.length > 0 ? `brings ${listed(checks)}` : 'brings no checks'
+      const count = `${labels.length} label${labels.length > 1 ? 's' : ''}`
+      lines.push(
+        `${start}, and ${brings}. That changes ${count} of the standard, such as ${from} to ${to}`,
+      )
+    }
+  }
+  return { lines, notes }
+}
+
+/**
+ * The app's own profiles on one side, by their path in the repository. `checks` is null
+ * without `parseProfile`, which a runner from before 6.4 does not give.
+ */
+function ownProfiles({ tree, config, folder, parseProfile }) {
+  const entries = asList(config.local).map((entry) =>
+    typeof entry === 'string' ? { path: entry } : entry,
+  )
+  const profiles = new Map()
+  for (const [path, same] of byProfile(entries, (entry) =>
+    posix.join(folder, entry.path),
+  )) {
+    const text = tree.read(path)
+    const { checks } =
+      text === null ? { checks: [] } : (parseProfile?.({ text }) ?? {})
+    profiles.set(path, {
+      text,
+      cover: coverOf(same),
+      isPart: same.some(({ scope }) => scope),
+      checks: checks ? [...new Set(checks)].sort() : null,
+    })
+  }
+  return profiles
+}
+
+function ownProfileChanges(input) {
+  const { before, after, trees, folder, changes, parseProfile } = input
+  const lines = []
+  const notes = []
+  const [was, is] = [
+    [trees.before, before],
+    [trees.after, after],
+  ].map(([tree, { config }]) =>
+    ownProfiles({ tree, config, folder, parseProfile }),
+  )
+  const left = new Set([...was.keys()].filter((path) => !is.has(path)))
+  /** The path that a profile had before: its own, or the one that it moved from. */
+  const pathBefore = (path) => {
+    if (was.has(path)) return path
+    const from = [...left].find(
+      (old) =>
+        changes.renamed.get(path) === old ||
+        (was.get(old).text !== null &&
+          lf(was.get(old).text) === lf(is.get(path).text)),
+    )
+    left.delete(from)
+    return from
+  }
+  const unread = 'and this program does not judge its text'
+  for (const [path, { text, cover, isPart, checks }] of is) {
+    const name = `local profile ${path}`
+    const from = pathBefore(path)
+    if (from === undefined) {
+      notes.push(`${name}: added, ${unread}`)
+      const lists = checks?.length > 0 ? listed(checks) : 'no checks'
+      if (isPart || checks?.length > 0)
+        lines.push(
+          `${name}: added. It covers ${cover}${checks ? `, and lists ${lists}` : ''}`,
+        )
+      continue
+    }
+    if (from !== path) notes.push(`${name}: it was ${from}, ${unread}`)
+    else if (isTouched(changes, path) || text === null)
+      notes.push(`${path} changed, ${unread}`)
+    const old = was.get(from)
+    if (old.cover !== cover)
+      lines.push(`${name}: it covered ${old.cover} and now covers ${cover}`)
+    if (!checks || !old.checks) continue
+    const more = checks.filter((check) => !old.checks.includes(check))
+    const less = old.checks.filter((check) => !checks.includes(check))
+    const what = [
+      ...(more.length > 0 ? [`now lists ${listed(more)}`] : []),
+      ...(less.length > 0 ? [`no longer lists ${listed(less)}`] : []),
+    ]
+    if (what.length > 0)
+      lines.push(`${name}: for ${cover}, it ${what.join(', and ')}`)
+  }
+  for (const path of left)
+    lines.push(`local profile ${path}: dropped, with its rules and checks`)
   return { lines, notes }
 }
 
@@ -270,9 +429,6 @@ function configChanges({ before, after, folder, changes, trees }) {
 
 function checkChanges({ before, after }) {
   const lines = []
-  for (const name of before.profiles)
-    if (!after.profiles.includes(name))
-      lines.push(`profile ${name}: dropped, with its rules and checks`)
   const isOff = ({ checks }, name) => checks[name]?.off !== undefined
   for (const [name, { off }] of Object.entries(after.checks))
     if (off !== undefined && !isOff(before, name))
@@ -588,9 +744,16 @@ function hostChanges({ before, after, scripts }) {
 
 /**
  * What a change loosens. `before` and `after` are trees, `changes` is what git says of the
- * two, and `standard` reads a release of the coding standard.
+ * two, `standard` reads a release of the coding standard, and `parseProfile` is the
+ * runner's own. This file cannot import the runner, which waits for it in standards:check.
  */
-export async function compare({ before, after, changes, standard }) {
+export async function compare({
+  before,
+  after,
+  changes,
+  standard,
+  parseProfile,
+}) {
   const trees = { before, after }
   const results = []
   const scripts = { before: {}, after: {} }
@@ -601,6 +764,7 @@ export async function compare({ before, after, changes, standard }) {
       folder,
       changes,
       standard,
+      parseProfile,
       before: readApp({ tree: before, folder }),
       after: readApp({ tree: after, folder }),
     }
@@ -608,6 +772,10 @@ export async function compare({ before, after, changes, standard }) {
     Object.assign(scripts.after, app.after.scripts)
     const ofApp = [
       configChanges(app),
+      // An app that had no standard has no profile that changes.
+      ...(app.before.meta === null
+        ? []
+        : [await standardProfileChanges(app), ownProfileChanges(app)]),
       baselineChanges(app),
       checkChanges(app),
       settingChanges(app),

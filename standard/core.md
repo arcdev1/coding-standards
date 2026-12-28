@@ -1333,7 +1333,9 @@ describes.
   building on.
 - **Only the owner approves a loosened guard.** [check: loosening; waiting] A guard is loosened by more allowed
   violations, a check that is off or gone, a new exemption or setting, a changed gate
-  script, or a changed rule of the CI job. Making a guard tighter needs nobody. No agent
+  script, or a changed rule of the CI job. A change to the checks that a profile lists, or
+  to the folder that it covers, needs the owner too: it decides which rules say `waiting`
+  and are reviewed by hand. Making a guard tighter in another way needs nobody. No agent
   ever submits a review with the owner's account. Why: a guard that its own author can
   loosen guards nothing.
 - **A kept deviation blocks the merge when compliant code exists**, unless the owner's

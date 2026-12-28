@@ -184,7 +184,7 @@ async function main() {
   const { checks } = existsSync(config)
     ? JSON.parse(readFileSync(config, 'utf8'))
     : {}
-  const accepted = readSettings(checks?.['ci-workflows'] ?? {})
+  const { accepted } = readSettings(checks?.['ci-workflows'] ?? {})
   const dir = mkdtempSync(join(tmpdir(), 'zizmor-'))
   try {
     const program = await fetchZizmor(dir)

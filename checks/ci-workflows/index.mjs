@@ -45,7 +45,8 @@ import {
   yamlFiles,
 } from './read.mjs'
 
-const WORKFLOW_FOLDERS = ['.github/workflows', '.gitea/workflows']
+const GITEA = '.gitea/workflows'
+const WORKFLOW_FOLDERS = ['.github/workflows', GITEA]
 const BUILT_IN_TOKENS = ['GITHUB_TOKEN', 'GITEA_TOKEN', 'FORGEJO_TOKEN']
 
 /** The workflow files of the repository, without the approval job that the standard ships. */
@@ -66,15 +67,20 @@ export function workflowFiles(app) {
 
 const isText = (value) => typeof value === 'string' && value.trim() !== ''
 
-/** The settings, checked: the findings of zizmor that have to stay, as [{ at, reason }]. */
+const SETTINGS = ['accepted', 'closedForge']
+
+/**
+ * The settings, checked: the findings of zizmor that have to stay, as [{ at, reason }],
+ * and why no cloud can reach the Gitea that runs the workflows, or undefined.
+ */
 export function readSettings(settings) {
   const stop = (message) => {
     throw new Error(`.standards.json, ci-workflows: ${message}`)
   }
-  const unknown = Object.keys(settings).find((key) => key !== 'accepted')
+  const unknown = Object.keys(settings).find((key) => !SETTINGS.includes(key))
   if (unknown !== undefined)
-    stop(`"${unknown}" is not a setting. The only one is accepted`)
-  const { accepted = [] } = settings
+    stop(`"${unknown}" is not a setting. There are ${SETTINGS.join(' and ')}`)
+  const { accepted = [], closedForge } = settings
   if (
     !Array.isArray(accepted) ||
     !accepted.every(
@@ -87,12 +93,18 @@ export function readSettings(settings) {
     stop(
       'each entry of "accepted" has only "at", as zizmor.mjs prints it, and a reason',
     )
-  return accepted
+  if (closedForge !== undefined && !isText(closedForge))
+    stop('"closedForge" is the reason why no cloud can reach this Gitea')
+  return { accepted, closedForge }
 }
 
 export function run({ app, owner, settings = {} }) {
-  readSettings(settings)
+  const { closedForge } = readSettings(settings)
   const { root, files } = workflowFiles(app)
+  if (closedForge && !files.some((file) => file.startsWith(GITEA)))
+    throw new Error(
+      `.standards.json, ci-workflows: "closedForge" is for a Gitea, and no workflow is in ${GITEA}. Delete it`,
+    )
   const workflows = files.map((file) => readWorkflow({ root, file }))
   const actions = localActions({ root, workflows })
   const appFolder = relative(root, app) || '.'
@@ -113,7 +125,14 @@ export function run({ app, owner, settings = {} }) {
       ...timeouts(workflow),
       ...smokeChecks({ workflow, actions, root, app, appFolder }),
       ...readyMark({ workflow, actions, owner }),
-      ...patterns({ workflow, actions, root, app, appFolder }),
+      ...patterns({
+        workflow,
+        actions,
+        root,
+        app,
+        appFolder,
+        canSignIn: !(closedForge && workflow.file.startsWith(GITEA)),
+      }),
     ]),
     ...[...actions.values()]
       .filter(Boolean)

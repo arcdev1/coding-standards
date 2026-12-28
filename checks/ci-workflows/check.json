@@ -18,9 +18,10 @@
   "packages": ["yaml@2.9.1"],
   "wiring": { "kind": "run" },
   "settings": [
-    "accepted: a finding of zizmor that has to stay, as [{ \"at\": \".github/workflows/ci.yml#template-injection build Deploy inputs.target\", \"reason\": \"why\" }]. zizmor.mjs prints the \"at\" of each finding. One entry covers one finding."
+    "accepted: a finding of zizmor that has to stay, as [{ \"at\": \".github/workflows/ci.yml#template-injection build Deploy inputs.target\", \"reason\": \"why\" }]. zizmor.mjs prints the \"at\" of each finding. One entry covers one finding.",
+    "closedForge: why no cloud can reach the Gitea that runs the workflows, such as \"it answers on the office network only\". Its workflows may then sign in with a stored key, as the cloud cannot check a token of that Gitea."
   ],
-  "exceptions": ["accepted"],
+  "exceptions": ["accepted", "closedForge"],
   "rules": [
     { "id": "standards/ci-action-pin", "section": "12.1" },
     { "id": "standards/ci-runner-version", "section": "12.1" },

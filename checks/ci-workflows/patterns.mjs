@@ -34,7 +34,15 @@ export const labelOf = (step) =>
     .trim()
     .split('\n')[0]
 
-export function patterns({ workflow, actions, root, app, appFolder }) {
+/** `canSignIn` is false where no cloud can check a token of the host. */
+export function patterns({
+  workflow,
+  actions,
+  root,
+  app,
+  appFolder,
+  canSignIn,
+}) {
   const { content, events, jobs, finding } = workflow
   const scripts = packageScripts(app)
   const items = stepsWithJob({ workflow, actions })
@@ -86,14 +94,15 @@ export function patterns({ workflow, actions, root, app, appFolder }) {
   )
   const longLived = texts
     .filter(
-      ({ value, path }) => LONG_LIVED.test(path.at(-1)) && STORED.test(value),
+      ({ value, path }) =>
+        canSignIn && LONG_LIVED.test(path.at(-1)) && STORED.test(value),
     )
     .map(({ path }) =>
       report({
         rule: 'ci-long-lived-credential',
         thing: `${path[0] === 'jobs' ? `${path[1]} ` : ''}${path.at(-1)}`,
         path,
-        message: `${path.at(-1)} is a stored key, which works until somebody takes it back. Sign in with a short-lived credential: OpenID Connect, with id-token: write in the job.`,
+        message: `${path.at(-1)} is a stored key, which works until somebody takes it back. Sign in with a short-lived credential: OpenID Connect, with id-token: write in the job.${workflow.file.startsWith('.gitea/') ? ' When no cloud can reach this Gitea to check its tokens, write why under "closedForge" of ci-workflows in .standards.json. The owner approves it.' : ''}`,
       }),
     )
 

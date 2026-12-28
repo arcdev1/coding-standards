@@ -1105,10 +1105,11 @@ the data-access layer. [note] It owns the rules that neither of them can.
     it uses the id.
   - The lint rule reports that account too, because it cannot tell whether the right was
     checked. Check the right, then disable the rule on that line, and give as the reason
-    where the right is checked. That is no deviation, for the code complies
-    ([§5.3](#53-comments)). A comment without a reason is refused.
+    where the right is checked. Only the owner approves such a comment. One without a
+    reason is refused.
   - An input type looks the same with that check and without it. The reviewer finds the
-    check for each account id that an input type holds, and reads each such reason.
+    check for each account id that an input type holds, and looks that each such reason is
+    true.
 - **`input` is what the client sent. `context` is what the server supplies.** [check: owner-from-request; waiting] The
   service validates `input` and never trusts it for identity or scope. Middleware at the
   edge fills `context` with two kinds of thing:

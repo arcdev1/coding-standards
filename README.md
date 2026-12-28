@@ -217,7 +217,8 @@ return listOrders({
 })
 ```
 
-A comment without a reason, one that does not name the rule, and one for a whole file are refused.
+A comment without a reason, one that does not name the rule, and one for a whole file are refused. Only
+the owner approves such a comment. The approval job does not list it yet, so ask the owner before you merge.
 
 **Adopt the checks in one pull request** that holds the sync, the wiring and the
 baseline. `standards:check` fails until all three are in place, so a pull request with

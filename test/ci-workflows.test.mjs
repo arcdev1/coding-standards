@@ -1570,6 +1570,231 @@ accepts('a deploy that no pull request starts, and one that ships nothing', [
   },
 ])
 
+/** A deploy in the job `ship`, which needs `build`. */
+const afterBuild = ({ build = '', ship }) => ({
+  on: BOTH,
+  job: `${build && `if: ${build}\n`}${GOOD.job}`,
+  jobs: `ship:\n  needs: build\n  if: ${JSON.stringify(ship)}\n  ${GOOD.job}\n  timeout-minutes: 5\n  steps:\n${indent(DEPLOY, 4)}`,
+})
+const onlyIf = (condition, before = '') => ({
+  on: BOTH,
+  steps: `${before}${DEPLOY}\n  if: ${JSON.stringify(condition)}`,
+})
+/** A deploy in a job with `env`, whose step has the condition. */
+const withEnv = (env, condition, more = '') => ({
+  ...onlyIf(condition),
+  job: `env: ${JSON.stringify(env)}\n${GOOD.job}`,
+  steps: `${DEPLOY}\n  if: ${JSON.stringify(condition)}${more}`,
+})
+const running = (...lines) => ({
+  on: BOTH,
+  steps: `- name: Smoke check\n  run: |\n${indent(lines.join('\n'), 4)}`,
+})
+const SHIPS = 'pnpm exec wrangler deploy'
+const ON_PUSH = "github.event_name == 'push'"
+const IS_MAIN = "${{ github.ref == 'refs/heads/main' }}"
+const setsEnv = (line) => `- run: '${line} >> "$GITHUB_ENV"'\n`
+
+// Each deploy that no pull request reaches, beside one that it does reach.
+for (const [name, pairs] of Object.entries({
+  'the result of a job that it needs': [
+    [
+      afterBuild({
+        build: ON_PUSH,
+        ship: "always() && needs.build.result == 'success'",
+      }),
+      afterBuild({ ship: "always() && needs.build.result == 'success'" }),
+    ],
+    [
+      afterBuild({
+        build: ON_PUSH,
+        ship: "!cancelled() && needs['build'].result == 'success'",
+      }),
+      afterBuild({
+        build: ON_PUSH,
+        ship: "!cancelled() && needs.build.result != 'failure'",
+      }),
+    ],
+    [
+      afterBuild({
+        build: ON_PUSH,
+        ship: "always() && !contains(needs.*.result, 'skipped')",
+      }),
+      afterBuild({
+        build: ON_PUSH,
+        ship: "always() && !contains(needs.*.result, 'failure')",
+      }),
+    ],
+    [
+      afterBuild({
+        build: ON_PUSH,
+        ship: 'always() && needs.build.outputs.tag',
+      }),
+      afterBuild({ ship: 'always() && needs.build.outputs.tag' }),
+    ],
+    [
+      onlyIf(
+        "steps.made.outcome == 'success'",
+        `- id: made\n  if: ${ON_PUSH}\n  run: ./make\n`,
+      ),
+      onlyIf("steps.made.outcome == 'success'", '- id: made\n  run: ./make\n'),
+    ],
+  ],
+  'a branch that only the host knows': [
+    [
+      onlyIf('github.ref_name == github.event.repository.default_branch'),
+      onlyIf('github.base_ref == github.event.repository.default_branch'),
+    ],
+    [
+      onlyIf('github.ref_name == vars.TRUNK'),
+      onlyIf('github.ref_name != vars.TRUNK'),
+    ],
+    [
+      onlyIf("github.head_ref == '' && vars.ON"),
+      onlyIf("github.head_ref != '' && vars.ON"),
+    ],
+    [
+      onlyIf("github.event_name == 'push' && (vars.EVENT || 'push')"),
+      onlyIf("github.event_name == (vars.EVENT || 'push')"),
+    ],
+  ],
+  'format()': [
+    [
+      onlyIf("github.ref == format('refs/heads/{0}', 'main')"),
+      onlyIf("github.ref != format('refs/heads/{0}', 'main')"),
+    ],
+    [
+      onlyIf(
+        "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)",
+      ),
+      onlyIf("startsWith(github.ref, format('{0}/{1}', 'refs', 'pull'))"),
+    ],
+  ],
+  'a variable of the workflow': [
+    [
+      withEnv({ IS_MAIN }, "env.IS_MAIN == 'true'"),
+      withEnv({ IS_MAIN }, "env.IS_MAIN == 'false'"),
+    ],
+    // The text 'false' is true.
+    [
+      withEnv({ IS_MAIN }, 'env.IS_MAIN == true'),
+      withEnv({ IS_MAIN }, 'env.IS_MAIN'),
+    ],
+    [
+      withEnv(
+        { IS_MAIN },
+        "env.GO == 'yes-true'",
+        '\n  env: { GO: "yes-${{ env.IS_MAIN }}" }',
+      ),
+      withEnv(
+        { IS_MAIN },
+        "env.IS_MAIN == 'true'",
+        "\n  env: { IS_MAIN: 'true' }",
+      ),
+    ],
+    [
+      {
+        ...onlyIf("env.IS_MAIN == 'true'"),
+        top: `${GOOD.top}\nenv: { IS_MAIN: "${IS_MAIN}" }`,
+      },
+      {
+        ...onlyIf("env.ON == 'true'"),
+        top: `${GOOD.top}\nenv: { ON: "\${{ vars.ON }}" }`,
+      },
+    ],
+    [
+      onlyIf(
+        "env.GO == '1'",
+        setsEnv('[ "$GITHUB_REF" = refs/heads/main ] && echo GO=1'),
+      ),
+      onlyIf("env.GO == '1'", setsEnv('[ -f ship.txt ] && echo GO=1')),
+    ],
+  ],
+  'a test in the lines of the step': [
+    [
+      running(
+        'if [ "$GITHUB_REF" = refs/heads/main ]; then',
+        `  ${SHIPS}`,
+        'fi',
+      ),
+      running(
+        'if [ "$GITHUB_REF" = refs/heads/main ]; then',
+        '  ./more',
+        'fi',
+        SHIPS,
+      ),
+    ],
+    [
+      running('[[ "$GITHUB_EVENT_NAME" == push ]] || exit 0', SHIPS),
+      running(SHIPS, '[[ "$GITHUB_EVENT_NAME" == push ]] || exit 0'),
+    ],
+    [
+      running(`[ "\${{ github.ref_name }}" = main ] && ${SHIPS}`),
+      running(`[ -d dist ] && ${SHIPS} --branch "$GITHUB_REF_NAME"`),
+    ],
+    [
+      running(
+        'case "$GITHUB_REF" in',
+        `  refs/heads/main) ${SHIPS} ;;`,
+        'esac',
+      ),
+      running(`${SHIPS} --branch "$GITHUB_REF_NAME"`),
+    ],
+    [
+      running(
+        'BRANCH="${GITHUB_REF#refs/heads/}"',
+        'if [ "$BRANCH" != main ]; then',
+        '  exit 0',
+        'fi',
+        SHIPS,
+      ),
+      running(
+        'BRANCH="${GITHUB_REF#refs/heads/}"',
+        `${SHIPS} --branch "$BRANCH"`,
+      ),
+    ],
+    [
+      {
+        ...running('[ "$REF" = refs/heads/main ] && ./ship.sh'),
+        job: `env: { REF: "\${{ github.ref }}" }\n${GOOD.job}`,
+        files: { 'ship.sh': `${SHIPS}\n` },
+      },
+      {
+        ...running(
+          './ship.sh',
+          '[ "$GITHUB_REF" = refs/heads/main ] && ./more',
+        ),
+        files: { 'ship.sh': `${SHIPS}\n` },
+      },
+    ],
+    [
+      {
+        ...running('./ship.sh'),
+        files: {
+          'ship.sh': `[ "$GITHUB_REF" = refs/heads/main ] || exit 0\n${SHIPS}\n`,
+        },
+      },
+      {
+        ...running('./more.sh', SHIPS),
+        files: {
+          'more.sh': '[ "$GITHUB_REF" = refs/heads/main ] || exit 0\n./more\n',
+        },
+      },
+    ],
+  ],
+}))
+  test(`a deploy that ${name} keeps from a pull request, and one that it does not`, () => {
+    const told = pairs.map((pair) => pair.map(inCi))
+    // The step has its name in one job or the other.
+    const isTold = told.map((pair) =>
+      pair.map((all) => all.join().replace(/ (build|ship) /, ' ')),
+    )
+    assert.deepEqual(
+      isTold,
+      pairs.map(() => ['', 'ci-deploy-on-pull-request Smoke check']),
+    )
+  })
+
 refuses('a setup action without a version', [
   [{ steps: `- uses: actions/setup-go@${SHA}` }, 'ci-setup-version build go'],
   [

@@ -13,7 +13,7 @@ import {
   stepsWithJob,
 } from './gates.mjs'
 import { packageScripts } from './commands.mjs'
-import { pullRequestReach } from './conditions.mjs'
+import { pullRequestReach, unguardedLines } from './conditions.mjs'
 import {
   asList,
   asMap,
@@ -42,14 +42,24 @@ export function patterns({ workflow, actions, root, app, appFolder }) {
     source.finding({ rule, thing, path, message })
   const onPullRequest = 'pull_request' in events
   const linesOf = (item) => linesRunBy({ item, root, appFolder, scripts })
-  const isReached = pullRequestReach({ jobs, items, linesOf })
-  const deploys = (item) =>
+  const isReached = pullRequestReach({
+    ...{ jobs, items, linesOf, env: content.env },
+  })
+  const deploys = (item, lines = linesOf(item)) =>
     DEPLOY_ACTION.test(item.step.uses ?? '') ||
-    linesOf(item).some(({ line }) => isDeploy(line))
+    lines.some(({ line }) => isDeploy(line))
+  /** Without the lines that only run after a test of what started the run. */
+  const unguarded = (item) =>
+    unguardedLines({
+      lines: linesOf(item),
+      envs: [item.step, ...item.callers, item.job, content].map(
+        ({ env }) => env,
+      ),
+    })
 
   const deployOnPullRequest = onPullRequest
     ? items
-        .filter((item) => deploys(item) && isReached(item))
+        .filter((item) => deploys(item, unguarded(item)) && isReached(item))
         .map((item) =>
           report({
             rule: 'ci-deploy-on-pull-request',

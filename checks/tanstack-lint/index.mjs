@@ -114,7 +114,8 @@ function rule(message, find, { takesReason = false } = {}) {
       const excused = takesReason ? linesWithReason(context) : []
       const report = (place, detail) => {
         const at = place.type ? { node: place } : { loc: place }
-        const { line } = (place.loc ?? place).start
+        // A place is a node, a range, or a point.
+        const { line } = (place.loc ?? place).start ?? place
         if (excused.includes(line))
           context.report({ ...at, messageId: 'excused' })
         else found.push({ ...at, message: detail ?? message })

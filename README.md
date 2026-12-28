@@ -200,8 +200,8 @@ name starts with a dot, or, in a workspace, a root config file when the settings
 - **An ignored build is still opened,** so one that `dependency-cruiser` cannot parse stops the check.
 
 **`standards:check` runs the shipped lint rules itself,** with their own config. A comment, a later block
-or an ignored folder in the app hides nothing from it, with one exception below. A rule that needs types stays with the app's
-`lint` script, and `standards:check` fails when something switches it off.
+or an ignored folder in the app hides nothing from it, with one exception below. A rule that needs types
+stays with the app's `lint` script, and `standards:check` fails when something switches it off.
 
 **One rule takes a comment: `owner-from-request`.** It cannot tell whether a caller may pick another
 account. Where the service checked that right, disable the rule on that line, and say where the right is

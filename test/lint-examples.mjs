@@ -1745,6 +1745,46 @@ export function list({ input }) {
 export const place = ({ input }) => insertOrder({ context: { practice: input.practiceId } })
 `,
       ],
+      // The same value under a key that is no owner, and then under one that is.
+      [
+        'src/owner/ue-fns.ts',
+        `export const placeFn = createServerFn({ method: 'POST' }).handler(({ data, context }) => {
+  const who = { id: data.id }
+  return place({ context: { ...context, audit: who, user: who }, input: data })
+})
+`,
+      ],
+      // The client's own `context`.
+      [
+        'src/owner/uf-fns.ts',
+        `export const placeFn = createServerFn({ method: 'POST' })
+  .handler(({ data, context }) => place({ context: data.context, input: data.order }))
+`,
+      ],
+      [
+        'src/owner/ug.ts',
+        `import { insertOrder } from './order-repo'
+export const place = ({ input }) => insertOrder({ context: { owner: input.owners[0] } })
+`,
+      ],
+      [
+        'src/owner/uh.ts',
+        `import { insertOrder } from './order-repo'
+export const place = ({ input }) => insertOrder({ context: { owner: \`user_\${input.ownerId}\` } })
+`,
+      ],
+      [
+        'src/owner/ui-fns.ts',
+        `export const placeFn = createServerFn({ method: 'POST' })
+  .handler(({ data, context }) => place({ context: { ...context, 'user': { id: data.id } }, input: data }))
+`,
+      ],
+      [
+        'src/owner/uj-fns.ts',
+        `export const placeFn = createServerFn({ method: 'POST' })
+  .handler(({ data, context }) => place({ context: { ...context, accountIds: data.ids }, input: data }))
+`,
+      ],
     ],
   },
   'optional-scope': {

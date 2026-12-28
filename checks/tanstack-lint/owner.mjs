@@ -121,7 +121,10 @@ function originOf(expression, context) {
 // ---- owner-from-request ----
 
 /** True for what the client sent: `input`, and `data` in a server function or middleware. */
-function isRequest(node, context) {
+function isRequest(expression, context) {
+  const node = bare(expression)
+  // `input.ids[0]` too, which has no origin.
+  if (node.computed) return isRequest(node.object, context)
   const { fn, keys } = originOf(node, context) ?? {}
   if (keys?.[0] === 'input') return true
   return (
@@ -147,27 +150,33 @@ function valuesOf(name, context) {
     .map(({ writeExpr }) => writeExpr)
 }
 
+// Who is acting, in the `context` of a service, which also has a locale or a page.
+const ACTOR =
+  /(user|owner|account|member|org|organi[sz]ation|tenant|customer|actor|team|workspace|role|permission|scope)s?(_?ids?)?$/i
+
 /**
- * The parts of a value that are read from the request, on either side of a choice, each
- * with the keys that it is under: `{ user: { id: data.id } }` gives data.id, [user, id].
+ * The parts of a value that are read from the request, on either side of a choice. Each
+ * says whether it is under a key that names who is acting, or `undefined` under no key.
  */
-function requestReads(expression, context, names = [], seen = new Set()) {
+function requestReads(expression, context, isActor, seen = {}) {
   const node = bare(expression)
-  if (!node || seen.has(node)) return []
-  seen.add(node)
-  if (isRequest(node, context)) return [{ read: node, names }]
+  const visited = (seen[isActor] ??= new Set())
+  if (!node || visited.has(node)) return []
+  visited.add(node)
+  if (isRequest(node, context)) return [{ read: node, isActor }]
   const parts = {
     ObjectExpression: () => node.properties.map((p) => p.value ?? p.argument),
     ArrayExpression: () => node.elements.map((e) => e?.argument ?? e),
+    TemplateLiteral: () => node.expressions,
     LogicalExpression: () => [node.left, node.right],
     ConditionalExpression: () => [node.consequent, node.alternate],
     Identifier: () => valuesOf(node, context),
   }[node.type]
   return (parts?.() ?? []).flatMap((part) => {
-    const isValue =
-      part?.parent.type === 'Property' && part.parent.value === part
-    const under = isValue ? [...names, part.parent.key.name] : names
-    return requestReads(part, context, under, seen)
+    const { key, value } = part?.parent ?? {}
+    const isUnder =
+      value === part ? isActor || ACTOR.test(key.name ?? key.value) : isActor
+    return requestReads(part, context, isUnder, seen)
   })
 }
 
@@ -182,10 +191,6 @@ function isRepoFunction(callee, context) {
     /-repo(\.[jt]s)?$/.test(definition.parent.source?.value)
   )
 }
-
-// Who is acting, in the `context` of a service, which also has a locale or a page.
-const ACTOR =
-  /(user|owner|account|member|org|organi[sz]ation|tenant|customer|actor|team|workspace|role|permissions?|scope)(_?id)?$/i
 
 /**
  * Each value from the request that goes into the `context` of a call. Whether the caller may
@@ -205,13 +210,13 @@ export function requestOwners({ context, report }) {
         propertyOf(argument, 'input') || nameOfCallee(call) === 'next'
       if (!isRepo && !isService) return
       const { value } = propertyOf(argument, 'context')
-      for (const { read, names } of requestReads(value, context)) {
+      for (const { read, isActor } of requestReads(value, context)) {
         const isOwner =
           isRepo ||
-          names.some((name) => ACTOR.test(name)) ||
-          // `{ ...context, ...data }` lets the request replace who is acting.
-          (names.length === 0 &&
-            originOf(read, context).keys.at(-1) !== 'context')
+          // `{ ...context, ...data }` lets the request replace who is acting. A wrapper's
+          // `input.context` is that of its caller.
+          (isActor ??
+            originOf(read, context)?.keys.join('.') !== 'input.context')
         if (!isOwner || reported.has(read)) continue
         reported.add(read)
         report(read)

@@ -28,8 +28,8 @@ Added:
 
 - `owner-from-request` (core §8): a value from the request goes into the `context` of a call. The request is
   `input`, and `data` in a server function or middleware.
-  - **In the `context` of a repository** it reports every such value, because that `context` holds only the
-    transaction and the scope. **In the `context` of a service** it reports a user, an organization, a role
+  - **In the `context` of a repository** it reports such a value under any key, because that `context` holds
+    only the transaction and the scope. **In the `context` of a service** it reports a user, an organization, a role
     and the like, by the name of the key. A locale or a page passes.
   - **It does not judge whether the caller may pick that owner.** So it also reports an administrator who
     picks an account. Check that right, and disable the rule on that line with the reason:
@@ -37,8 +37,8 @@ Added:
   - **It sees only what goes into `context`.** An app that passes the owner as a plain argument or in `query`
     is not covered, and that part of the rule still waits for a check. Nor does the rule see an owner in an
     item of a list that the client sent, one in a `let` that is taken apart from the input, one that went
-    through a function whose name does not say that it converts, as `normalize` does, or a service that
-    takes only a `context` and no `input`.
+    through a function whose name does not say that it converts, as `normalize` does, one that is put
+    together with `+`, or a service that takes only a `context` and no `input`.
 - **The runner accepts that comment, for this rule only.** `standards:check` refuses a comment that switches
   off any other shipped rule, as before. It also refuses one here that gives no reason, does not name the
   rule, or holds for more than one line. A line with an accepted comment does not count in the baseline.

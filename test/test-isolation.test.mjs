@@ -251,6 +251,17 @@ test('a drop that ends live connections is found', () => {
   })
 })
 
+test('a drop in a shell script is named with its own line, also below comments', () => {
+  const app = tempDir('isolation')
+  execFileSync('git', ['init', '-q', app])
+  write(app, {
+    ...APP,
+    'scripts/drop.sh': '#!/bin/sh\n# one\n\t# two\ndropdb --force "$name"\n',
+  })
+  const { findings, explain } = run({ app, settings: {} })
+  assert.match(explain(findings).join('\n'), /^scripts\/drop\.sh:4: /m)
+})
+
 test('a drop that PostgreSQL can refuse is right, and so is a word about force', () => {
   assert.deepEqual(
     judge({

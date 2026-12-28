@@ -5,17 +5,27 @@
 //
 // zizmor has no npm package, so this fetches the pinned release and compares its hash. That
 // needs the network, so `standards:check` runs only the other half: gates.mjs asks for the step.
-// No comment and no configuration of the app silences a finding: --no-ignores, and our zizmor.yml.
+// No comment and no zizmor.yml of the app silences a finding: --no-ignores, and our zizmor.yml.
+// One that has to stay goes with its reason under "accepted" in .standards.json, where
+// `loosening` shows each new entry to the owner. zizmor's own ways hold no reason that a
+// program can ask for, and name a line, which moves.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { packageScripts } from './commands.mjs'
 import { linesRunBy, stepsWithJob } from './gates.mjs'
-import { workflowFiles } from './index.mjs'
+import { readSettings, workflowFiles } from './index.mjs'
+import { labelOf } from './patterns.mjs'
 import { localActions, readWorkflow, valuesOf } from './read.mjs'
 
 const RELEASE =
@@ -61,10 +71,32 @@ async function fetchZizmor(dir) {
 const USES_LOGIN = /\bgit\s+(-\S+\s+\S+\s+)*(push|fetch|pull|ls-remote)\b/
 
 /**
- * What zizmor found, without what the workflow shows to be right. Returns
- * [{ file, line, audit, say }].
+ * The place of a finding, without a line number: the file, the audit, the job, the step and
+ * the expression. A step without a name goes by its action, without the version, so that
+ * an update of the action leaves the entry valid.
  */
-export function judge({ report, workflows, root, app, isGitea }) {
+function placeOf({ workflow, ident, symbolic }) {
+  const keys = symbolic.route.route.map((part) => Object.values(part)[0])
+  const step = workflow.steps.find(
+    ({ path }) =>
+      keys[0] === 'jobs' && path[1] === keys[1] && path[3] === keys[3],
+  )?.step
+  const where = step
+    ? [keys[1], labelOf({ ...step, uses: step.uses?.split('@')[0] })]
+    : keys.slice(keys[0] === 'jobs' ? 1 : 0)
+  const expression = symbolic.feature_kind?.Subfeature?.fragment?.Raw ?? ''
+  return [`${workflow.file}#${ident}`, ...where, expression]
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/**
+ * What zizmor found, without what the workflow shows to be right and what the owner
+ * accepted. Returns { found: [{ file, line, audit, at, say }], stale }, where `stale` holds
+ * the accepted entries that cover nothing.
+ */
+export function judge({ report, workflows, root, app, isGitea, accepted }) {
   const actions = localActions({ root, workflows })
   const scripts = packageScripts(app)
   const isRight = ({ ident, locations }) => {
@@ -111,27 +143,48 @@ export function judge({ report, workflows, root, app, isGitea }) {
     }
     return false
   }
-  return report
-    .filter((found) => !isRight(found))
+  const stale = [...accepted]
+  const times = new Map()
+  // `loosening` tells the owner of an entry by its text, so a second finding at the same
+  // place gets a number: the entry of the first, written twice, does not cover it.
+  const numbered = (place) => {
+    times.set(place, (times.get(place) ?? 0) + 1)
+    return times.get(place) === 1 ? place : `${place} (${times.get(place)})`
+  }
+  const found = report
+    .filter((one) => !isRight(one))
     .map(({ ident, desc, locations }) => {
       const { symbolic, concrete } = locations.find(
         (at) => at.symbolic.kind === 'Primary',
       )
+      const workflow = workflows.find(({ file }) =>
+        symbolic.key.Local.verbatim_path.endsWith(file),
+      )
       return {
-        file: workflows.find(({ file }) =>
-          symbolic.key.Local.verbatim_path.endsWith(file),
-        ).file,
+        file: workflow.file,
         line: concrete.location.start_point.row + 1,
         audit: ident,
+        at: numbered(placeOf({ workflow, ident, symbolic })),
         say: `${desc}: ${symbolic.annotation}. See https://docs.zizmor.sh/audits/#${ident}`,
       }
     })
+    .filter(({ at }) => {
+      const index = stale.findIndex((entry) => entry.at === at)
+      if (index !== -1) stale.splice(index, 1)
+      return index === -1
+    })
+  return { found, stale }
 }
 
 async function main() {
   const app = join(fileURLToPath(import.meta.url), '../../..')
   const { root, files } = workflowFiles(app)
   const workflows = files.map((file) => readWorkflow({ root, file }))
+  const config = join(app, '.standards.json')
+  const { checks } = existsSync(config)
+    ? JSON.parse(readFileSync(config, 'utf8'))
+    : {}
+  const accepted = readSettings(checks?.['ci-workflows'] ?? {})
   const dir = mkdtempSync(join(tmpdir(), 'zizmor-'))
   try {
     const program = await fetchZizmor(dir)
@@ -146,17 +199,27 @@ async function main() {
       ],
       { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
     )
-    const found = judge({
+    const { found, stale } = judge({
       report: JSON.parse(out),
       workflows,
       root,
       app,
       isGitea: process.env.GITEA_ACTIONS === 'true',
+      accepted,
     })
-    for (const { file, line, audit, say } of found)
-      console.log(`::error file=${file},line=${line}::${audit}: ${say}`)
-    if (found.length > 0) process.exitCode = 1
-    else console.log(`zizmor found nothing in ${files.join(', ')}.`)
+    for (const { file, line, audit, at, say } of found)
+      console.log(
+        `::error file=${file},line=${line}::${audit}: ${say} (at: ${JSON.stringify(at)})`,
+      )
+    for (const { at } of stale)
+      console.log(
+        `::error::"accepted" in .standards.json lists ${at}, and zizmor has no such finding. Delete the entry.`,
+      )
+    if (found.length + stale.length > 0) process.exitCode = 1
+    else
+      console.log(
+        `zizmor found nothing${accepted.length > 0 ? ` but the ${accepted.length} accepted` : ''} in ${files.join(', ')}.`,
+      )
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

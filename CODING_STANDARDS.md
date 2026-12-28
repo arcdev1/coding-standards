@@ -2191,11 +2191,11 @@ it, so every branch can read any secret that check can read.
 
 **A deploy secret opens only for the branch that deploys.**
 
-- **Keep each deploy secret in a store that can carry a branch check:** [check: ci-workflow-audit; waiting] a variable
+- **Keep each deploy secret in a store that can carry a branch check:** [check: ci-workflow-audit, host-rules-run; waiting] a variable
   group, a secure file, a service connection, or an environment. A plain pipeline
   variable cannot carry one, so it never holds a secret.
 - **Give each store a branch check naming the one ref allowed to read it**, the
-  production-aligned branch for a production secret. [check: ci-protected-store; waiting] Authorize the store for its own
+  production-aligned branch for a production secret. [check: ci-protected-store, host-rules-run; waiting] Authorize the store for its own
   pipeline only. The check is on the store, so a branch that edits the pipeline file
   still cannot read it.
 - **Add a step that reads a protected store only to runs of the allowed branch, when the

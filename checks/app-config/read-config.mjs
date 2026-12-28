@@ -256,41 +256,75 @@ export function createReader({ ts, app }) {
     node.pos >= whole.pos &&
     node.end <= whole.end
 
-  const changedNames = new Map()
-  /** True when the file writes to a property of `name`, or hands it to Object.assign. */
-  function changes(source, name) {
-    if (!changedNames.has(source)) {
-      const names = new Set()
-      const rootOf = (node) => {
-        while (
-          ts.isPropertyAccessExpression(node) ||
-          ts.isElementAccessExpression(node) ||
-          ts.isNonNullExpression(node)
-        )
-          node = node.expression
-        return nameOf(node)
+  /** What an expression such as `config.server['port']` starts from. */
+  function startOf(node) {
+    while (
+      ts.isPropertyAccessExpression(node) ||
+      ts.isElementAccessExpression(node) ||
+      ts.isNonNullExpression(node)
+    )
+      node = node.expression
+    return node
+  }
+
+  const writes = new Map()
+  /** Each name in a file whose properties the file writes to, or hands to Object.assign. */
+  function writesIn(source) {
+    if (writes.has(source)) return writes.get(source)
+    const found = []
+    const visit = (node) => {
+      if (
+        ts.isBinaryExpression(node) &&
+        node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+        node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+      )
+        found.push(startOf(node.left))
+      if (ts.isDeleteExpression(node)) found.push(startOf(node.expression))
+      if (ts.isCallExpression(node)) {
+        const callee = quote(node.expression)
+        if (callee === 'Object.assign' && node.arguments[0])
+          found.push(startOf(node.arguments[0]))
+        if (/\.(push|unshift|splice|pop|shift)$/.test(callee))
+          found.push(startOf(node.expression))
       }
-      const visit = (node) => {
-        if (
-          ts.isBinaryExpression(node) &&
-          node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-          node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
-        )
-          names.add(rootOf(node.left))
-        if (ts.isDeleteExpression(node)) names.add(rootOf(node.expression))
-        if (ts.isCallExpression(node)) {
-          const callee = quote(node.expression)
-          if (callee === 'Object.assign' && node.arguments[0])
-            names.add(rootOf(node.arguments[0]))
-          if (/\.(push|unshift|splice|pop|shift)$/.test(callee))
-            names.add(rootOf(node.expression))
-        }
-        ts.forEachChild(node, visit)
-      }
-      visit(source)
-      changedNames.set(source, names)
+      ts.forEachChild(node, visit)
     }
-    return changedNames.get(source).has(name)
+    visit(source)
+    const names = found.filter((node) => ts.isIdentifier(node))
+    writes.set(source, names)
+    return names
+  }
+
+  /** True when `use` is inside a call of a function that the file itself makes. */
+  function isHandedOn(use) {
+    for (let node = use; node.parent; node = node.parent) {
+      if (!ts.isCallExpression(node.parent)) continue
+      const callee = startOf(node.parent.expression)
+      if (!ts.isIdentifier(callee) || declarationOf(callee)) return true
+    }
+    return false
+  }
+
+  /**
+   * True when the file changes what `identifier` stands for. A parameter or an inner
+   * variable of the same name is something else, unless a function of the file gets it.
+   */
+  function changes(identifier) {
+    const source = identifier.getSourceFile()
+    const named = writesIn(source).filter(
+      ({ text }) => text === identifier.text,
+    )
+    if (named.length === 0) return false
+    const declaration = declarationOf(identifier)
+    const isSame = (node) => declarationOf(node) === declaration
+    if (named.some(isSame)) return true
+    const visit = (node) =>
+      (ts.isIdentifier(node) &&
+        node.text === identifier.text &&
+        isSame(node) &&
+        isHandedOn(node)) ||
+      ts.forEachChild(node, visit)
+    return Boolean(visit(source))
   }
 
   function resolveIdentifier(node, seen) {
@@ -302,7 +336,7 @@ export function createReader({ ts, app }) {
         !ts.isIdentifier(declaration.name) ||
         !declaration.initializer ||
         !(declaration.parent.flags & ts.NodeFlags.Const) ||
-        changes(node.getSourceFile(), node.text)
+        changes(node)
       )
         return [unknown(node)]
       return resolve(declaration.initializer, seen)
@@ -311,8 +345,7 @@ export function createReader({ ts, app }) {
     if (!imported) return [unknown(node)]
     const path = moduleFile(imported.from, node.getSourceFile().fileName)
     const target = path && exported(path, imported.name)
-    if (!target || changes(node.getSourceFile(), node.text))
-      return [unknown(node)]
+    if (!target || changes(node)) return [unknown(node)]
     return resolve(target, seen)
   }
 

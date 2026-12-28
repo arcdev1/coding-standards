@@ -4,6 +4,7 @@
   "files": [
     "index.mjs",
     "secrets.mjs",
+    "environments.mjs",
     "agent-rules.mjs",
     "host.mjs",
     "schedule.mjs",
@@ -13,7 +14,7 @@
   "wiring": { "kind": "run" },
   "settings": [
     "production: the branches whose every push deploys production, as [\"prod\"], or { \"none\": \"why\" } for an app that deploys nowhere.",
-    "accepted: a gap on the host that has to stay, as [{ \"branch\": \"main\", \"rule\": \"required-check\", \"reason\": \"why\" }]. A secret that has to stay in CI is { \"branch\": \"*\", \"rule\": \"secret NAME\" }. The scheduled step prints the names."
+    "accepted: a gap on the host that has to stay, as [{ \"branch\": \"main\", \"rule\": \"required-check\", \"reason\": \"why\" }]. A secret that has to stay in CI is { \"branch\": \"*\", \"rule\": \"secret NAME\" }, and an environment that has to open for more than one branch is \"environment NAME\". The scheduled step prints the names."
   ],
   "rules": [
     { "id": "standards/host-rules-run", "section": "12" },

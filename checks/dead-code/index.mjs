@@ -216,16 +216,18 @@ function assertLooked({ app, issues, named: byOthers }) {
   for (const folder of packagesOf(app)) {
     const src = join(app, folder, 'src')
     if (!existsSync(src)) continue
-    const named = [
-      ...namedByConfigs(join(app, folder)),
-      ...namedByPath({ app, folder }),
-    ]
+    const named = namedByConfigs(join(app, folder))
+    // Each is one file, or the index of a folder. A name such as './src' stands for no more.
+    const started = new Set(
+      namedByPath({ app, folder }).flatMap((path) => [path, `${path}/index`]),
+    )
     const isRoute = areRoutesNamed({ app, folder }) ? ROUTE : /^$/
     const files = readdirSync(src, { recursive: true })
       .map((path) => posix.join('src', path.replaceAll('\\', '/')))
       .filter((path) => CODE.test(path))
       .filter((path) => !NOT_JUDGED.some((names) => names.test(path)))
       .filter((path) => !named.some((start) => path.startsWith(start)))
+      .filter((path) => !started.has(path.replace(CODE, '')))
       .filter((path) => !isRoute.test(path))
       .map((path) => posix.join(folder, path))
       .filter((path) => !entries.some((e) => `${path}/`.startsWith(`${e}/`)))

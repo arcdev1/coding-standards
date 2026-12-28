@@ -58,22 +58,21 @@ function takesBuild({ from, to, canTake }) {
   return canTake({ from: { ...from, handsOn }, to: { ...to, takes } })
 }
 
-const isTestScript = ({ names }) => names.some((name) => TEST_SCRIPT.test(name))
+/** Whether the line belongs to a test build, also one that such a script leads to. */
+const isOfTest = ({ line, names, via }) =>
+  [line, ...via.map((by) => by.line)].some((text) => TEST_MODE.test(text)) ||
+  [...names, ...via.map((by) => by.name)].some((n) => TEST_SCRIPT.test(n))
 
-function isTestBuild({ lines }) {
-  return (
-    lines.some(({ line }) => RUNS_BUILD.test(line)) &&
-    lines.some((entry) => TEST_MODE.test(entry.line) || isTestScript(entry))
-  )
-}
+const isTestBuild = ({ lines }) =>
+  lines.some(({ line }) => RUNS_BUILD.test(line)) && lines.some(isOfTest)
 
 const buildsProduction = ({ steps }) =>
-  steps.some((step) =>
-    step.lines.some(
-      ({ line, names }) =>
-        !TEST_MODE.test(line) &&
-        (names.some((name) => /^build([:_-]prod(uction)?)?$/.test(name)) ||
-          (RUNS_BUILD.test(line) && !isTestBuild(step))),
+  steps.some(({ lines }) =>
+    lines.some(
+      (entry) =>
+        !isOfTest(entry) &&
+        (RUNS_BUILD.test(entry.line) ||
+          entry.names.some((n) => /^build([:_-]prod(uction)?)?$/.test(n))),
     ),
   )
 

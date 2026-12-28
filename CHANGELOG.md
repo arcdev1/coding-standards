@@ -13,6 +13,52 @@ app records what it already has with `--baseline`, so none of its existing code 
 code is held to the check. `standards:check` still fails between the sync and that first
 `--baseline`, so both go in one pull request.
 
+## 6.7.0 — 2026-12-28
+
+Repairs of the checks that 6.6.0 brought, after a trial on real apps.
+
+**New rule:**
+
+- **`slice-loop`** (§4), in `import-loops`: a loop between slices that no single file closes, and a slice that
+  imports back a composition root. Shared homes and `sharedHomes` are no slice. The baseline takes the old ones.
+
+**`host-rules` asks the host for more:**
+
+- **Each deploy environment opens for one branch only.** It asks GitHub for each environment that a deploy signs in
+  with or that holds a secret. One that more branches open is the gap `environment NAME`. An app accepts it
+  under `"accepted"` with `"branch": "*"`. The token of the scheduled step cannot see everything, so an
+  administrator runs `host.mjs` by hand.
+- **A pull request is up to date before it merges.** Otherwise it is the gap `outdated`. On GitHub, switch on
+  "Require branches to be up to date before merging". On Gitea, "Block merge if pull request is outdated".
+- **`outdated` and `host-version` are notes until 2027-01-31.** From 2027-02-01 on they fail the scheduled step. Only
+  the owner can close them, on the host. In 6.6.0, `host-version` failed at once.
+
+**`ci-workflows` takes an accepted finding of zizmor.** Write `"accepted": [{ "at": "…", "reason": "why" }]` under
+`ci-workflows` in `.standards.json`. `zizmor.mjs` prints the `at` of each finding. One entry covers one finding, and
+`loosening` shows each new entry to the owner. An entry that covers nothing fails the step. `ci-workflows` now refuses a
+setting that it does not know.
+
+**Repaired:**
+
+- **`schema-hand-edited`** compares an app whose index calls an extension's function by its schema, and one with
+  a column of an extension's type, such as `citext`. Both stopped the check.
+- **`other-record`** follows an id inside a nested object behind `.pick()`, and no longer reports one whose parent
+  `.omit()` takes away.
+- **`guard-test`** counts a test of an edge only for the guards that this edge has, itself or inside another
+  guard. Before, it counted for every guard of the same level. **An app can get new findings.**
+- **`app-config`** reads a config again when a plugin's hook in the same file writes to its own parameter, such as
+  `config(config)`. It took that for a change of the const `config`, and stopped at every value.
+- **`loosening`** judges a branch that met the default branch in two commits. It compares with the two merged, as
+  git does. With git before 2.44 it also judges a merge that is not committed yet. Both stopped the check.
+- **`dead-code`** still proves that knip looked when a config file names all of `src/`, as an alias does. Before,
+  it could pass although knip had judged nothing.
+- **`ci-deploy-on-pull-request`** also finds a deploy in a workflow that both a push and a pull request start. It
+  reads the `if` of the step, of its job and of the jobs that this one needs. **An app can get new findings.**
+- **`client-canary-test-build`** knows a test script that calls the build script, such as
+  `"build:e2e": "DEMO=1 pnpm build"`.
+- **`ci-smoke-check`** asks for no smoke check after an upload of a test report with `aws s3 cp` or `sync`.
+- **`drop-live-database`** names the right line in a shell script that has comments.
+
 ## 6.6.0 — 2026-12-28
 
 Fewer false alarms in the check for unused code, and more rules with a check. Old faults stay in the

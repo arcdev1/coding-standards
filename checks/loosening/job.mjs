@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import { appendFileSync, readFileSync, realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
+import { parseProfile } from '../../scripts/standards-sync.mjs'
 import { appFolders, compare } from './compare.mjs'
 import { withStandard } from './release.mjs'
 import { plain } from './text.mjs'
@@ -205,6 +206,7 @@ async function main() {
         after: treeOf({ dir, commit }),
         changes: changesBetween({ dir, before: base, after: commit }),
         standard,
+        parseProfile,
       })
     }
     const owner = ownerOf(treeOf({ dir, commit: trunk }))

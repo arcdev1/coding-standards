@@ -29,7 +29,7 @@ const STORED = /\bsecrets\s*(\.(?!(GITHUB|GITEA|FORGEJO)_TOKEN\b)|\[)/i
 const LONG_LIVED =
   /^(aws[-_]secret[-_]access[-_]key|creds|credentials_json|client[-_]secret|azure_client_secret)$/i
 
-const labelOf = (step) =>
+export const labelOf = (step) =>
   String(step.name ?? step.id ?? step.uses ?? step.run ?? 'step')
     .trim()
     .split('\n')[0]

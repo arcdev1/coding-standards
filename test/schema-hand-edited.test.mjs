@@ -29,7 +29,7 @@ export const state = pgEnum('state', ['open', 'done'])
 export const team = pgTable('team', {
   id: serial('id').primaryKey(),
   name: varchar('name', { length: 80 }).notNull(),
-}, (t) => [uniqueIndex('team_name').on(sql\`lower(\${t.name})\`)])
+}, (t) => [index('team_plain').on(sql\`plain_name(\${t.name})\`), uniqueIndex('team_name').on(sql\`lower(\${t.name})\`)])
 export const task = pgTable('task', {
   id: integer('id').primaryKey().generatedAlwaysAsIdentity(),
   teamId: integer('team_id').notNull().references(() => team.id),
@@ -50,7 +50,8 @@ export const log = audit.table('log', { id: integer('id').primaryKey(), taskId: 
     f.endsWith('.sql'),
   )
   // Drizzle Kit makes no schema that the code does not export, so an app writes it.
-  sql = `CREATE SCHEMA audit;\n${readFileSync(join(app, 'drizzle', file), 'utf8').replace('INDEX CONCURRENTLY', 'INDEX')}`
+  // The same holds for a function that an index calls.
+  sql = `CREATE SCHEMA audit;\nCREATE FUNCTION plain_name(t text) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT lower(t) $$;\n${readFileSync(join(app, 'drizzle', file), 'utf8').replace('INDEX CONCURRENTLY', 'INDEX')}`
 })
 after(() => postgres?.stop())
 
@@ -70,6 +71,18 @@ const edited = (from, to) => {
 
 test('the generated SQL passes', async () => {
   assert.deepEqual(await find(sql), [])
+})
+
+test("an index that calls a function of the app's own passes", async () => {
+  assert.match(sql, /CREATE INDEX "team_plain" ON "team" [^;]*plain_name\(/)
+  assert.deepEqual(await find(sql), [])
+  // The function is still where the migration put it.
+  const client = await postgres.database(sql)
+  await differencesFromSnapshot({ client, app })
+  const { rows } = await client.query(
+    "SELECT pronamespace::regnamespace::text AS at FROM pg_proc WHERE proname = 'plain_name'",
+  )
+  assert.deepEqual(rows, [{ at: 'public' }])
 })
 
 test('a migration that was edited by hand is found', async () => {

@@ -80,13 +80,21 @@ SELECT set_config('search_path', concat_ws(', ', 'public', (
   WHERE n.nspname NOT LIKE 'pg\\_%' ${prefix ? '' : "AND n.nspname <> 'public'"}
 )), true);`
 
+/** The app's own functions move along: Drizzle does not make them, and an index can call one. */
 const RENAME = `
-DO $standards$ DECLARE name text; BEGIN
+DO $standards$ DECLARE name text; routine text; BEGIN
   FOR name IN SELECT nspname FROM pg_namespace
     WHERE nspname NOT LIKE 'pg\\_%' AND nspname <> 'information_schema'
   LOOP
     EXECUTE format('ALTER SCHEMA %I RENAME TO %I', name, 'was_' || name);
     EXECUTE format('CREATE SCHEMA %I', name);
+    FOR routine IN SELECT p.oid::regprocedure::text FROM pg_proc p
+      WHERE p.pronamespace = quote_ident('was_' || name)::regnamespace AND NOT EXISTS (
+        SELECT 1 FROM pg_depend d
+        WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+    LOOP
+      EXECUTE format('ALTER ROUTINE %s SET SCHEMA %I', routine, name);
+    END LOOP;
   END LOOP;
 END $standards$;`
 

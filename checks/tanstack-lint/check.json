@@ -348,17 +348,20 @@
     {
       "id": "standards/timestamp-lock-type",
       "section": "7.3",
-      "probe": "src/order/order-repo.ts"
+      "probe": "src/order/order-repo.ts",
+      "typed": true
     },
     {
       "id": "standards/writes-apart",
       "section": "7.2",
-      "probe": "src/order/order-repo.ts"
+      "probe": "src/order/order-repo.ts",
+      "typed": true
     },
     {
       "id": "standards/unique-key",
       "section": "8",
-      "probe": "src/order/order.ts"
+      "probe": "src/order/order.ts",
+      "typed": true
     },
     {
       "id": "standards/script-sql-raw",

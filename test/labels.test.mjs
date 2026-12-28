@@ -263,8 +263,8 @@ test('the build refuses more waiting rules than the last commit has', () => {
     text
       .replace('**A new rule.** [waiting]', '**A new rule.** [judgment]')
       .replace(
-        '**Never run a query in a loop.** [waiting]',
-        '**Never run a query in a loop.** [check: list-limit]',
+        '**Start independent awaits together.** [waiting]',
+        '**Start independent awaits together.** [check: list-limit]',
       ),
   )
   assert.equal(build().code, 0)
@@ -300,15 +300,15 @@ test('a corrected label may raise the number, and one that holds less is printed
   // A judgment in place of `waiting` makes room for one, so the build prints it.
   edit(dir, 'standard/core.md', (text) =>
     text.replace(
-      '**Never run a query in a loop.** [waiting]',
-      '**Never run a query in a loop.** [judgment]',
+      '**Start independent awaits together.** [waiting]',
+      '**Start independent awaits together.** [judgment]',
     ),
   )
   const traded = build()
   assert.equal(traded.code, 0, traded.out)
   assert.match(
     traded.out,
-    /For the reviewer: standard\/core\.md:\d+ has the same words and lost waiting: "\*\*Never run a query in a loop/,
+    /For the reviewer: standard\/core\.md:\d+ has the same words and lost waiting: "\*\*Start independent awaits together/,
   )
 })
 
@@ -359,8 +359,8 @@ test('on a pull request, the base that it was merged with sets the limit', () =>
   )
   edit(base, 'standard/core.md', (text) =>
     text.replace(
-      '**Never run a query in a loop.** [waiting]',
-      '**Never run a query in a loop.** [check: list-limit]',
+      '**Start independent awaits together.** [waiting]',
+      '**Start independent awaits together.** [check: list-limit]',
     ),
   )
   commitAll(base)

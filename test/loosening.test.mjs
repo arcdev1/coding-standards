@@ -2474,7 +2474,7 @@ describe("the standard's own files", () => {
         const app = (front) => synced(jobs, { [OWN]: own(front) })
         const [none, postgres] = [app(''), app('references: postgres\n')]
         // Its folder has none of the checks that the labels of that reference name.
-        assert.equal(labelsThatDiffer(none, postgres), 3)
+        assert.equal(labelsThatDiffer(none, postgres), 7)
         assert.match(none[POSTGRES], /\[check: schema-fk-index\]/)
         assert.match(postgres[POSTGRES], /\[check: schema-fk-index; waiting\]/)
         const start = 'local profile docs/own.md: for "jobs/", it'
@@ -2742,7 +2742,7 @@ describe("the standard's own files", () => {
         )
         await blocks(
           change(three, four),
-          /^profile python-fastapi: added\. .* That changes 3 labels of the standard, such as \[check: schema-fk-index\] to \[check: schema-fk-index; waiting\]$/,
+          /^profile python-fastapi: added\. .* That changes 7 labels of the standard, such as \[check: pool-options-off\] to \[check: pool-options-off; waiting\]$/,
         )
         // Both bring one check, and the same one.
         await blocks(

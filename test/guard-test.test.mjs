@@ -109,3 +109,60 @@ export const removeOrderFn = createServerFn().middleware([requireOwner({ order: 
     'authMiddleware',
   ])
 })
+
+test('a guard of a shared token refuses with 401, and a test names a route by its address', () => {
+  const app = (thrown) => ({
+    'src/lib/token-guard.ts': `import { createMiddleware } from '@tanstack/react-start'
+export const tokenGuard = createMiddleware({ type: 'request' }).server(({ request, next }) => { ${thrown}; return next() })\n`,
+    'src/routes/api/jobs.$id.ts': `import { createFileRoute } from '@tanstack/react-router'
+import { tokenGuard } from '../../lib/token-guard'
+export const Route = createFileRoute('/api/jobs/$id')({ server: { middleware: [tokenGuard], handlers: { POST: () => 1 } } })\n`,
+    'src/a.test.ts': PERMISSION + SIGN_IN + FOR_TESTS,
+  })
+  const token = app(`throw new AppError('NOT_AUTHENTICATED')`)
+  const more = { guards: ['requirePermission', 'tokenGuard'] }
+  const steps = (code) => ({
+    'features/steps/jobs.ts': `When('a call comes', async ({ api, world }) => { world.answer = await ${code} })
+Then('it is refused', async ({ world }) => { expect(world.answer.status).toBe(401) })\n`,
+  })
+  for (const code of [
+    `api.post('/api/jobs/7', {})`,
+    'api.post(`/api/jobs/${id}`, {})',
+    'fetch(`${base}/api/jobs/${id}?now=1`, { method })',
+    `fetch('http://localhost:3000/api/jobs/7')`,
+  ])
+    assert.deepEqual(untested({ ...token, ...steps(code) }, more), [], code)
+  assert.deepEqual(
+    untested(
+      {
+        ...token,
+        'src/jobs.test.ts': `import { Route } from './routes/api/jobs.$id'\nit('refuses', () => expect(call(Route)).rejects.toMatchObject({ code: 'NOT_AUTHENTICATED' }))\n`,
+      },
+      more,
+    ),
+    [],
+  )
+  for (const code of [
+    `api.post('/api/jobs', {})`,
+    `api.post('/api/jobs/7/lines', {})`,
+    `api.call('POST', '/api/other')`,
+  ])
+    assert.deepEqual(
+      untested({ ...token, ...steps(code) }, more),
+      ['tokenGuard'],
+      code,
+    )
+  // One that also refuses a person has to be seen to do so.
+  assert.deepEqual(
+    untested(
+      {
+        ...app(
+          `if (!user) throw new AppError('NOT_AUTHENTICATED'); throw new AppError('FORBIDDEN')`,
+        ),
+        ...steps(`api.post('/api/jobs/7', {})`),
+      },
+      more,
+    ),
+    ['tokenGuard'],
+  )
+})

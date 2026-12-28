@@ -137,3 +137,31 @@ test('the role that owns the database, and no more, can compare', async () => {
   )
   assert.deepEqual(await differencesFromSnapshot({ client, app }), [])
 })
+
+test('a table that Drizzle Kit renamed keeps the old name of its key and its sequence', async () => {
+  // As if the first migration had made the table under another name.
+  const renamed = (more = '') =>
+    find(
+      `${sql.replaceAll('"team"', '"crew"')}\nALTER TABLE crew RENAME TO team;
+ALTER TABLE task RENAME CONSTRAINT task_team_id_crew_id_fk TO task_team_id_team_id_fk;${more}`.replaceAll(
+        'task_team_id_team_id_fk" FOREIGN',
+        'task_team_id_crew_id_fk" FOREIGN',
+      ),
+    )
+  assert.deepEqual(await renamed(), [])
+  assert.deepEqual(
+    await renamed(
+      'ALTER TABLE team DROP CONSTRAINT crew_pkey, ADD CONSTRAINT crew_pkey PRIMARY KEY (id, name);'.replace(
+        'DROP CONSTRAINT crew_pkey,',
+        'DROP CONSTRAINT crew_pkey CASCADE,',
+      ),
+    ),
+    ['public.task.task_team_id_team_id_fk', 'public.team.team_pkey'],
+  )
+  assert.deepEqual(
+    await renamed(
+      "CREATE SEQUENCE other; ALTER TABLE team ALTER id SET DEFAULT nextval('other');",
+    ),
+    ['public.team.id'],
+  )
+})

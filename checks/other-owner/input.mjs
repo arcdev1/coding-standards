@@ -273,43 +273,120 @@ export function inputReader({ ts, parse, fileOf, reader, accounts }) {
 
   // ---- routes ----
 
-  /** True when a handler reads more of the request than its headers. */
-  const readsRequest = ({ node, source }) => {
+  /**
+   * What a handler reads of the request beyond its headers, as keys: those of the schemas
+   * that the body goes into, or { why } where any of it goes elsewhere.
+   */
+  const requestKeys = ({ node, source }) => {
+    const unread = [{ why: 'what it reads from the request' }]
     if (ts.isCallExpression(node))
-      return node.arguments.some((arg) => {
+      return node.arguments.flatMap((arg) => {
         const inner = resolve(arg, source)
-        return ts.isFunctionLike(inner.node) && readsRequest(inner)
+        return ts.isFunctionLike(inner.node) ? requestKeys(inner) : []
       })
-    if (!ts.isFunctionLike(node)) return true
+    if (!ts.isFunctionLike(node)) return unread
     const [parameter] = node.parameters
-    if (!parameter) return false
-    const isRead = (name, isHarmless) => {
+    if (!parameter) return []
+    /** The keys of each use of a name. `requestOf` gives the request there, if it is one. */
+    const usesOf = (name, isHarmless, requestOf) => {
+      const found = []
       const visit = (part) => {
         const isIt =
           ts.isIdentifier(part) && part.text === name && isValue(part)
-        if (isIt && !isHarmless(part.parent)) return true
-        return ts.forEachChild(part, visit) || false
+        if (isIt && !isHarmless(part.parent)) {
+          const schemas = schemasOfBody(requestOf(part), node.body)
+          found.push(
+            ...(schemas?.flatMap((schema) => keysOrBare(schema, source)) ??
+              unread),
+          )
+        }
+        ts.forEachChild(part, visit)
       }
-      return visit(node.body)
+      visit(node.body)
+      return found
     }
     const isPart = (parent, names) =>
       ts.isPropertyAccessExpression(parent) && names.includes(parent.name.text)
     const PLAIN = ['headers', 'method', 'signal']
     if (ts.isIdentifier(parameter.name))
-      return isRead(
+      return usesOf(
         parameter.name.text,
         (parent) =>
           isPart(parent, ['context', 'params', 'pathname']) ||
           (isPart(parent, ['request']) && isPart(parent.parent, PLAIN)),
+        ({ parent }) => (isPart(parent, ['request']) ? parent : undefined),
       )
-    return parameter.name.elements.some((el) => {
+    return parameter.name.elements.flatMap((el) => {
       const key = (el.propertyName ?? el.name).getText()
-      if (key !== 'request' && !el.dotDotDotToken) return false
-      return (
-        !ts.isIdentifier(el.name) ||
-        isRead(el.name.text, (parent) => isPart(parent, PLAIN))
+      if (key !== 'request' && !el.dotDotDotToken) return []
+      if (!ts.isIdentifier(el.name)) return unread
+      return usesOf(
+        el.name.text,
+        (parent) => isPart(parent, PLAIN),
+        (part) => (el.dotDotDotToken ? undefined : part),
       )
     })
+  }
+  /** The schemas that parse the body of a request, or undefined when it goes elsewhere. */
+  const schemasOfBody = (request, scope) => {
+    const read = request?.parent
+    return read &&
+      ts.isPropertyAccessExpression(read) &&
+      /^(text|json|formData)$/.test(read.name.text) &&
+      ts.isCallExpression(read.parent)
+      ? schemasOf(read.parent, scope)
+      : undefined
+  }
+  const schemasOf = (node, scope) => {
+    const { parent } = node
+    if (
+      ts.isAwaitExpression(parent) ||
+      ts.isParenthesizedExpression(parent) ||
+      ts.isAsExpression(parent)
+    )
+      return schemasOf(parent, scope)
+    // `(await request.text()) || '{}'`
+    if (
+      ts.isBinaryExpression(parent) &&
+      parent.left === node &&
+      ts.isStringLiteralLike(parent.right)
+    )
+      return schemasOf(parent, scope)
+    if (ts.isCallExpression(parent) && parent.arguments[0] === node) {
+      const { expression } = parent
+      if (/^(JSON\.parse|Object\.fromEntries)$/.test(expression.getText()))
+        return schemasOf(parent, scope)
+      return ts.isPropertyAccessExpression(expression) &&
+        /^(safeParse|parse)(Async)?$/.test(expression.name.text)
+        ? [expression.expression]
+        : undefined
+    }
+    if (
+      !ts.isVariableDeclaration(parent) ||
+      !ts.isIdentifier(parent.name) ||
+      !(parent.parent.flags & ts.NodeFlags.Const)
+    )
+      return undefined
+    const uses = []
+    const visit = (part) => {
+      if (
+        ts.isIdentifier(part) &&
+        part !== parent.name &&
+        part.text === parent.name.text &&
+        isValue(part)
+      )
+        uses.push(schemasOf(part, scope))
+      ts.forEachChild(part, visit)
+    }
+    visit(scope)
+    return uses.length > 0 && uses.every(Boolean) ? uses.flat() : undefined
+  }
+  /** The keys of a schema, and the schema itself where it is one value alone. */
+  const keysOrBare = (node, source) => {
+    const keys = keysOf(node, source)
+    return keys.length === 0 && isBare(node, source)
+      ? [{ name: node.getText().slice(0, 60), isId: true }]
+      : keys
   }
   /** Not the name of a property: `x.request`, `{ request: 1 }`. */
   const isValue = ({ parent, text }) =>
@@ -325,20 +402,13 @@ export function inputReader({ ts, parse, fileOf, reader, accounts }) {
   const takenBy = ({ serverFn, takes, address, handler, why }) => {
     if (serverFn && !takes) return [{ why }]
     if (serverFn)
-      return takes.flatMap(({ node, source }) => {
-        const keys = keysOf(node, source)
-        return keys.length === 0 && isBare(node, source)
-          ? [{ name: node.getText().slice(0, 60), isId: true }]
-          : keys
-      })
+      return takes.flatMap(({ node, source }) => keysOrBare(node, source))
     const parameters = [...address.matchAll(/\$(\w*)/g)].map(([written]) => ({
       name: written === '$' ? 'the rest of its address' : written.slice(1),
       isId: true,
     }))
     if (!handler) return [...parameters, { why }]
-    return readsRequest(handler)
-      ? [...parameters, { why: 'what it reads from the request' }]
-      : parameters
+    return [...parameters, ...requestKeys(handler)]
   }
 
   /**

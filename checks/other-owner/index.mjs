@@ -62,12 +62,13 @@ export function run({ app, settings }) {
 }
 
 /**
- * Whether all that a handler does is to hand the request to the auth library, as
- * `({ request }) => auth.handler(request)`. No code of the app takes an id there.
+ * Whether all that a handler does with the request is to hand it to the auth library, as
+ * `({ request }) => auth.handler(request)`. It may read the headers first. No code of the app takes an id there.
  */
-function isAuthLibrary({ ts, reader, edge: { serverFn, handler } }) {
+function isAuthLibrary({ ts, reader, edge }) {
+  const { serverFn, handler } = edge
   if (serverFn || !handler || !ts.isFunctionLike(handler.node)) return false
-  const call = reader.returnedBy(handler.node)
+  const call = handedOn({ ts, reader, fn: handler.node })
   if (!call || !ts.isCallExpression(call)) return false
   const { expression } = call
   if (
@@ -75,13 +76,130 @@ function isAuthLibrary({ ts, reader, edge: { serverFn, handler } }) {
     expression.name.text !== 'handler'
   )
     return false
-  const auth = reader.trace(expression.expression, handler.source)
-  if (!auth?.declared || !ts.isCallExpression(auth.declared)) return false
-  const made = auth.declared.expression
-  return (
-    ts.isIdentifier(made) &&
-    /^better-auth(\/|$)/.test(auth.source.imports.get(made.text)?.from ?? '')
+  const { source } = handler
+  return isAuthInstance({ ts, reader, node: expression.expression, source })
+}
+
+/**
+ * What a handler returns in the end, when the lines before it read no more of the request
+ * than its headers. Undefined for any other.
+ */
+function handedOn({ ts, reader, fn }) {
+  const only = reader.returnedBy(fn)
+  if (only || !fn.body || !ts.isBlock(fn.body)) return only
+  const before = [...fn.body.statements]
+  const last = before.pop()
+  const [parameter] = fn.parameters
+  if (!last || !ts.isReturnStatement(last) || !parameter) return undefined
+  const isPart = (node, names) =>
+    ts.isPropertyAccessExpression(node) && names.includes(node.name.text)
+  const isPlain = (node) => isPart(node, ['headers', 'method', 'signal'])
+  // Each name that the handler has for its input, and what may be done with it.
+  const names = new Map()
+  if (ts.isIdentifier(parameter.name))
+    names.set(
+      parameter.name.text,
+      ({ parent }) =>
+        isPart(parent, ['context']) ||
+        (isPart(parent, ['request']) && isPlain(parent.parent)),
+    )
+  else
+    for (const { propertyName, name, dotDotDotToken } of parameter.name
+      .elements) {
+      if (!ts.isIdentifier(name) || dotDotDotToken) return undefined
+      const key = (propertyName ?? name).getText()
+      names.set(name.text, ({ parent }) =>
+        key === 'request' ? isPlain(parent) : key === 'context',
+      )
+    }
+  const isUsed = (node) =>
+    (ts.isIdentifier(node) &&
+      names.has(node.text) &&
+      !(isPart(node.parent, [node.text]) && node.parent.name === node) &&
+      !names.get(node.text)(node)) ||
+    ts.forEachChild(node, isUsed) ||
+    false
+  return before.some(isUsed) ? undefined : last.expression
+}
+
+/**
+ * Whether `node` is what betterAuth() makes: written there, behind a name, or returned by a
+ * function, as `(await getAuth())` where getAuth() makes it once and keeps it.
+ */
+function isAuthInstance({ ts, reader, node, source, seen = [] }) {
+  if (!node || seen.includes(node)) return false
+  const leads = (next, from = source) =>
+    isAuthInstance({
+      ts,
+      reader,
+      node: next,
+      source: from,
+      seen: [...seen, node],
+    })
+  if (
+    ts.isAwaitExpression(node) ||
+    ts.isParenthesizedExpression(node) ||
+    ts.isAsExpression(node) ||
+    ts.isNonNullExpression(node)
   )
+    return leads(node.expression)
+  // `made ??= make()` and `made ?? make()`
+  if (ts.isBinaryExpression(node)) {
+    const isKept =
+      node.operatorToken.kind !== ts.SyntaxKind.EqualsToken &&
+      ts.isIdentifier(node.left)
+    return leads(node.right) && (!isKept || leads(node.left))
+  }
+  if (ts.isCallExpression(node)) {
+    const made = node.expression
+    if (!ts.isIdentifier(made)) return false
+    if (/^better-auth(\/|$)/.test(source.imports.get(made.text)?.from ?? ''))
+      return true
+    const called = reader.trace(made, source)
+    if (!called?.declared || !ts.isFunctionLike(called.declared)) return false
+    const returned = returnsOf({ ts, fn: called.declared })
+    return returned.length > 0 && returned.every((r) => leads(r, called.source))
+  }
+  if (!ts.isIdentifier(node)) return false
+  const { text } = node
+  const auth = source.imports.has(text) && reader.trace(node, source)
+  if (auth) return leads(auth.declared, auth.source)
+  // Every value that the file gives the name, in a declaration or later.
+  const values = []
+  const visit = (part) => {
+    if (
+      ts.isVariableDeclaration(part) &&
+      part.name.getText() === text &&
+      part.initializer
+    )
+      values.push(part.initializer)
+    if (
+      ts.isBinaryExpression(part) &&
+      part.left.getText() === text &&
+      [
+        ts.SyntaxKind.EqualsToken,
+        ts.SyntaxKind.QuestionQuestionEqualsToken,
+        ts.SyntaxKind.BarBarEqualsToken,
+      ].includes(part.operatorToken.kind)
+    )
+      values.push(part.right)
+    ts.forEachChild(part, visit)
+  }
+  visit(source.node)
+  return values.length > 0 && values.every((value) => leads(value))
+}
+
+/** What a function returns, without the functions inside it. */
+function returnsOf({ ts, fn }) {
+  if (!ts.isBlock(fn.body)) return [fn.body]
+  const found = []
+  const visit = (node) => {
+    if (ts.isReturnStatement(node) && node.expression)
+      found.push(node.expression)
+    if (!ts.isFunctionLike(node)) ts.forEachChild(node, visit)
+  }
+  visit(fn.body)
+  return found
 }
 
 function explain({ rule, at, path, line, sends, taken, lost }) {

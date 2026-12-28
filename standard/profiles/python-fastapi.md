@@ -3,7 +3,7 @@ name: python-fastapi
 title: Python on FastAPI
 summary: A Python HTTP backend on FastAPI and PostgreSQL (psycopg 3), with pydantic, a Drizzle-owned schema, pytest, ruff, pyright and uv. Usually the server half of an app whose UI is a separate frontend.
 references: postgres, ci, test-harness
-checks: ci-workflows, loosening
+checks: ci-workflows, agent-files, loosening
 ---
 
 <!-- slot: stack -->
@@ -51,11 +51,13 @@ as a wheel.
 **import-linter** checks the import rule ([§4](#4-project-structure)). It uses an `independence`
 contract over the slices and a `forbidden` contract from `app.core` to each slice.
 
-**The sync copies two checks into `standards/`, beside this file.** `standards:check` runs them, and
+**The sync copies three checks into `standards/`, beside this file.** `standards:check` runs them, and
 they need Node and the `yaml` package.
 
 - **`ci-workflows`** reads the GitHub and Gitea workflow files
   ([§12.1](#121-continuous-integration-and-deploys)).
+- **`agent-files`** counts the characters of `AGENTS.md` and `CLAUDE.md` that an agent loads
+  ([§5.4](#54-agent-instructions)).
 - **`loosening`** lists what a change loosens in these guards, for the owner's approval
   ([§12](#12-version-control-and-workflow)). No app switches it off.
 

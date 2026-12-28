@@ -1,0 +1,455 @@
+// What an agent loads before it starts to work holds at most 5,000 characters.
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { cpSync, mkdirSync, symlinkSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { describe, test } from 'node:test'
+
+import { run } from '../checks/agent-files/index.mjs'
+import { run as loosened } from '../checks/loosening/index.mjs'
+import {
+  commitAll,
+  leftovers,
+  makeApp,
+  makeSource,
+  readJson,
+  ROOT,
+  runner,
+  tempDir,
+  write,
+} from './support.mjs'
+
+const LIMIT = 5000
+const RULE = 'standards/agent-file-size'
+const chars = (length) => 'x'.repeat(length)
+
+/** A git repository with `files`, and `links` as { path: target }. */
+function repo({ links = {}, ...files }) {
+  const dir = tempDir('agent-files')
+  execFileSync('git', ['init', '-q', dir])
+  write(dir, files)
+  for (const [path, target] of Object.entries(links)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true })
+    symlinkSync(target, join(dir, path))
+  }
+  return dir
+}
+
+/** How many characters each place is over the limit: { place: number }. */
+function over(files, app = '.') {
+  const { findings } = run({ app: join(repo(files), app), settings: {} })
+  const counts = {}
+  for (const { rule, at } of findings) {
+    assert.equal(rule, RULE)
+    counts[at] = (counts[at] ?? 0) + 1
+  }
+  return counts
+}
+
+/** How many characters a session loads from `files`, seen through the limit. */
+function loads(files) {
+  const [first] = ['AGENTS.md', 'CLAUDE.md'].filter(
+    (name) => name in files || name in (files.links ?? {}),
+  )
+  // The filler takes the whole limit, so everything else is over it.
+  const { [first]: found = 0 } = over({
+    ...files,
+    '.claude/CLAUDE.md': chars(LIMIT),
+  })
+  return found
+}
+
+describe('the limit', () => {
+  test('a repository with neither file passes', () => {
+    assert.deepEqual(over({ 'README.md': chars(9000) }), {})
+  })
+
+  test('a file under the limit passes, and so does one exactly at it', () => {
+    assert.deepEqual(over({ 'AGENTS.md': chars(LIMIT - 1) }), {})
+    assert.deepEqual(over({ 'AGENTS.md': chars(LIMIT) }), {})
+    assert.deepEqual(over({ 'CLAUDE.md': chars(LIMIT) }), {})
+  })
+
+  test('each character over the limit is one finding', () => {
+    assert.deepEqual(over({ 'AGENTS.md': chars(LIMIT + 1) }), {
+      'AGENTS.md': 1,
+    })
+    assert.deepEqual(over({ 'CLAUDE.md': chars(LIMIT + 70) }), {
+      'CLAUDE.md': 70,
+    })
+  })
+
+  test('it counts characters, and not bytes or the line endings of Windows', () => {
+    assert.equal(loads({ 'AGENTS.md': 'é→👍\r\nx' }), 5)
+  })
+})
+
+describe('the root files count together', () => {
+  test('two files are added up', () => {
+    assert.deepEqual(
+      over({ 'AGENTS.md': chars(3000), 'CLAUDE.md': chars(2001) }),
+      { 'AGENTS.md': 1 },
+    )
+  })
+
+  test('one that is a symlink to the other counts once', () => {
+    const text = chars(LIMIT + 3)
+    assert.deepEqual(
+      over({ 'AGENTS.md': text, links: { 'CLAUDE.md': 'AGENTS.md' } }),
+      { 'AGENTS.md': 3 },
+    )
+    assert.deepEqual(
+      over({ 'CLAUDE.md': text, links: { 'AGENTS.md': 'CLAUDE.md' } }),
+      { 'AGENTS.md': 3 },
+    )
+  })
+
+  test('the ones in .claude/ load with them', () => {
+    assert.deepEqual(
+      over({ 'CLAUDE.md': chars(LIMIT), '.claude/CLAUDE.md': chars(2) }),
+      { 'CLAUDE.md': 2 },
+    )
+  })
+})
+
+describe('an import', () => {
+  test('brings in its file, once', () => {
+    const root = '@AGENTS.md @docs/a.md\n@docs/a.md'
+    assert.equal(
+      loads({ 'CLAUDE.md': root, 'AGENTS.md': chars(10), 'docs/a.md': 'four' }),
+      root.length + 10 + 4,
+    )
+  })
+
+  test('is found where Claude Code finds it', () => {
+    for (const text of [
+      'See @docs/a.md.',
+      'Read @docs/a.md, then go on',
+      '- @docs/a.md',
+      '> @docs/a.md',
+      '# Title @docs/a.md',
+      '| @docs/a.md | x |',
+      '**@docs/a.md** and _@docs/a.md_',
+      '[@docs/a.md](https://example.com)',
+      '@docs/a.md#section',
+      '@./docs/a.md',
+      '```sh\nls\n```\n@docs/a.md',
+      'one ` alone\n\n@docs/a.md\n\nand ` another',
+      '```not a fence``` here\n@docs/a.md',
+      '- ```\n  ls\n\n  pwd\n  ```\n\n@docs/a.md',
+    ])
+      assert.equal(
+        loads({ 'AGENTS.md': text, 'docs/a.md': chars(100) }),
+        text.length + 100,
+        text,
+      )
+  })
+
+  test('is not one in code, in a comment or inside a word', () => {
+    for (const text of [
+      '`@docs/a.md`',
+      '``a ` @docs/a.md``',
+      '`two\n@docs/a.md lines`',
+      '```\n@docs/a.md\n```',
+      '~~~md\n```\n@docs/a.md\n~~~',
+      '````\n```\n@docs/a.md\n````',
+      '- item\n\n  ```\n  @docs/a.md\n  ```',
+      '```\n@docs/a.md',
+      '<!-- @docs/a.md -->',
+      '<!--\n@docs/a.md\n-->',
+      'me@docs/a.md',
+      '(@docs/a.md)',
+      '"@docs/a.md"',
+    ])
+      assert.equal(
+        loads({ 'AGENTS.md': text, 'docs/a.md': chars(100) }),
+        text.length,
+        text,
+      )
+  })
+
+  test('takes a path with spaces when each has a backslash', () => {
+    const text = String.raw`@Design\ Docs/a.md`
+    assert.equal(
+      loads({ 'AGENTS.md': text, 'Design Docs/a.md': chars(100) }),
+      text.length + 100,
+    )
+  })
+
+  test('that leads to no text of the repository brings in nothing', () => {
+    const outside = tempDir('outside')
+    write(outside, { 'notes.md': chars(100) })
+    const text = `@types/node @docs @gone.md @logo.png @notes.local.md @~/notes.md @${outside}/notes.md`
+    assert.equal(
+      loads({
+        'AGENTS.md': text,
+        'docs/a.md': chars(100),
+        'logo.png': '\x89PNG\0\0',
+        'notes.local.md': chars(100),
+        '.gitignore': '*.local.md\n',
+      }),
+      text.length,
+    )
+  })
+
+  test('is not looked for under a word too long to be a path', () => {
+    assert.equal(loads({ 'AGENTS.md': `@${chars(5000)}` }), 5001)
+  })
+
+  test('starts from the folder of the file that holds it, also behind a symlink', () => {
+    assert.equal(
+      loads({
+        'CLAUDE.md': '@docs/a.md',
+        'docs/a.md': '@b.md',
+        'docs/b.md': chars(100),
+        'b.md': chars(7),
+      }),
+      10 + 5 + 100,
+    )
+    assert.equal(
+      loads({
+        links: { 'CLAUDE.md': 'docs/a.md' },
+        'docs/a.md': '@b.md',
+        'docs/b.md': chars(100),
+        'b.md': chars(7),
+      }),
+      5 + 100,
+    )
+  })
+
+  test('is followed for four hops', () => {
+    const hops = Object.fromEntries(
+      [1, 2, 3, 4, 5].map((n) => [`hop${n}.md`, `@hop${n + 1}.md`]),
+    )
+    assert.equal(loads({ 'AGENTS.md': '@hop1.md', ...hops }), 5 * 8)
+  })
+
+  test('that comes back to its own file ends there', () => {
+    assert.equal(
+      loads({
+        'AGENTS.md': '@CLAUDE.md @a.md',
+        'CLAUDE.md': '@AGENTS.md',
+        'a.md': '@a.md @AGENTS.md',
+      }),
+      16 + 10 + 16,
+    )
+  })
+})
+
+describe('another folder', () => {
+  test('has the same limit on its own', () => {
+    assert.deepEqual(
+      over({
+        'AGENTS.md': chars(LIMIT),
+        'src/db/AGENTS.md': chars(LIMIT),
+        'src/ui/CLAUDE.md': chars(LIMIT + 2),
+        'apps/api/AGENTS.md': chars(LIMIT + 3),
+        'apps/api/docs/a.md': chars(4),
+        'apps/api/.claude/CLAUDE.md': '@../docs/a.md',
+        links: { 'apps/api/CLAUDE.md': 'AGENTS.md' },
+      }),
+      { 'src/ui/CLAUDE.md': 2, 'apps/api/AGENTS.md': 3 + 13 + 4 },
+    )
+  })
+
+  test('does not count when it is a skill, a package or not the app’s', () => {
+    const long = { 'AGENTS.md': chars(9000), 'CLAUDE.md': chars(9000) }
+    const under = (folder) =>
+      Object.fromEntries(
+        Object.entries(long).map(([file, text]) => [`${folder}/${file}`, text]),
+      )
+    const files = {
+      ...under('.agents/skills/tables'),
+      ...under('.agents/skills/tables/references'),
+      '.agents/skills/tables/SKILL.md': '# Tables\n',
+      ...under('node_modules/tool'),
+      ...under('packages/a/node_modules/tool'),
+      ...under('out'),
+      '.gitignore': 'out/\n',
+      ...leftovers(long),
+    }
+    assert.deepEqual(over(files), {})
+
+    // A worktree or a submodule is a repository of its own.
+    const app = repo({ 'AGENTS.md': 'x' })
+    const inner = join(app, '.claude/worktrees/w1')
+    execFileSync('git', ['init', '-q', inner])
+    write(inner, long)
+    assert.deepEqual(run({ app, settings: {} }).findings, [])
+  })
+
+  test('counts beside a skill, and in the folder that holds the skills', () => {
+    const text = chars(LIMIT + 1)
+    assert.deepEqual(
+      over({
+        'SKILL.md': '# The whole repository is a skill\n',
+        'AGENTS.md': text,
+        '.claude/skills/AGENTS.md': text,
+        '.claude/skills/tables/SKILL.md': '# Tables\n',
+      }),
+      { 'AGENTS.md': 1, '.claude/skills/AGENTS.md': 1 },
+    )
+  })
+})
+
+test('an app in a folder of its repository answers for its own files', () => {
+  const files = {
+    'AGENTS.md': chars(9000),
+    'docs/shared.md': chars(10),
+    // What it imports from above counts, because it loads with the file.
+    'apps/web/CLAUDE.md': `@../../docs/shared.md ${chars(LIMIT)}`,
+    'apps/web/src/AGENTS.md': chars(LIMIT + 1),
+    'apps/api/AGENTS.md': chars(9000),
+  }
+  assert.deepEqual(over(files, 'apps/web'), {
+    'CLAUDE.md': 22 + 10,
+    'src/AGENTS.md': 1,
+  })
+})
+
+describe('what it says', () => {
+  const said = (files) => {
+    const { findings, explain } = run({ app: repo(files), settings: {} })
+    return explain(findings)
+  }
+
+  test('the size, the limit, each file, and what to do', () => {
+    const [message, ...more] = said({
+      'AGENTS.md': chars(6000),
+      'CLAUDE.md': '@AGENTS.md\n@docs/a.md\n',
+      'docs/a.md': chars(1500),
+    })
+    assert.deepEqual(more, [])
+    assert.equal(
+      message,
+      'AGENTS.md: an agent loads 7,522 characters at the start of every session, and the limit is 5,000 (standards/agent-file-size, §5.4). They are in AGENTS.md (6,000), CLAUDE.md (22), docs/a.md (1,500, imported). Keep what every task needs, and a table that says which page to read for which work. Move the rest to those pages. Name such a page without the @, because an import loads at once. A file that standards-baseline.json already allows over the limit may shrink, and never grow.',
+    )
+  })
+
+  test('when the file of another folder loads, and no word of imports without one', () => {
+    const [message] = said({ 'src/db/AGENTS.md': chars(5001) })
+    assert.match(
+      message,
+      /^src\/db\/AGENTS\.md: an agent loads 5,001 characters when it starts to work in src\/db\//,
+    )
+    assert.doesNotMatch(message, /@/)
+  })
+})
+
+test('it takes no setting, so no app has another limit', () => {
+  assert.throws(
+    () => run({ app: repo({}), settings: { limit: 9000 } }),
+    /has no setting "limit"/,
+  )
+})
+
+test('it stops where git gives no answer', () => {
+  const app = tempDir('no-git')
+  write(app, { 'AGENTS.md': chars(9000) })
+  assert.throws(() => run({ app, settings: {} }), /git gives no answer in/)
+})
+
+describe('a file that is over the limit when the app adopts the check', () => {
+  const check = (app, expected) => {
+    const { code, out } = runner(app, ['--check'])
+    assert.equal(code, expected ? 1 : 0, out)
+    if (expected) assert.match(out, expected)
+  }
+
+  test('waits in the baseline, where it may shrink and never grow', () => {
+    const app = makeApp({
+      files: {
+        '.standards.json': { profiles: ['rust-cli'] },
+        'AGENTS.md': chars(130_000),
+      },
+    })
+    const seeded = () => readJson(app, 'standards-baseline.json').seeded[RULE]
+    assert.equal(runner(app, ['--source', makeSource()]).code, 0)
+    check(app, /does not record any rule yet: run .* --baseline/)
+    assert.match(
+      runner(app, ['--baseline']).out,
+      /agent-file-size: adopted with 125000/,
+    )
+    assert.deepEqual(seeded(), { 'AGENTS.md': 125_000 })
+    check(app)
+
+    write(app, { 'AGENTS.md': chars(130_001) })
+    check(app, /AGENTS\.md: an agent loads 130,001 characters/)
+    // Another run of --baseline takes no growth in.
+    runner(app, ['--baseline'])
+    assert.deepEqual(seeded(), { 'AGENTS.md': 125_000 })
+    check(app, /AGENTS\.md: an agent loads 130,001 characters/)
+
+    write(app, { 'AGENTS.md': chars(6000) })
+    check(app, /allows more of standards\/agent-file-size than there is/)
+    runner(app, ['--baseline'])
+    assert.deepEqual(seeded(), { 'AGENTS.md': 1000 })
+    check(app)
+    write(app, { 'AGENTS.md': chars(6001) })
+    check(app, /AGENTS\.md: an agent loads 6,001 characters/)
+  })
+
+  test('gets more room, or loses the check, only as a loosening', async () => {
+    const before = {
+      '.standards-version': {
+        version: '6.1.0',
+        sha: 'a'.repeat(40),
+        checks: { 'agent-files': {} },
+      },
+      '.standards.json': { profiles: ['rust-cli'], checks: {} },
+      'standards-baseline.json': {
+        adopted: { [RULE]: 900 },
+        seeded: { [RULE]: { 'AGENTS.md': 400 } },
+        exempt: [],
+      },
+    }
+    const app = repo(before)
+    cpSync(
+      join(ROOT, 'checks/agent-files'),
+      join(app, 'standards/agent-files'),
+      { recursive: true },
+    )
+    commitAll(app)
+    execFileSync('git', ['update-ref', 'refs/remotes/origin/main', 'HEAD'], {
+      cwd: app,
+    })
+    const baseline = before['standards-baseline.json']
+    const reason = 'why not'
+    for (const [change, expected] of [
+      [{}, null],
+      [
+        {
+          'standards-baseline.json': {
+            ...baseline,
+            seeded: { [RULE]: { 'AGENTS.md': 450 } },
+          },
+        },
+        `${RULE}: AGENTS.md, 50 more`,
+      ],
+      [
+        {
+          'standards-baseline.json': {
+            ...baseline,
+            exempt: [{ rule: RULE, at: 'AGENTS.md', count: 50, reason }],
+          },
+        },
+        `${RULE}: AGENTS.md, new exemption for 50. Reason given: "why not"`,
+      ],
+      [
+        {
+          '.standards.json': {
+            profiles: ['rust-cli'],
+            checks: { 'agent-files': { off: reason } },
+          },
+        },
+        'agent-files: off. Reason given: "why not"',
+      ],
+    ]) {
+      write(app, { ...before, ...change })
+      const lines = []
+      await loosened({ app, print: (line) => lines.push(line) })
+      const blocked = lines.filter((line) => line.startsWith('  - '))
+      assert.deepEqual(blocked, expected ? [`  - ${expected}`] : [])
+    }
+  })
+})

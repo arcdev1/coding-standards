@@ -149,6 +149,7 @@ to `standards/<name>/`. You import it, and never edit it.
 | `bdd-coverage`      | Refuses a page that no scenario that runs, and no step, names                                | `typescript`                                            |
 | `host-rules`        | Asks GitHub or Gitea, on a schedule, whether the branch rules still hold                     | `yaml`                                                  |
 | `client-canary`     | Looks for server values in the client build, in CI                                           | `yaml`                                                  |
+| `agent-files`       | Refuses more than 5,000 characters in the `AGENTS.md` and `CLAUDE.md` that an agent loads    | git                                                     |
 | `loosening`         | Lists what a change loosens in the guards of the standard, for the owner's approval         | `yaml`                                                  |
 
 Which checks an app gets depends on its profile:
@@ -156,9 +157,9 @@ Which checks an app gets depends on its profile:
 | Profile                      | Checks                                       |
 | ---------------------------- | -------------------------------------------- |
 | `tanstack-start`             | all of them                                  |
-| `capacitor-pwa`              | `import-loops`, `ci-workflows`, `migrations`, `loosening` |
-| `python-fastapi`             | `ci-workflows`, `loosening`                  |
-| `kotlin-spring`, `rust-cli`  | none                                         |
+| `capacitor-pwa`              | `import-loops`, `ci-workflows`, `migrations`, `agent-files`, `loosening` |
+| `python-fastapi`             | `ci-workflows`, `agent-files`, `loosening`   |
+| `kotlin-spring`, `rust-cli`  | `agent-files`                                |
 
 A check reaches your app in one of three ways, named by `wiring.kind` in its `check.json`:
 
@@ -220,7 +221,8 @@ violation fails lint or the schema test, and so does an entry whose code was fix
   counts may never add up to more.
 - `seeded` holds what is left of them, by file for a lint rule and by table, column or
   key for the schema, by import (`src/a.ts -> src/b.ts`) for a loop, and by file and name
-  (`src/order/order-fns.ts#placeOrderFn`) for most of the others.
+  (`src/order/order-fns.ts#placeOrderFn`) for most of the others. For `agent-files` it is the
+  number of characters over the limit.
 - `exempt` is written by hand, for a violation that has to stay:
   `{ "rule": "standards/named-export", "at": "src/plugin.ts", "count": 1, "reason": "…" }`.
   An entry with no reason fails `standards:check`.
@@ -381,6 +383,20 @@ that takes settings:
 - **`ci-workflows`** has no settings of its own. An app whose full run starts by a label needs `owner`,
   and a first job that runs `standards/ci-workflows/ready-mark.mjs`. That step takes the label off at a
   new commit, and refuses a label that the pull request's author gave.
+- **`agent-files`** has no settings, because the limit is the same in every app. The `AGENTS.md` and
+  `CLAUDE.md` at the app's root count together, and so do those of each other folder.
+  - **It counts what a session loads.** A file behind a symlink counts once. A file that an `@path`
+    import brings in counts too, by
+    [the rules of Claude Code](https://code.claude.com/docs/en/memory#import-additional-files): from
+    the folder of the file that holds it, for four hops, and not in backticks. The two files in
+    `.claude/` count with the folder that holds it.
+  - **It leaves out** a folder with a `SKILL.md`, `node_modules`, what git ignores, and another
+    repository inside the app. In an app that is not at the root of its repository, it also leaves out
+    the files above the app, unless the app's own files import them.
+  - **A file over the limit may wait in the baseline.** It may shrink there, and never grow. Run
+    `--baseline` again after each change that makes it smaller. An `exempt` entry needs the number of
+    characters as its `count`. In an app that has `loosening`, the owner approves that entry and every
+    higher count.
 
 **In a workspace, `import-loops` needs the list of package folders,** because each package has its
 own aliases. Without `packages` it reads the app as one package.
@@ -483,6 +499,29 @@ In CI the list needs the history: give the checkout of that step `fetch-depth: 0
   agents' reach.
 - A pull request's own CI files can report a green result under the job's name. That does not open the
   merge while the real job is red. The job lists a new right to write a status as a loosening.
+
+### Take 6.1 in an app that has 6.0
+
+Do this in one pull request. An app that still has 5.1 does the steps of
+[the next section](#take-52-in-an-app-that-has-51) in the same one, with the 6.1 runner.
+
+1. Copy the 6.1 `scripts/standards-sync.mjs` into the app, then run it with no arguments to sync. The
+   older runner stops with "Maximum call stack size exceeded" when a file is far over the limit and grows.
+2. **On `kotlin-spring` and `rust-cli`** this is the first check. Run
+   `node scripts/standards-sync.mjs --init`, and do what it prints: the formatter leaves `/standards/`
+   alone, and CI runs `standards:check`.
+3. Run `node scripts/standards-sync.mjs --baseline`, with the test database running if the app has
+   `postgres-schema`. It records how many characters each `AGENTS.md` or `CLAUDE.md` is over the limit.
+4. Commit `standards-baseline.json` with the sync.
+
+**Then bring each file under the limit,** in the same pull request or in one of its own:
+
+1. Keep what every task needs. Move the rest to pages, one for each kind of work.
+2. Add a table that says which page to read for which work. Write each path without an `@`: an import
+   loads at once, so it counts. An import of `CODING_STANDARDS.md` alone is far over the limit.
+3. Tell your agents, where they read how to finish a ticket, to add to those pages or to the developer
+   guide.
+4. Run `--baseline` again, and commit the file.
 
 ### Take 5.2 in an app that has 5.1
 

@@ -13,6 +13,39 @@ app records what it already has with `--baseline`, so none of its existing code 
 code is held to the check. `standards:check` still fails between the sync and that first
 `--baseline`, so both go in one pull request.
 
+## 6.1.0 — 2026-12-27
+
+The files that an agent loads at the start of every session have a size limit, and `standards:check`
+holds them to it. An app's file had grown past 130,000 characters, because each finished ticket added
+to it and nothing limited it.
+
+Before you take this version, follow "Take 6.1 in an app that has 6.0" in the README, in one pull
+request. `standards:check` fails until it is done. No new package is needed.
+
+Still to do after the adoption: bring each file under the limit. The baseline holds the files that are
+over it, so `standards:check` is green without that.
+
+Added:
+
+- `agent-files`, for every profile: the `AGENTS.md` and `CLAUDE.md` of an app hold at most 5,000
+  characters together, with every file that they import. Those of another folder have the same limit on
+  their own. A skill's folder has none. The baseline holds the number of characters over the limit, so
+  a file that waits there may shrink and never grow. Its rule is `agent-file-size`. It is the first
+  check for `kotlin-spring` and `rust-cli`, and needs Node and git alone.
+
+Rules whose meaning changes:
+
+- Core §5.4: the root instruction file has a limit of 5,000 characters, and a table that says which page
+  to read for which work. Finished work adds to those pages or to the developer guide. Before, the text
+  said only that the root file holds what every task needs.
+
+Fixed:
+
+- Core §11: the seed of a shuffled run replays the order of the tests inside a file only, because files
+  run in parallel. The earlier text said that a failure replays with that seed.
+- `standards:check` no longer stops with "Maximum call stack size exceeded" when one rule finds more than
+  about 100,000 violations.
+
 ## 6.0.0 — 2026-12-27
 
 A slowed-down test run is no longer allowed. It took 60% and 71% of the two gates measured for

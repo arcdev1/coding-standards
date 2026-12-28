@@ -3,6 +3,7 @@ name: kotlin-spring
 title: Kotlin on Spring Boot
 summary: A Kotlin JVM service on Spring Boot 4 and Spring MVC, typically an internal HTTP service with no UI of its own, built with Gradle and checked with spotless, ktlint and detekt.
 references: ci, test-harness
+checks: agent-files
 ---
 
 <!-- slot: stack -->
@@ -68,6 +69,10 @@ step runs the formatter alone:
 | `typecheck` | `./gradlew typecheck`, the Kotlin compile of main and test                     |
 | `test`      | `./gradlew test`                                                               |
 | `test:e2e`  | none of its own: the consuming app's suite ([§11.1](#111-end-to-end-coverage)) |
+
+**The sync copies one check into `standards/`, beside this file.** `standards:check` runs it, and it
+needs Node and git alone. **`agent-files`** counts the characters of `AGENTS.md` and `CLAUDE.md` that
+an agent loads ([§5.4](#54-agent-instructions)).
 <!-- /slot -->
 
 <!-- slot: 3 -->

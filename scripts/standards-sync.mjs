@@ -115,10 +115,16 @@ const DEFAULT_PROFILES = ['tanstack-start']
 // --check misses a check that somebody deleted together with its record. `pnpm
 // build:check` compares both lists with the profiles and the manifests.
 export const PROFILE_CHECKS = {
-  'capacitor-pwa': ['import-loops', 'ci-workflows', 'migrations', 'loosening'],
-  'kotlin-spring': [],
-  'python-fastapi': ['ci-workflows', 'loosening'],
-  'rust-cli': [],
+  'capacitor-pwa': [
+    'import-loops',
+    'ci-workflows',
+    'migrations',
+    'agent-files',
+    'loosening',
+  ],
+  'kotlin-spring': ['agent-files'],
+  'python-fastapi': ['ci-workflows', 'agent-files', 'loosening'],
+  'rust-cli': ['agent-files'],
   'tanstack-start': [
     'tanstack-lint',
     'postgres-schema',
@@ -132,6 +138,7 @@ export const PROFILE_CHECKS = {
     'statement-counts',
     'host-rules',
     'client-canary',
+    'agent-files',
     'loosening',
   ],
 }
@@ -1178,7 +1185,9 @@ async function runProblems({ dest, check }) {
     const found = result.findings.filter(({ rule }) => rule === id)
     const counts = {}
     for (const { at } of found) counts[at] = (counts[at] ?? 0) + 1
-    fresh.push(...found.filter(({ at }) => counts[at] > (allowed[at] ?? 0)))
+    // One by one: a check can find more than a single call takes as arguments.
+    for (const finding of found)
+      if (counts[finding.at] > (allowed[finding.at] ?? 0)) fresh.push(finding)
     const stale = Object.keys(allowed).filter(
       (at) => (counts[at] ?? 0) < allowed[at],
     )

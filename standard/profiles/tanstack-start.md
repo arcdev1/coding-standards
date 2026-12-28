@@ -3,7 +3,7 @@ name: tanstack-start
 title: TanStack Start
 summary: Full-stack React on TanStack Start, with Drizzle over PostgreSQL, Better Auth, shadcn/ui, Vitest and playwright-bdd.
 references: postgres, drizzle, ci, test-harness, tanstack-testing, visual-directions
-checks: tanstack-lint, postgres-schema, import-loops, ci-workflows, migrations, permission-census, app-config, text-entries, bdd-coverage, statement-counts, host-rules, client-canary, loosening
+checks: tanstack-lint, postgres-schema, import-loops, ci-workflows, migrations, permission-census, app-config, text-entries, bdd-coverage, statement-counts, host-rules, client-canary, agent-files, loosening
 ---
 
 <!-- slot: stack -->
@@ -122,6 +122,8 @@ The sync copies these checks into `standards/`, beside this file:
   is gone ([§12.1](#121-continuous-integration-and-deploys)).
 - **`client-canary`** builds the app in CI with a marker in each server variable, and looks for the
   markers in the client files ([§6](#6-server--client-boundary)).
+- **`agent-files`** counts the characters of `AGENTS.md` and `CLAUDE.md` that an agent loads
+  ([§5.4](#54-agent-instructions)).
 - **`loosening`** lists what a change loosens in these guards, for the owner's approval
   ([§12](#12-version-control-and-workflow)).
 

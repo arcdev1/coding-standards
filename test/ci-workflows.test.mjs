@@ -1468,6 +1468,8 @@ accepts('a secret in its one step, and the token of the run', [
     on: PUSH,
     job: `env: { GH_TOKEN: "\${{ secrets.GITHUB_TOKEN }}" }\n${GOOD.job}`,
   },
+  // Only under `secrets` does this word hand on every secret.
+  { on: PUSH, top: `${GOOD.top}\nenv: { STDIO: inherit }` },
 ])
 
 const last = (more) =>
@@ -1492,6 +1494,21 @@ refuses('a step that only reports', [
     'ci-report-only build pnpm audit',
   ],
 ])
+
+test('a step of a local action whose outcome the same action reads', () =>
+  assert.deepEqual(
+    found({
+      [CI]: workflow({ steps: '- uses: ./.github/actions/probe' }),
+      '.github/actions/probe/action.yml': `name: probe
+runs:
+  using: composite
+  steps:
+    - { id: probe, run: ./probe, shell: bash, continue-on-error: true }
+    - { run: ./again, shell: bash, if: "steps.probe.outcome == 'failure'" }
+`,
+    }),
+    [],
+  ))
 
 accepts('a step whose outcome is read, and one of the schedule', [
   {

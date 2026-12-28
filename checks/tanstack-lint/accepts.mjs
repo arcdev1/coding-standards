@@ -201,10 +201,22 @@ function onlyParses(node, context) {
 // list they pass there, as an empty page has none of its texts.
 const NEEDS_ELEMENT =
   /^(toHave(Attribute|Text|Class|CSS|Id|Values?|Role|JSProperty|AccessibleName|AccessibleDescription)|toContain(Text|Class)|toBe(Checked|Disabled|Enabled|Editable|Empty|Focused)|toMatchAriaSnapshot)$/
+const TAKES_LIST = /^to(Have|Contain)(Text|Class)$/
 const PRESENCE = /^(toBe(Visible|Attached|InViewport)|toHave(Count|URL|Title))$/
 // Playwright waits for the element before each of these.
 const ACTION =
   /^(click|dblclick|tap|fill|check|uncheck|selectOption|hover|setInputFiles)$/
+
+/** True for a text or a pattern, also through a `const` or a value typed `string`. */
+function isOneText(expression, context) {
+  const node = expression && valueOf(expression, context)
+  if (node?.type !== 'Identifier')
+    return /^(Literal|TemplateLiteral)$/.test(node?.type)
+  const [definition] = variableOf(node, context)?.defs ?? []
+  return (
+    definition?.name.typeAnnotation?.typeAnnotation.type === 'TSStringKeyword'
+  )
+}
 
 /** What `expect(…)` asserts in a call, as { matcher, isNegated, isAbsence }, or null. */
 function assertionOf(call, context) {
@@ -218,9 +230,9 @@ function assertionOf(call, context) {
   if (!isExpect) return null
   const matcher = property.name
   const [first] = call.arguments
-  const isList = first && valueOf(first, context)?.type === 'ArrayExpression'
   const isAbsence = isNegated
-    ? !NEEDS_ELEMENT.test(matcher) || (isList && matcher !== 'toHaveValues')
+    ? !NEEDS_ELEMENT.test(matcher) ||
+      (TAKES_LIST.test(matcher) && !isOneText(first, context))
     : matcher === 'toBeHidden' ||
       (matcher === 'toHaveCount' && first?.value === 0)
   return { matcher, isNegated, isAbsence }

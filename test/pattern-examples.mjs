@@ -339,6 +339,8 @@ export const patternExamples = {
       "Then('x', async ({}, text) => { await expect(list.getByText(text)).not.toBeVisible() })",
       // An empty page has none of the texts of a list.
       "Then('x', async ({ page }) => { await expect(page.getByRole('row')).not.toHaveText(['a']) })",
+      "Then('x', async ({ page }, names: string[]) => { await expect(page.getByRole('row')).not.toHaveText(names) })",
+      "Then('x', async ({ page }) => { await expect(page.getByRole('row')).not.toContainText(await old()) })",
       "Then('x', async ({ page }) => { await expect(page.getByRole('row')).not.toHaveCount(3) })",
       // What proves the page comes too late, may not run, or waits for nothing.
       "Then('x', async ({ page }) => { await expect(a).toBeHidden(); await b.click() })",
@@ -351,6 +353,8 @@ export const patternExamples = {
       // Without the element, these fail.
       "Then('x', async ({ page }) => { await expect(page.getByTestId('row')).not.toHaveAttribute('data-sent', 'true') })",
       "Then('x', async ({ page }) => { await expect(row).not.toBeChecked(); await expect(a).toBeHidden() })",
+      "Then('x', async ({ page }, name: string) => { await expect(page.getByRole('row')).not.toHaveText(name) })",
+      "Then('x', async ({ page }) => { await expect(page.getByRole('row')).not.toHaveClass(/sent/) })",
       // The step opens it first.
       "Then('x', async ({ page }) => { await page.getByRole('row').click(); await expect(a).toHaveCount(0) })",
       "import { openRow } from './support/ui'\nThen('x', async ({ page }) => { await openRow(page); await expect(a).toHaveCount(0) })",

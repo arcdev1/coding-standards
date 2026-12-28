@@ -35,6 +35,8 @@ const HOMES = {
   'src/email/send-email.ts':
     "import nodemailer from 'nodemailer/lib/mailer'\nexport const sendMail = (mail) => nodemailer.send(mail)\n",
   'src/styles.css': ':root {}\n',
+  'src/db/index.ts':
+    "import '@tanstack/react-start/server-only'\nexport const db = 1\n",
 }
 
 function synced({ eslint, settings = {}, files = {} }) {

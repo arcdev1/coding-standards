@@ -3,8 +3,8 @@
 // Vendored from arcdev1/coding-standards. Do not edit: `standards:check` fails on a
 // hand edit.
 
-import { existsSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { existsSync, readFileSync, statSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { bare, functionsAround, isFunction, variableOf } from './nodes.mjs'
@@ -62,17 +62,21 @@ function* chainOf(call) {
 }
 
 /** True when each join adds one row at most, or the limit counts groups. */
-function keepsRows(call) {
+function keepsRows(call, context) {
   const calls = [...chainOf(call)]
   if (calls.some((c) => calleeName(c) === 'groupBy')) return true
   return calls
     .filter((c) => /^(left|right|inner|full)Join$/.test(calleeName(c)))
-    .every(({ arguments: [table, on] }) =>
-      // `eq(line.orderId, order.id)`: the id of the joined table names one row.
-      on?.arguments?.some((side) => {
-        const { object, property } = bare(side)
-        return property?.name === 'id' && object.name === table.name
-      }),
+    .every(
+      ({ arguments: [table, on] }) =>
+        on &&
+        // `eq(line.orderId, order.id)`: the id of the joined table names one row.
+        [...within(on, context)].some(
+          (n) =>
+            n.type === 'MemberExpression' &&
+            n.property.name === 'id' &&
+            n.object.name === table.name,
+        ),
     )
 }
 
@@ -147,12 +151,54 @@ function isCountedInSql(node, context) {
   return !isSum || isReported
 }
 
+const MARKED = /^\s*import\s+['"]@tanstack\/react-start\/server-only['"]/m
+
+/** True for an import of a module that has the marker, so a build stops at that one. */
+function hasMarker(from, context) {
+  if (!/^([#@~]|\.{1,2})\//.test(from)) return false
+  const path = from.startsWith('.')
+    ? resolve(dirname(context.filename), from)
+    : join(APP, from.replace(/^[#@~]\//, 'src/'))
+  const file = ['', '.ts', '.tsx', '/index.ts']
+    .map((ending) => path + ending)
+    .find((name) => existsSync(name) && statSync(name).isFile())
+  return file !== undefined && MARKED.test(readFileSync(file, 'utf8'))
+}
+
+/** True in a module that imports a marked one: no client file can reach it. */
+const isMarkedBelow = (_, context) =>
+  context.sourceCode.ast.body.some(
+    (statement) =>
+      statement.type === 'ImportDeclaration' &&
+      statement.importKind !== 'type' &&
+      hasMarker(statement.source.value, context),
+  )
+
+/** True when the `try` only reads a text, which fails in one way: `JSON.parse(text)`. */
+function onlyParses(node, context) {
+  let clause = node
+  while (clause.type !== 'CatchClause') clause = clause.parent
+  const calls = [...within(clause.parent.block, context)].filter(({ type }) =>
+    /^(Call|New)Expression$/.test(type),
+  )
+  return (
+    calls.length > 0 &&
+    calls.every(({ callee }) =>
+      /^(JSON\.parse|URL|RegExp|BigInt|atob|decodeURI(Component)?)$/.test(
+        context.sourceCode.getText(callee),
+      ),
+    )
+  )
+}
+
 const isTypeOnly = ({ specifiers }) =>
   specifiers?.length > 0 && specifiers.every((s) => s.exportKind === 'type')
 
 /** By rule: `(node, context)` is true for a match that is right. */
 export const accepts = {
   're-export': isTypeOnly,
+  'secret-marker': isMarkedBelow,
+  'catch-all-result': onlyParses,
   'transaction-result': hasWrittenNothing,
   'limit-on-join': keepsRows,
   'stylesheet-rerun': () => !existsSync(join(APP, 'src/styles.css')),

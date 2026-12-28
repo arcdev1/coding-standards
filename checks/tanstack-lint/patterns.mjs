@@ -58,11 +58,12 @@ const PATTERNS = [
   },
   {
     name: 'secret-marker',
+    accept: accepts['secret-marker'],
     ...APP,
     message:
       "Make `import '@tanstack/react-start/server-only'` the first import: this module reads a secret (§6).",
     selectors: () => [
-      'Program:not(:has(ImportDeclaration[source.value="@tanstack/react-start/server-only"])) MemberExpression[object.object.name="process"][object.property.name="env"][property.name=/(SECRET|TOKEN|PASSWORD|_KEY)$/]',
+      'Program:not(:has(ImportDeclaration[source.value="@tanstack/react-start/server-only"])) MemberExpression[object.object.name="process"][object.property.name="env"][property.name=/^(?!VITE_|.*PUBLIC).*(SECRET|TOKEN|PASSWORD|_KEY)$/]',
     ],
   },
   {
@@ -238,6 +239,7 @@ const PATTERNS = [
   },
   {
     name: 'catch-all-result',
+    accept: accepts['catch-all-result'],
     ...APP,
     message:
       'Catch the one error you expect and let the rest go up: this turns a bug into an ordinary failure (§5.2).',
@@ -399,7 +401,7 @@ const PATTERNS = [
       const positive =
         'CallExpression[callee.object.type="CallExpression"][callee.property.name!="toBeHidden"]:not([callee.property.name="toHaveCount"][arguments.0.value=0]):matches([callee.object.callee.name="expect"],[callee.object.callee.object.name="expect"])'
       return [
-        `CallExpression[callee.name="Then"]:has(${negated}):not(:has(${positive}))`,
+        `CallExpression[callee.name="Then"]:has(${negated}):not(:has(${positive})):not(:has(CallExpression[callee.name=/^(expect|assert|verify)[A-Z]/]))`,
       ]
     },
   },

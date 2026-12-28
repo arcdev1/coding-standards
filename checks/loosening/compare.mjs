@@ -21,6 +21,12 @@ import { toolConfigChanges } from './tool-configs.mjs'
 const GATE_SCRIPTS = ['check', 'lint', 'typecheck', 'test', 'standards:check']
 const RUNNER = 'scripts/standards-sync.mjs'
 const TEXT = /^CODING_STANDARDS(\.[\w-]+)?\.md$/
+// The files of the standard in an app, and the app's answers to it.
+const NAMES =
+  /^(CODING_STANDARDS(\.[\w-]+)?\.md|scripts\/standards-sync\.mjs|standards\/.+|\.standards(\.json|-version)|standards-baseline\.json)$/
+const ANY_CASE = new RegExp(NAMES, 'i')
+/** As a disk that ignores case reads a path: some letters are the same only in capitals. */
+const fold = (path) => path.toUpperCase().toLowerCase()
 const DEFAULT_PROFILES = ['tanstack-start']
 export const APPROVAL_FILE =
   /^\.(github|gitea)\/workflows\/standards-approval\.yml$/
@@ -562,6 +568,15 @@ async function ownFileChanges(input) {
   const [old, now] = [before.meta?.version, after.meta.version]
   if (old && isLower(now, old))
     lines.push(`the coding standard went from ${old} to ${now}`)
+
+  for (const file of trees.after.files.filter((f) => isTouched(changes, f))) {
+    const isOf = (path, start, names) =>
+      path.startsWith(start) && names.test(path.slice(start.length))
+    if (isOf(fold(file), fold(folder), ANY_CASE) && !isOf(file, folder, NAMES))
+      lines.push(
+        `${file}: a name of the standard in another case. A disk that ignores case puts it in the place of the real file (${contentOf(trees.after.read(file))})`,
+      )
+  }
 
   const ofApp = ({ files }) =>
     files

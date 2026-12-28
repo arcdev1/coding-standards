@@ -11,6 +11,16 @@ import { bare, functionsAround, isFunction, variableOf } from './nodes.mjs'
 
 const APP = join(dirname(fileURLToPath(import.meta.url)), '../..')
 
+/** The value of a `const`, or the node itself. */
+function valueOf(expression, context) {
+  const node = bare(expression)
+  if (node?.type !== 'Identifier') return node
+  const [definition] = variableOf(node, context)?.defs ?? []
+  return definition?.type === 'Variable' && definition.parent.kind === 'const'
+    ? bare(definition.node.init)
+    : node
+}
+
 /** Every node inside `node`, itself included. */
 export function* within(node, context) {
   yield node
@@ -127,6 +137,16 @@ function hasGivenShape(node, context) {
   )
 }
 
+/** True unless a program adds to a version it read: `version: read.version + 1`, also through a `const`. */
+function isCountedInSql(node, context) {
+  const value = valueOf(node.value, context)
+  const isSum = value?.type === 'BinaryExpression' && value.operator === '+'
+  // In a repository, `version-increment` reports a sum that stands in place.
+  const isReported =
+    /-repo\.ts$/.test(context.filename) && value === bare(node.value)
+  return !isSum || isReported
+}
+
 const isTypeOnly = ({ specifiers }) =>
   specifiers?.length > 0 && specifiers.every((s) => s.exportKind === 'type')
 
@@ -139,6 +159,7 @@ export const accepts = {
   'query-per-item': onlyCallsPackages,
   'one-statement-transaction': sendsMore,
   'positional-parameters-inside': hasGivenShape,
+  'version-from-code': isCountedInSql,
 }
 
 // ---- query-in-loop ----
@@ -177,16 +198,6 @@ function wholeOf(query) {
   )
     node = node.parent
   return node
-}
-
-/** The value of a `const`, or the node itself. */
-function valueOf(expression, context) {
-  const node = bare(expression)
-  if (node?.type !== 'Identifier') return node
-  const [definition] = variableOf(node, context)?.defs ?? []
-  return definition?.type === 'Variable' && definition.parent.kind === 'const'
-    ? bare(definition.node.init)
-    : node
 }
 
 /** True for a list put in order: `ids.sort()`, `[...ids].toSorted()`, also through a `const`. */

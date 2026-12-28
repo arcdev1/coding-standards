@@ -1312,6 +1312,11 @@ const rules = {
     "This setting outlives its transaction, and the next request gets the connection with it. Send `select set_config('app.tenant_id', ${tenantId}, true)` as the first statement of the transaction. Set what is the same for every request on the database or the role, in a migration (§7.5).",
     sessionSettings,
   ),
+  'script-sql-raw': refuse(
+    "CallExpression[callee.object.name='sql'][callee.property.name='raw']",
+    'Pass the value as a parameter, `sql`…${value}``, or a name with `sql.identifier()`: a script sends what `sql.raw()` holds as it is, on a real database (§7.2).',
+    (node, context) => isConstantText(node.arguments[0], context),
+  ),
   'query-in-loop': rule(
     'Never run a query in a loop: load or write all rows with one statement (§7.5).',
     queriesInLoops,
@@ -1613,6 +1618,7 @@ export default [
   block({ files: [REPO], ignores: TEST_CODE, names: ['optional-scope'] }),
   block({ files: [SOURCE], ignores: TEST_CODE, names: ['session-setting'] }),
   block({ files: [SOURCE], ignores: TEST_CODE, names: ['query-in-loop'] }),
+  block({ files: ['scripts/**/*.ts'], names: ['script-sql-raw'] }),
   ...patterns.map(({ name, files, ignores }) =>
     block({ files, ignores, names: [name] }),
   ),

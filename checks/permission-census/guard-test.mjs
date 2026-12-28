@@ -1,10 +1,11 @@
 // Each guard has a test that expects its refusal (§8.1). The census proves that an edge
 // names a guard. Only a test proves that the guard lets nobody through.
 //
-// A test counts when its code names the guard, or an edge that has this very guard, itself
-// or inside another guard, and also the refusal: FORBIDDEN or 403 for a permission,
-// NOT_AUTHENTICATED or 401 for a sign-in or a shared token. A route is named by its address. It is read as text and never run, so the reviewer
-// looks whether the two belong together. A guard that a package declares has its tests there.
+// A test counts when its code names the guard, or an edge that has one of its kind, and also
+// the refusal: FORBIDDEN or 403 for a permission, NOT_AUTHENTICATED or 401 for a sign-in or
+// a shared token. A route is named by its address too. It is read as text and never run, so
+// the reviewer looks whether the two belong together. A guard that a package declares has
+// its tests there.
 
 import { readdirSync } from 'node:fs'
 import { join, posix } from 'node:path'
@@ -22,15 +23,25 @@ const REFUSALS = {
   guards: {
     said: /\b(FORBIDDEN|403)\b/,
     wanted: 'FORBIDDEN',
+    levels: ['guard'],
   },
   signedIn: {
     said: /\b(NOT_AUTHENTICATED|UNAUTHENTICATED|UNAUTHORIZED|401)\b/i,
     wanted: 'NOT_AUTHENTICATED or 401',
+    levels: ['guard', 'signedIn'],
   },
   testGuards: {
     said: /\b(FORBIDDEN|NOT_FOUND|403|404)\b/,
     wanted: '404 outside tests',
+    levels: ['testGuards'],
   },
+}
+const { guards: PERMISSION, signedIn: SIGN_IN } = REFUSALS
+/** A guard of a shared token knows no person. */
+const TOKEN = {
+  said: new RegExp(`${PERMISSION.said.source}|${SIGN_IN.said.source}`, 'i'),
+  wanted: SIGN_IN.wanted,
+  levels: PERMISSION.levels,
 }
 
 export function untestedGuards({ ts, app, names, homes, edges, parse }) {
@@ -44,18 +55,18 @@ export function untestedGuards({ ts, app, names, homes, edges, parse }) {
         name,
         ...refusalOf({ ts, kind, name, homes, parse }),
       }))
-      .filter(({ name, said }) => {
-        const users = edges.filter(({ guards = [] }) =>
-          guards.some((guard) => holds({ guard, name, homes, parse })),
-        )
+      .filter(({ name, said, levels }) => {
+        const users = edges.filter(({ level }) => levels.includes(level))
+        const named = new Set([name, ...users.map((edge) => edge.name)])
         const isNamed = (word) =>
+          named.has(word) ||
           word.split(/\W+/).includes(name) ||
           (kind === 'testGuards' && word.includes('/api/test'))
         return !tests.some(
           (test) =>
             test.words.some((word) => said.test(word)) &&
             (test.words.some(isNamed) ||
-              users.some((edge) => isCalledIn({ edge, test }))),
+              users.some((edge) => isAskedIn({ edge, test }))),
         )
       })
       .map(({ name, wanted }) => {
@@ -68,9 +79,9 @@ export function untestedGuards({ ts, app, names, homes, edges, parse }) {
   )
 }
 
-/** Whether a test names a server function, or asks for a route or imports its file. */
-function isCalledIn({ edge: { serverFn, name, address, path }, test }) {
-  if (serverFn) return test.words.includes(name)
+/** Whether a test asks for a route by its address, or imports its file. */
+function isAskedIn({ edge: { serverFn, address, path }, test }) {
+  if (serverFn) return false
   const file = path.replace(/\.[cm]?[jt]sx?$/, '')
   if (test.imports.some((from) => `/${file}`.endsWith(`/${from}`))) return true
   if (!address || address === '/') return false
@@ -92,15 +103,15 @@ function isCalledIn({ edge: { serverFn, name, address, path }, test }) {
 }
 
 /**
- * The refusal that a test of the guard expects. A guard of a shared token knows no person
- * and throws NOT_AUTHENTICATED alone. One that takes a permission has to say FORBIDDEN.
+ * The refusal that a test of the guard expects. A guard that throws NOT_AUTHENTICATED alone,
+ * and takes no permission, is one of a shared token.
  */
 function refusalOf({ ts, kind, name, homes, parse }) {
   if (kind !== 'guards') return REFUSALS[kind]
   const { own } = parse(homes.get(name))
   const declared = own.get(name)
   if (!declared || (ts.isFunctionLike(declared) && declared.parameters.length))
-    return REFUSALS.guards
+    return PERMISSION
   // The code of the guard, with the functions of its own file that it calls.
   const texts = new Map()
   const add = (called) => {
@@ -111,30 +122,9 @@ function refusalOf({ ts, kind, name, homes, parse }) {
   }
   add(name)
   const text = [...texts.values()].join('\n')
-  return REFUSALS.signedIn.said.test(text) && !REFUSALS.guards.said.test(text)
-    ? REFUSALS.signedIn
-    : REFUSALS.guards
-}
-
-/** Whether a guard is `name`, or its declaration uses it, as a permission uses the sign-in. */
-function holds({ guard, name, homes, parse, seen = [] }) {
-  if (guard === name) return true
-  const path = homes.get(guard)
-  if (!path || seen.includes(guard)) return false
-  const { own, imports } = parse(path)
-  const text = own.get(guard)?.getText() ?? ''
-  const uses = (other) =>
-    // The name that this file has for it, which an import can change.
-    [
-      other,
-      ...[...imports].filter(([, i]) => i.name === other).map(([n]) => n),
-    ].some((n) => text.split(/[^\w$]+/).includes(n))
-  return [...homes.keys()].some(
-    (other) =>
-      other !== guard &&
-      uses(other) &&
-      holds({ guard: other, name, homes, parse, seen: [...seen, guard] }),
-  )
+  return SIGN_IN.said.test(text) && !PERMISSION.said.test(text)
+    ? TOKEN
+    : PERMISSION
 }
 
 /**

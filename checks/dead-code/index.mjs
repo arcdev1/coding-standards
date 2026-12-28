@@ -219,7 +219,7 @@ const placeOf = ({ type, file, name }) =>
 
 const MESSAGES = {
   [FILE]: ({ file }) =>
-    `${FILE} (§2): nothing uses ${file}. Delete it. When people run it by hand, give it a script in package.json. When a framework or a tool finds it by its name, name it under "entry" of dead-code in .standards.json, with the reason, and the owner approves that.`,
+    `${FILE} (§2): nothing uses ${file}. Delete it. When people run it by hand, give it a script in package.json that starts it, such as "node ${file}". When a framework or a tool finds it by its name, name it under "entry" of dead-code in .standards.json, with the reason, and the owner approves that.`,
   [EXPORT]: ({ type, file, name, line }) =>
     `${EXPORT} (§2): ${file}:${line} exports ${type === 'types' ? 'the type ' : ''}${name}, and no other file imports it. Delete it. When its own file uses it, delete only the word export.`,
   [DEPENDENCY]: ({ file, name }) =>

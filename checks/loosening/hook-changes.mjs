@@ -16,14 +16,16 @@ export function hookChanges({ trees, folder, before, after, changes }) {
   // Where the check is new, nobody has seen the hooks that are there.
   const isNew = !ruleOf(before)
   const { changed, renamed } = changes
+  const mayHold = (file) =>
+    file.startsWith(folder) && CODE.test(file) && !TEST.test(file)
   const lines = trees.after.files
-    .filter(
-      (file) => file.startsWith(folder) && CODE.test(file) && !TEST.test(file),
-    )
-    .filter((file) => isNew || changed.has(file))
+    .filter(mayHold)
+    .filter((file) => isNew || changed.has(file) || renamed.has(file))
     .flatMap((file) => {
-      const was = trees.before.read(renamed.get(file) ?? file)
-      const old = isNew || was === null ? [] : hooksIn(was)
+      const from = renamed.get(file) ?? file
+      // Nobody was asked about a tag in a script or a test.
+      const was = isNew || !mayHold(from) ? null : trees.before.read(from)
+      const old = was === null ? [] : hooksIn(was)
       return hooksIn(trees.after.read(file))
         .filter(
           ({ name, reason }) =>

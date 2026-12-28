@@ -197,6 +197,22 @@ describe('a hook for tests', () => {
       }),
     ]))
 
+  test('one that comes in from where the check reads none gives a line', () =>
+    Promise.all(
+      ['scripts/q.ts', 'src/test/q.ts', 'src/q.test.ts'].flatMap((from) =>
+        ['', 'export const more = 1\n'].map((extra) =>
+          blocks(
+            {
+              before: { ...adopted, [from]: hook('Why.') },
+              move: [[from, 'src/q.ts']],
+              after: extra ? { 'src/q.ts': hook('Why.') + extra } : {},
+            },
+            line('Why.', 'drain', 'src/q.ts'),
+          ),
+        ),
+      ),
+    ))
+
   test('without the check, a tag gives none', () =>
     passes({ after: { 'src/queue.ts': hook('Why.') } }))
 

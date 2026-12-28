@@ -1154,6 +1154,25 @@ test('its own slice and a test may import a repository', () => {
   )
 })
 
+test('a file named by both settings opens no repository either', () => {
+  const caller = 'src/invoice/invoice.ts'
+  const app = appWith(
+    { ...SERVED, [caller]: importing('order/order-repo') },
+    { settings: { compositionRoots: [caller], sharedHomes: [caller] } },
+  )
+  assertFails(app, `${CLOSED} (§4): ${caller}:1`)
+})
+
+test('a repository in a shared home belongs to no slice', () => {
+  assertPasses(
+    appWith({
+      'src/lib/flag.ts': X,
+      'src/lib/flag-repo.ts': X,
+      'src/invoice/invoice.ts': importing('lib/flag-repo'),
+    }),
+  )
+})
+
 test('no setting for one file opens a repository', () => {
   const app = appWith(
     { ...SERVED, 'src/invoice/invoice.ts': importing('order/order-repo') },
@@ -1173,6 +1192,14 @@ test('a shared home that imports a repository has one finding, not two', () => {
     `${HOME} (§4): src/lib/late.ts:1`,
   )
   assert.ok(!out.includes(CLOSED), out)
+  const named = assertFails(
+    appWith(
+      { ...SERVED, 'src/invoice/tax.ts': importing('order/order-repo') },
+      { settings: { sharedHomes: ['src/invoice/tax.ts'] } },
+    ),
+    `${HOME} (§4): src/invoice/tax.ts:1`,
+  )
+  assert.ok(!named.includes(CLOSED), named)
 })
 
 // ---- imports that dependency-cruiser does not report ----

@@ -419,12 +419,13 @@ test('no way to write a tag hides anything', async () => {
     ...['/** @public-api */', '/** see @public/x */', "/** '@public/x' */"],
     ...['// @public', '/* @beta text */', '/**@alias*/'],
     ...["export const q = /'/; /** it's (@public) */", "/** '@public' */"],
+    ...["// from '@public'", '/** import("@beta/x") */'],
   ]
   const hooks = [
     ...['/** `@internal` */', '/** (@internal) text */', '// @internal text'],
     ...['/** @internal @deprecated */', '/** see the @internal tag */'],
     ...['/** @internal/kit has it */', '/** @internal: text */'],
-    '/* @internal text */',
+    ...['/* @internal text */', '/** Taken from "@internal" */'],
     '/*\n * @internal text\n */',
   ]
   const exporting = (list, name) =>
@@ -491,7 +492,11 @@ test('a route counts before its generated tree exists', () => {
 test('git ignores the generated tree, and the check reads it all the same', async () => {
   const routes = Array.from({ length: 12 }, (_, i) => `r${i}`)
   const app = shopWith({
-    '.gitignore': 'node_modules\nsrc/routeTree.gen.ts\nout/\nsrc/try/\n',
+    '.gitignore':
+      'node_modules\nsrc/routeTree.gen.ts\nout/\nold/\n[[]old].js\nsrc/try/\n',
+    'scripts/out/[old].js': `import { deep } from '../../src/lib/deep.ts'\ndeep\n`,
+    'src/lib/deep.ts': 'export const deep = 1\n',
+    'src/lib/deep.test.ts': `import { deep } from './deep'\ndeep\n`,
     'src/routeTree.gen.ts':
       SHOP['src/routeTree.gen.ts'] +
       routes
@@ -525,6 +530,7 @@ test('git ignores the generated tree, and the check reads it all the same', asyn
   assert.deepEqual(
     findings.map(({ rule, at }) => `${rule} ${at}`).sort(),
     [
+      `${TEST_ONLY} src/lib/deep.ts`,
       `${TEST_ONLY} src/lib/kept.ts`,
       ...routes.map((name) => `${EXPORT} src/lib/${name}.ts#old`),
     ].sort(),
@@ -547,6 +553,7 @@ test('what a package script runs is production, unless the script is a test', ()
           'db:migrate':
             'NODE_ENV=production node --import=./src/db/env.ts ./src/db/migrate.ts && echo done',
           mail: 'tsx watch mail.ts',
+          dev: 'nodemon --watch src src/lib/f.ts',
           'test:load': 'node src/load.ts',
           'unit-test': 'node src/load.ts',
           coverage: 'node --test src/load.ts && vitest run src/lib/e.test.ts',
@@ -565,6 +572,7 @@ test('what a package script runs is production, unless the script is a test', ()
       ...work('c'),
       ...work('d'),
       ...work('e'),
+      ...work('f'),
     },
     [`${TEST_ONLY} src/load.ts`, `${TEST_ONLY} src/lib/e.ts`],
   )
@@ -762,12 +770,21 @@ test('a JSDoc import in a .js file uses the package and the file', () =>
     {
       ...listing('dependencies', ['@internal/kit']),
       'src/order/shape.ts': 'export type Shape = 1\n',
+      // The scope of the package is no tag for the export below.
+      'src/order/plain.js': `/** @type {import('@internal/kit').K} */
+export const plain = 1
+export const used = 1
+`,
+      ...adding(
+        'src/lib/late.ts',
+        `import { used } from '#/order/plain'\nused\n`,
+      ),
       'acme.config.js': `/** @typedef {import('@internal/kit').K} K */
 /** @type {import('./src/order/shape.ts').Shape} */
 export default {}
 `,
     },
-    [],
+    [`${EXPORT} src/order/plain.js#plain`],
   ))
 
 test('without its generated tree, a route counts and what is beside it does not', async () => {
@@ -778,19 +795,33 @@ test('without its generated tree, a route counts and what is beside it does not'
     ),
     'src/routes/-old.tsx': 'export const Old = 1\n',
     'src/routes/-parts/dead.tsx': 'export const Dead = 1\n',
+    'src/routes/-parts/held.tsx': 'export const Held = 1\n',
+    'src/routes/-parts/held.test.tsx': `import { Held } from './held'\nHeld\n`,
   }
   const app = shopWith(files)
   rmSync(join(app, 'src/routeTree.gen.ts'))
   const listed = async () =>
     (await run({ app })).findings.map(({ rule, at }) => `${rule} ${at}`).sort()
   const beside = [
+    `${TEST_ONLY} src/routes/-parts/held.tsx`,
     `${FILE} src/routes/-old.tsx`,
     `${FILE} src/routes/-parts/dead.tsx`,
   ]
   assert.deepEqual(await listed(), beside)
+  const {
+    '@tanstack/react-router': router,
+    '@tanstack/react-start': start,
+    ...dependencies
+  } = PACKAGE.dependencies
+  const devDependencies = {
+    ...PACKAGE.devDependencies,
+    ...{ '@tanstack/react-router': router, '@tanstack/react-start': start },
+  }
+  write(app, {
+    'package.json': { ...PACKAGE, dependencies, devDependencies },
+  })
+  assert.deepEqual(await listed(), beside)
   // Another framework finds no route by its name.
-  const { '@tanstack/react-router': _, ...dependencies } = PACKAGE.dependencies
-  delete dependencies['@tanstack/react-start']
   write(app, { 'package.json': { ...PACKAGE, dependencies } })
   const found = await listed()
   for (const n of names)
@@ -823,8 +854,11 @@ test('a package that is left out uses the others, also where it is not installed
       'tools/w/vite.config.ts': `import { defineConfig } from 'vite'\nexport default defineConfig({})\n`,
       'tools/w/src/job.ts': `import { b } from '../../../packages/shop.js/src/a'\nb\n`,
       'tools/w/tests/x.test.ts': `import { c } from '../../../packages/shop.js/src/a'\nc\n`,
+      '.gitignore': 'node_modules\ntools/w/lib/\n',
+      'tools/w/lib/old.js': `import { c } from '../../../packages/shop.js/src/a'\nc\n`,
     },
   })
+  execFileSync('git', ['init', '-q', app])
   useRealKnip(app)
   const { findings } = await run({ app })
   assert.deepEqual(findings.map(({ rule, at }) => `${rule} ${at}`).sort(), [
@@ -905,6 +939,32 @@ test('a package that offers a file in "exports" does not use it', async () => {
       ].sort(),
     )
   }
+})
+
+test('a program under "bin", and the file under "main", start by their names', async () => {
+  const names = Array.from({ length: 8 }, (_, i) => `d${i}`)
+  await finds(
+    {
+      'package.json': {
+        ...PACKAGE,
+        main: './src/lib/entry.ts',
+        bin: Object.fromEntries(names.map((n) => [n, `./src/bin/${n}.ts`])),
+      },
+      'src/lib/entry.ts': 'export const entry = 1\n',
+      ...Object.fromEntries(
+        names.map((n) => [`src/bin/${n}.ts`, 'export const run = 1\n']),
+      ),
+      'src/order/old.ts': 'export {}\n',
+    },
+    [`${FILE} src/order/old.ts`],
+  )
+  await finds(
+    {
+      'package.json': { ...PACKAGE, bin: './src/bin/one.ts' },
+      'src/bin/one.ts': 'export const run = 1\n',
+    },
+    [],
+  )
 })
 
 test('in an app with "exports", what a tool finds by name counts as used', async () => {
@@ -1021,7 +1081,7 @@ each('each message says what to do', async () => {
     `${DEPENDENCY} (§2): package.json lists left-pad, and nothing uses it. Remove it.`,
     `${EXPORT} (§2): src/order/total.ts:3 exports half, and no other file imports it. Delete it. When its own file uses it, delete only the word export.`,
     `${EXPORT} (§2): src/order/total.ts:4 exports the type Half, and no other file imports it. Delete it. When its own file uses it, delete only the word export.`,
-    `${FILE} (§2): nothing uses src/order/old.ts. Delete it. When people run it by hand, give it a script in package.json. When a framework or a tool finds it by its name, name it under "entry" of dead-code in .standards.json, with the reason, and the owner approves that.`,
+    `${FILE} (§2): nothing uses src/order/old.ts. Delete it. When people run it by hand, give it a script in package.json that starts it, such as "node src/order/old.ts". When a framework or a tool finds it by its name, name it under "entry" of dead-code in .standards.json, with the reason, and the owner approves that.`,
   ])
 })
 

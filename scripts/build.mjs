@@ -14,6 +14,9 @@
 //                                    reference or a check that does not exist, or a
 //                                    check's manifest does not match its folder
 //
+// Both fail when a check has a file of its own with the name of one in scripts/shared/, and
+// when a file of a check imports what an app does not have (scripts/check-imports.mjs).
+//
 // Both fail when a rule has no label (scripts/labels.mjs), and when more rules wait for a
 // check than in the last commit or, on a pull request, than on the base branch. A label
 // that only gained `waiting` may raise the number, because it corrects a wrong label.
@@ -29,6 +32,7 @@ import {
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { importProblems } from './check-imports.mjs'
 import { judgeLabels, readLabels, relabelled } from './labels.mjs'
 import {
   assemble,
@@ -69,16 +73,29 @@ const sections = new Set(
 // A file that more than one check needs has its original in scripts/shared/. Each check
 // that lists it ships a copy, because the runner vendors a check's own folder alone.
 const sharedDir = join(ROOT, 'scripts/shared')
+// Each names its own place, and so do its copies. Without that, the build would write over a
+// check's own file of the same name.
+const isCopyOf = (file, text) => text.includes(`scripts/shared/${file}`)
+for (const file of readdirSync(sharedDir))
+  if (!isCopyOf(file, readFileSync(join(sharedDir, file), 'utf8')))
+    throw new Error(
+      `scripts/shared/${file} does not say where it is, so nobody can tell its copies from a check's own file. Write "The original is scripts/shared/${file} there" in the comment at its top, as the other files there do.`,
+    )
 const sharedCopies = readdirSync(checkDir).flatMap((name) => {
   const manifest = join(checkDir, name, 'check.json')
   if (!existsSync(manifest)) return []
   const { files } = JSON.parse(readFileSync(manifest, 'utf8'))
   return files
     .filter((file) => existsSync(join(sharedDir, file)))
-    .map((file) => [
-      `checks/${name}/${file}`,
-      readFileSync(join(sharedDir, file), 'utf8'),
-    ])
+    .map((file) => {
+      const path = `checks/${name}/${file}`
+      const there = join(ROOT, path)
+      if (existsSync(there) && !isCopyOf(file, readFileSync(there, 'utf8')))
+        throw new Error(
+          `${path} has the name of scripts/shared/${file} and is no copy of it. Give it another name, or delete it when the check needs the shared one.`,
+        )
+      return [path, readFileSync(join(sharedDir, file), 'utf8')]
+    })
 })
 // Before any check is read, because a check must hold every file it lists.
 if (!process.argv.includes('--check'))
@@ -108,6 +125,16 @@ function loadCheck(name) {
         `checks/${name}: ${id} cites §${section}, not in the core`,
       )
   }
+  const wrong = check.files
+    .filter((file) => /\.[cm]?[jt]s$/.test(file))
+    .flatMap((file) =>
+      importProblems({
+        check,
+        file,
+        text: readFileSync(join(dir, file), 'utf8'),
+      }),
+    )
+  if (wrong.length > 0) throw new Error(wrong.join('\n'))
   return check
 }
 // Root reference copies the build no longer produces.

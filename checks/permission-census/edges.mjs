@@ -3,6 +3,10 @@
 //
 // The app's own TypeScript parses the source. A constant or a function is followed to where
 // the app declares it, and no type is resolved: what cannot be followed says so in `why`.
+//
+// Vendored from arcdev1/coding-standards. Do not edit: `standards:check` fails on a
+// hand edit. The original is scripts/shared/edges.mjs there, and `pnpm build` copies it
+// into the folder of each check that lists it in its check.json.
 
 import { createRequire } from 'node:module'
 import { join } from 'node:path'

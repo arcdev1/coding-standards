@@ -14,7 +14,7 @@
     "timestamp-lock.mjs",
     "unique-key.mjs"
   ],
-  "packages": ["eslint"],
+  "packages": ["eslint", "typescript"],
   "wiring": {
     "kind": "eslint",
     "file": "eslint.config.js",

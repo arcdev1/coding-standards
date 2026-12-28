@@ -1,4 +1,8 @@
 // Reads the workflow files, the local actions they run, and the expressions in them.
+//
+// Vendored from arcdev1/coding-standards. Do not edit: `standards:check` fails on a
+// hand edit. The original is scripts/shared/read.mjs there, and `pnpm build` copies it
+// into the folder of each check that lists it in its check.json.
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, posix } from 'node:path'
 

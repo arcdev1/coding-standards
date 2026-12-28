@@ -197,6 +197,9 @@ describe('a hook for tests', () => {
       }),
     ]))
 
+  test('without the check, a tag gives none', () =>
+    passes({ after: { 'src/queue.ts': hook('Why.') } }))
+
   test('what the check does not take as a hook gives none', () =>
     passes({
       before: adopted,

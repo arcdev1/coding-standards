@@ -425,6 +425,7 @@ test('no way to write a tag hides anything', async () => {
     ...['/** @internal @deprecated */', '/** see the @internal tag */'],
     ...['/** @internal/kit has it */', '/** @internal: text */'],
     '/* @internal text */',
+    '/*\n * @internal text\n */',
   ]
   const exporting = (list, name) =>
     list.map((note, i) => `${note}\nexport const ${name}${i} = 1\n`).join('')
@@ -460,13 +461,14 @@ test('knip settings in package.json are refused, because knip would add them', (
 test('a comment or a glob that looks like a tag changes no import', () =>
   finds(
     {
-      ...listing('dependencies', ['@internal/kit', '@beta/kit']),
+      ...listing('dependencies', ['@internal/kit', '@beta/kit', '@alias/kit']),
       ...adding(
         'src/lib/money.ts',
         `/** See @internal/kit. */
 export const glob = ['src/**/*.ts', '/**/']
 import kit from '@internal/kit'
 import beta from '@beta/kit' /* the end */
+import '@alias/kit'
 glob.push(kit, beta)
 @beta export class Rate {}
 `,
@@ -883,6 +885,7 @@ test('a package that offers a file in "exports" does not use it', async () => {
           .map((n) => `import { x as ${n} } from 'kit/${n}'\n${n}\n`)
           .join(''),
         'packages/kit/package.json': { ...pkg('kit'), exports },
+        'packages/kit/acme.config.js': 'export default {}\n',
         ...Object.fromEntries(
           names.map((n) => [
             `packages/kit/src/${n}.ts`,

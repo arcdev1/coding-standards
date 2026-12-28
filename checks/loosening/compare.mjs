@@ -96,33 +96,48 @@ function readApp({ tree, folder }) {
 
 const PLACE = / -> |#/
 // A place that ends in `/` is a folder. The files there that an agent loads count together.
+// A `.claude` or a `rules` without more is a link.
 const AGENT_FILE =
-  /^(|.*?\/)(?:(?:\.claude\/)?(?:AGENTS|CLAUDE)\.md|\.claude\/rules\/.*)$/
+  /^(|.*?\/)(?:(?:\.claude\/)?(?:AGENTS|CLAUDE)\.md|CLAUDE\.local\.md|\.claude(?:\/rules(?:\/.*)?)?)$/
 const agentFolderOf = (file) => AGENT_FILE.exec(file)?.[1]
 
 /** The path from the root of the repository. The app's own folder is `./`. */
 const inRepository = (folder, path) => folder + (path === './' ? '' : path)
 
+/**
+ * The folder that moved to `now` whole: `now` holds each agent file it had, and no other. New
+ * text beside a file that moved brings no entry, so the owner sees it.
+ */
+function folderBefore({ now, renamed, trees }) {
+  const agentFiles = ({ files }, folder) =>
+    files.filter((file) => agentFolderOf(file) === folder)
+  const here = agentFiles(trees.after, now)
+  const old = agentFolderOf(renamed.get(here[0]) ?? '')
+  if (old === undefined) return undefined
+  const there = agentFiles(trees.before, old)
+  const isWhole =
+    there.length === here.length &&
+    here.every((file) => there.includes(renamed.get(file)))
+  return isWhole ? old : undefined
+}
+
 /** The name that `path`, a file or a folder of the app, had before the change. */
-function nameBefore({ path, folder, renamed }) {
+function nameBefore({ path, folder, renamed, trees }) {
   const now = inRepository(folder, path)
   const old = path.endsWith('/')
-    ? [...renamed]
-        .filter(([file]) => agentFolderOf(file) === now)
-        .map(([, from]) => agentFolderOf(from))
-        .find((from) => from !== undefined)
+    ? folderBefore({ now, renamed, trees })
     : renamed.get(now)
   return old?.startsWith(folder) ? old.slice(folder.length) || './' : path
 }
 
 /** `at` with each file it names put back to the name it had before the change. */
-function placeBefore({ at, folder, renamed }) {
+function placeBefore({ at, ...change }) {
   const [file] = at.split('#')
   const name = at.slice(file.length)
   return (
     file
       .split(' -> ')
-      .map((path) => nameBefore({ path, folder, renamed }))
+      .map((path) => nameBefore({ path, ...change }))
       .join(' -> ') + name
   )
 }
@@ -148,18 +163,10 @@ function allowed({ seeded, place }) {
   )
 }
 
-function baselineChanges({ before, after, folder, changes }) {
+function baselineChanges({ before, after, folder, changes, trees }) {
   const same = (at) => ({ key: at })
-  const held = new Set([
-    ...Object.values(before.seeded).flatMap((entries) => Object.keys(entries)),
-    ...before.exempt.map(({ at }) => at),
-  ])
-  // A folder that has an entry keeps it, also when a file of another folder comes in.
   const mapped = (at) => ({
-    key:
-      at.endsWith('/') && held.has(at)
-        ? at
-        : placeBefore({ at, folder, renamed: changes.renamed }),
+    key: placeBefore({ at, folder, renamed: changes.renamed, trees }),
   })
   const was = allowed({ seeded: before.seeded, place: same })
   const is = allowed({ seeded: after.seeded, place: mapped })

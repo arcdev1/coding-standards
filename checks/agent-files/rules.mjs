@@ -45,7 +45,9 @@ const QUOTED = /^(?:"(?:[^"\\]|\\["\\])*"|'(?:[^']|'')*')/
 // What YAML reads as text without quotes, and the same inside a list in brackets.
 const PLAIN = /^[^\s"'*&!|>%@`{}[\],#?-](?:(?!:(?:[ \t]|$)|[ \t]#).)*$/
 const PLAIN_IN_BRACKETS = /^[^{}[\]]*$/
-const NOT_TEXT = /^(?:null|~|true|false|[\d.]+)$/i
+// YAML reads these as no text, and each number.
+const NOT_TEXT = /^(?:null|~|true|false|[-+]?\.(?:inf|nan))$/i
+const isText = (value) => !NOT_TEXT.test(value) && Number.isNaN(Number(value))
 
 /** The fields of the front matter, each with the lines below it. None where it has none. */
 function fieldsOf(text) {
@@ -131,18 +133,23 @@ function pathsOf(text) {
   const isRepaired =
     invalid.every(
       ({ quote, value, below }) =>
-        !quote && below.length === 0 && !/^(?:["']|\[.*[^\]]$|\[$)/.test(value),
+        !quote &&
+        below.length === 0 &&
+        !/^(?:["']|[?-][ \t]|\[.*[^\]]$|\[$)/.test(value),
     ) && fields.every(({ value, below }) => !value || below.length === 0)
   if (invalid.length > 0 && !isRepaired) return []
   if (invalid.includes(paths))
-    return /^[*{[](?!.*:[ \t])/.test(paths.value) ? [paths.value] : []
+    // Braces round all of it are no text, but a map.
+    return /^(?!\{[^}]*\}$)[*{[](?!.*:[ \t])/.test(paths.value)
+      ? [paths.value]
+      : []
   return textsOf(paths) ?? []
 }
 
 /** True when a rule waits for a file that its `paths` match. */
 export const waits = (text) =>
   pathsOf(text)
-    .filter((path) => !NOT_TEXT.test(path))
+    .filter(isText)
     .flatMap((path) => path.replace(/["'{}]/g, '').split(','))
     // Everything below a folder is that folder, so `/**` alone is no path.
     .map((path) => path.trim().replace(/\/\*\*$/, ''))

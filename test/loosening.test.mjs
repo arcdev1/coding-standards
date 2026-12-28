@@ -197,60 +197,57 @@ describe('the baseline', () => {
   })
 
   // agent-files counts the files of a folder together, at the folder.
-  test('a folder keeps its entry when its agent file moves', async () => {
-    const moved = (count, more = {}) => ({
+  test('a folder that moves whole keeps its entry, and no other one brings it', async () => {
+    const lines = (word) => `${word} one\n${word} two\n${word} three\n`
+    /** `move` takes the 2 of src/ui/ to `count` of src/views/. */
+    const moved = ({ files, move, count = 2, more = {}, held = {} }) => ({
       before: {
-        'src/ui/AGENTS.md': 'one\ntwo\nthree\n',
-        'src/ui/b.ts': 'export const b = "of the user interface"\n',
-        'standards-baseline.json': baseline({ 'src/ui/': 2, 'src/a/': 1 }),
+        ...Object.fromEntries(files.map((file) => [file, lines(file)])),
+        'standards-baseline.json': baseline({ 'src/ui/': 2, ...held }),
       },
-      move: [['src/ui/AGENTS.md', 'src/views/AGENTS.md']],
+      move,
       after: {
-        'standards-baseline.json': baseline({
-          'src/views/': count,
-          'src/a/': 1,
-        }),
+        ...more,
+        'standards-baseline.json': baseline({ 'src/views/': count }),
       },
-      ...more,
     })
-    await passes(moved(2))
-    await blocks(moved(3), 'standards/old: src/views/, 1 more')
-    // It may get its other name on the way, or be a rule alone.
-    for (const [from, to] of [
-      ['src/ui/AGENTS.md', 'src/views/.claude/CLAUDE.md'],
-      ['src/ui/.claude/rules/a.md', 'src/views/.claude/rules/a.md'],
-      ['src/views/.claude/CLAUDE.md', 'src/views/CLAUDE.md'],
-    ]) {
-      const { before, ...more } = moved(2, { move: [[from, to]] })
-      const [place] = /^src\/\w+\//.exec(from)
-      const old = baseline({ [place]: 2, 'src/a/': 1 })
-      const files = {
-        [from]: 'one\ntwo\nthree\n',
-        'standards-baseline.json': old,
-      }
-      await passes({ before: { ...before, ...files }, ...more })
-    }
-    // A folder with an entry keeps it when a file of another folder comes in.
-    const both = baseline({ 'src/ui/': 1, 'src/views/': 2 })
+    const agents = ['src/ui/AGENTS.md', 'src/views/AGENTS.md']
+    const rule = ['src/ui/.claude/rules/a.md', 'src/views/.claude/rules/a.md']
+    const [file, ruleFile] = [agents[0], rule[0]]
+    const both = { files: [file, ruleFile], move: [agents, rule] }
+
+    await passes(moved(both))
+    await passes(moved({ files: [ruleFile], move: [rule] }))
     await passes(
-      moved(2, {
-        before: {
-          'src/ui/CLAUDE.md': 'one\ntwo\nthree\n',
-          'standards-baseline.json': both,
-        },
-        move: [['src/ui/CLAUDE.md', 'src/views/CLAUDE.md']],
-        after: { 'standards-baseline.json': baseline({ 'src/views/': 2 }) },
-      }),
+      moved({ files: [file], move: [[file, 'src/views/CLAUDE.md']] }),
     )
-    // Another file that moves takes no entry with it.
-    for (const move of [
-      ['src/ui/b.ts', 'src/views/b.ts'],
-      ['src/ui/AGENTS.md', 'src/views/more/AGENTS.md'],
+    // A folder keeps its own entry when a file of another folder comes in.
+    const own = 'src/views/CLAUDE.md'
+    const held = { 'src/views/': 2 }
+    await passes(moved({ files: [file, own], move: [agents], held }))
+    await blocks(
+      moved({ ...both, count: 3 }),
+      'standards/old: src/views/, 1 more',
+    )
+
+    const text = lines('new')
+    for (const change of [
+      // A new file beside the ones that came, or a new link.
+      { ...both, more: { 'src/views/CLAUDE.md': text } },
+      { ...both, more: { 'src/views/CLAUDE.local.md': text } },
+      { files: [file], move: [agents], more: { 'src/views/.claude': text } },
+      // A file that stays behind, or goes.
+      { files: [file, ruleFile], move: [rule] },
+      { ...both, move: [rule], more: { [file]: 'x\n', [agents[1]]: text } },
+      // Files of two folders, and files that are no agent file of the folder.
+      {
+        files: [file, 'src/db/CLAUDE.md'],
+        move: [agents, ['src/db/CLAUDE.md', 'src/views/CLAUDE.md']],
+      },
+      { files: ['src/ui/b.ts'], move: [['src/ui/b.ts', 'src/views/b.ts']] },
+      { files: [file], move: [[file, 'src/views/more/AGENTS.md']] },
     ])
-      await blocks(
-        moved(2, { move: [move] }),
-        'standards/old: src/views/, 2 more',
-      )
+      await blocks(moved(change), 'standards/old: src/views/, 2 more')
   })
 
   test('a rule taken out of the file is a loosening, since it is seeded anew', () =>
@@ -325,7 +322,12 @@ describe('adopting a release', () => {
   test('they do in a folder whose agent files the same change edits', async () => {
     const after = (file) =>
       adoption({ 'standards/fresh': { 'src/ui/': 4 } }, { [file]: 'new\n' })
-    for (const file of ['AGENTS.md', '.claude/CLAUDE.md', '.claude/rules/a.md'])
+    for (const file of [
+      'AGENTS.md',
+      'CLAUDE.local.md',
+      '.claude/CLAUDE.md',
+      '.claude/rules/a.md',
+    ])
       await blocks(
         { after: after(`src/ui/${file}`) },
         'standards/fresh: src/ui/, 4 more (a new rule, in a file that this change edits)',

@@ -388,10 +388,19 @@ that takes settings:
   - **It counts what a session loads.** A file behind a symlink counts once. A file that an `@path`
     import brings in counts too, by
     [the rules of Claude Code](https://code.claude.com/docs/en/memory#import-additional-files): from
-    the folder of the file that holds it, for four hops, and not in a fenced block or in backticks. In a
-    list, Claude Code does load it from backticks when other text stands between the backtick and the
-    `@`, so it counts there. Where the Markdown is in doubt, such as a fence that nothing closes, the
-    import counts. The two files in `.claude/` count with the folder that holds it.
+    the folder of the file that holds it, for four hops. The two files in `.claude/` count with the
+    folder that holds it, and so does a `CLAUDE.local.md` that git does not ignore.
+  - **Code hides an import in two forms only:** a fence at the left margin below a blank line, and a code
+    span on one line of a paragraph. An import counts in these forms too, although a session does not
+    load it:
+    - in a fence in a list or a quote, in one that is indented or has no end, and in one straight below a
+      line of text
+    - in any fence further down than one of those, than `<pre>`, or than a comment over more than one line
+    - in an indented code block, in a code span over two lines, and in a span of a list or beside a
+      backtick without a pair
+    - in a comment or an HTML block
+
+    Put such a path in quotes to keep it out of the count, as in `curl -d "@docs/a.json"`.
   - **A rule in `.claude/rules/` counts when it has no `paths`,** also from a folder below, because it
     loads at the start of every session. With `paths` it loads only for matching files, and has no
     limit. Write each pattern in quotes, as in
@@ -408,9 +417,11 @@ that takes settings:
     loads the rule every time, so it counts. So does one whose `paths` are empty or only `"**"`, and one
     whose front matter has an unusual form, such as a list in a list. What a rule imports counts in every
     case, because Claude Code loads an import at once.
-  - **It leaves out** a folder with a `SKILL.md`, `node_modules`, what git ignores, and another
-    repository inside the app. In an app that is not at the root of its repository, it also leaves out
-    the files above the app, unless the app's own files import them.
+  - **It leaves out** the folder of a skill, which is `skills/<name>/` with a `SKILL.md`,
+    `node_modules`, what git ignores, and another repository inside the app. It leaves out each file
+    outside the repository, such as an import from the home folder or a link that leads out. In an app
+    that is not at the root of its repository, it also leaves out the files above the app, unless the
+    app's own files import them.
   - **A file over the limit may wait in the baseline.** It may shrink there, and never grow. Run
     `--baseline` again after each change that makes it smaller. An `exempt` entry has the folder as its
     `at`, such as `./`, and the number of characters as its `count`. In an app that has `loosening`, the
@@ -526,9 +537,10 @@ Do this in one pull request. An app that still has 5.1 does the steps of
 
 1. Copy the 6.1 `scripts/standards-sync.mjs` into the app, then run it with no arguments to sync. The
    older runner stops with "Maximum call stack size exceeded" when a file is far over the limit and grows.
-2. **On `kotlin-spring` and `rust-cli`** this is the first check. Run
-   `node scripts/standards-sync.mjs --init`, and do what it prints: the formatter leaves `/standards/`
-   alone, and CI runs `standards:check`.
+2. **On `kotlin-spring` and `rust-cli`** this is the first check. Add a CI step that runs
+   `node scripts/standards-sync.mjs --check`. If a formatter reads Markdown or JavaScript in the app, let
+   it leave alone the files that `node scripts/standards-sync.mjs --init` lists. In an app without a
+   `package.json`, the step for that file does not apply, and `--init` keeps printing it as "to do".
 3. Run `node scripts/standards-sync.mjs --baseline`, with the test database running if the app has
    `postgres-schema`. It records how many characters each folder's files are over the limit.
 4. Commit `standards-baseline.json` with the sync.

@@ -28,12 +28,13 @@ over it, so `standards:check` is green without that.
 Added:
 
 - `agent-files`, for every profile: the `AGENTS.md` and `CLAUDE.md` of an app hold at most 5,000
-  characters together, with the rules in `.claude/rules/` that have no `paths`, and with every file that
-  these import. Those of another folder have the same limit on their own. A skill's folder has no limit,
-  and a rule with `paths` has none either. The baseline holds the number of characters over the limit, so
-  a file that waits there may shrink and never grow. No app may switch the check off. An exemption with a
-  count and a reason is possible. Its rule is `agent-file-size`. It is the first check for
-  `kotlin-spring` and `rust-cli`, and needs Node and git alone.
+  characters together, with a `CLAUDE.local.md` that is in git, with the rules in `.claude/rules/` that
+  have no `paths`, and with every file that these import. Those of another folder have the same limit on
+  their own. The folder of a skill, `skills/<name>/`, has no limit, and a rule with `paths` has none
+  either. The baseline holds the number of characters over the limit, so a file that waits there may
+  shrink and never grow. No app may switch the check off. An exemption with a count and a reason is
+  possible. Its rule is `agent-file-size`. It is the first check for `kotlin-spring` and `rust-cli`, and
+  needs Node and git alone.
 
 Rules whose meaning changes:
 

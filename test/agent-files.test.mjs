@@ -1,7 +1,13 @@
 // What an agent loads before it starts to work holds at most 5,000 characters.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { cpSync, mkdirSync, renameSync, symlinkSync } from 'node:fs'
+import {
+  cpSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  symlinkSync,
+} from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 
@@ -111,6 +117,13 @@ describe('the root files count together', () => {
       './': 3000,
     })
     assert.deepEqual(over(linked), {})
+    // A CLAUDE.local.md loads too, unless git ignores it.
+    const local = { 'CLAUDE.local.md': chars(LIMIT + 1) }
+    assert.deepEqual(over(local), { './': 1 })
+    assert.deepEqual(over({ 'src/CLAUDE.local.md': chars(LIMIT + 1) }), {
+      'src/': 1,
+    })
+    assert.deepEqual(over({ ...local, '.gitignore': '*.local.md\n' }), {})
     // And not once more as a folder of their own.
     const long = { '.claude/CLAUDE.md': chars(LIMIT + 1) }
     assert.deepEqual(over(long), { './': 1 })
@@ -127,126 +140,101 @@ describe('an import', () => {
     )
   })
 
-  test('is found where Claude Code finds it', () => {
-    for (const text of [
-      'See @docs/a.md.',
-      'Read @docs/a.md, then go on',
-      '- @docs/a.md',
-      '> @docs/a.md',
-      '# Title @docs/a.md',
-      '| @docs/a.md | x |',
-      '| a |\n|---|\n| @docs/a.md |',
-      '**@docs/a.md** and _@docs/a.md_',
-      '[@docs/a.md](https://example.com)',
-      '@docs/a.md#section',
-      '@./docs/a.md',
-      '```sh\nls\n```\n@docs/a.md',
-      'one ` alone\n\n@docs/a.md\n\nand ` another',
-      '- a ` b\n- @docs/a.md\n- c ` d',
-      '1. a ` b\n2. @docs/a.md\n3. c ` d',
-      '# a ` b\n@docs/a.md\nc ` d',
-      '> a ` b\n>\n> @docs/a.md\n>\n> c ` d',
-      'Press \\` then @docs/a.md and \\`',
-      '`two\nlines` then @docs/a.md and `one`',
-      '- `two\n  @docs/a.md lines` in an item',
-      '- a ` b\n- `two\n  lines` @docs/a.md `one`',
-      '> a ` b\n>\n> `two\n> lines` @docs/a.md `one`',
-      '- ```\n  ls\n\n@docs/a.md\n\n```\nls\n```',
-      'text\n\n    ```\n    ls\n\n@docs/a.md\n\n```\nls\n```',
-      '  ```\nls\n  ```\n\n@docs/a.md',
-      'text <!-- a\n\n@docs/a.md\n\n-->',
-      '```not a fence``` here\n@docs/a.md',
-      '- ```\n  ls\n\n  pwd\n  ```\n\n@docs/a.md',
-      '>@docs/a.md',
-      '<b>@docs/a.md</b>',
-      // Claude Code reads what is in a code span of a list item.
-      '- run `x @docs/a.md y`',
-      '- a\n  goes on `x @docs/a.md y`',
-      '- <!-- a -->\ngoes on `x @docs/a.md y`',
-      '1. a\n>\n`x @docs/a.md y`',
-      // These hide nothing, because a fence, a comment or a span ends before it.
-      '```\nls\n ```\n@docs/a.md\n\n```\nls\n```',
-      '> ```\n> ls\n\n@docs/a.md\n\n> ```\n> ls\n> ```',
-      'text\n\n    <!--\n\n@docs/a.md\n\n    -->',
-      '- <!-- a\n\n@docs/a.md\n\n- b -->',
-      '<!-- a --> @docs/a.md',
-      '```not a fence``` here\n@docs/a.md\n```\nls\n```',
-      '<div>\n```\n</div>\n\n@docs/a.md\n\n```\nls\n```',
-      '<pre>\n\n```\n</pre>\n\n@docs/a.md\n\n```\nls\n```',
-      // Too far to the right for a fence, so it is a code span in a list item.
-      '- Run:\n      ```sh\n      x @docs/a.md y\n      ```',
-      '- a\n  - b\n        ```sh\n        x @docs/a.md y\n        ```',
-      'C:\\\\`ls` then @docs/a.md and `ls`',
-      '\\`a b`\n(`@docs/a.md`)\n`c`',
-    ])
+  /** Asserts that a session loads the import in each text, or that it does not. */
+  const assertImports = (texts, found) => {
+    for (const text of texts)
       assert.equal(
         loads({ 'AGENTS.md': text, 'docs/a.md': chars(100) }),
-        text.length + 100,
+        text.length + (found ? 100 : 0),
         text,
       )
-  })
+  }
 
-  // Claude Code 2.1.358 does not load these. The check does not read Markdown that well.
-  test('counts where it is in doubt', () => {
-    for (const text of [
-      '    @docs/a.md',
-      'a <!-- @docs/a.md --> b',
-      'a `b\nc @docs/a.md d` e',
-      '<div>\n@docs/a.md\n</div>',
-      '- a\n  ```\n  ls\n  ```\ngoes on `x @docs/a.md y`',
-      '<div>\n```\n@docs/a.md\n```\n</div>',
-      '```\n@docs/a.md',
-      '<!-- a\n\n@docs/a.md',
-      '- <!-- a\n  @docs/a.md\n-->',
-      '```\nls\n ```\n\n```\n@docs/a.md\n```',
-    ])
-      assert.equal(
-        loads({ 'AGENTS.md': text, 'docs/a.md': chars(100) }),
-        text.length + 100,
-        text,
-      )
-  })
+  test('is found where Claude Code finds it', () =>
+    assertImports(
+      [
+        'See @docs/a.md.',
+        'Read @docs/a.md, then go on',
+        '- @docs/a.md',
+        '>@docs/a.md',
+        '# Title @docs/a.md',
+        '| a |\n|---|\n| @docs/a.md |',
+        '**@docs/a.md** and _@docs/a.md_',
+        '[@docs/a.md](https://example.com)',
+        '[a](b.md)@docs/a.md',
+        '\\(@docs/a.md\\)',
+        '{x @docs/a.md}',
+        'see \\`@docs/a.md\\`',
+        '<b>@docs/a.md</b>',
+        '@docs/a.md#section',
+        '@./docs/a.md',
+        // Claude Code reads what is in a code span of a list item.
+        '- run `x @docs/a.md y`',
+        '- a\n  goes on `x @docs/a.md y`',
+        '1. a\n>\n`x @docs/a.md y`',
+        '- run `x`@docs/a.md',
+        // A backtick without a pair on its line.
+        'a ` b @docs/a.md\n\nand ` c',
+        '`two\nlines` then @docs/a.md and `one`',
+        '- a ` b\n- @docs/a.md\n- c ` d',
+        'Press \\` then @docs/a.md and \\`',
+        'C:\\\\`ls` then @docs/a.md and `ls`',
+        '\\`a b`\n(`@docs/a.md`)\n`c`',
+        // After a fence, and after what only looks like one.
+        '```sh\nls\n```\n@docs/a.md',
+        '```\nls\n ```\n@docs/a.md\n\n```\nls\n```',
+        '```not a fence``` here\n@docs/a.md\n\n```\nls\n```',
+        'a\n    ~~~\n    @docs/a.md\n    ~~~',
+        '- a\n      ```\n      x @docs/a.md y\n      ```',
+        '  ```\nls\n\n```\n@docs/a.md\n\n```\nls\n```',
+        '  ~~~\nls\n\n~~~\n@docs/a.md\n\n~~~\nls\n~~~',
+        '```\nls\n    ```\n\n```\n\n@docs/a.md\n\n```\nls\n```',
+        '<div>\n```\n</div>\n\n@docs/a.md\n\n```\nls\n```',
+        '<pre>\n\n```\n</pre>\n\n@docs/a.md\n\n```\nls\n```',
+        '<!--\n\n```\n\n-->\n\n@docs/a.md\n\n```\nls\n```',
+        '<div>\n<!--\n\n@docs/a.md\n\n-->',
+      ],
+      true,
+    ))
 
-  test('is not one in code, in a comment or inside a word', () => {
-    for (const text of [
-      '`@docs/a.md`',
-      '``a ` @docs/a.md``',
-      '- see `@docs/a.md`',
-      '| `@docs/a.md` | the database |',
-      '```\n@docs/a.md\n```',
-      '~~~md\n```\n@docs/a.md\n~~~',
-      '```\n@docs/a.md\n````',
-      '<b>a</b> and `x @docs/a.md y`',
-      '````\n```\n@docs/a.md\n````',
-      '- item\n\n  ```\n  @docs/a.md\n  ```',
-      '1. do\n\n   ```sh\n   @docs/a.md\n   ```',
-      '- ```\n  @docs/a.md\n  ```',
-      '> ```\n> @docs/a.md\n> ```',
-      '<!-- @docs/a.md -->',
-      '<!--\n\n@docs/a.md\n\n-->',
-      '- a\n\n  <!-- b\n\n  @docs/a.md -->',
-      '> ```\n> ls\n>\n> @docs/a.md\n> ```',
-      '```sh\ncurl -d @docs/a.md x\n   # `\n~~~\n```',
-      '<details>\n\n```\n@docs/a.md\n```\n\n</details>',
-      '<details>\n<!-- a -->\n</details>\n\n```\n@docs/a.md\n```',
-      '- a\n  - b\n    ```sh\n    x @docs/a.md y\n    ```',
-      '- a\n\n      ```sh\n      x @docs/a.md y\n      ```',
-      '- a\n\ntext\n      ```sh\n      x @docs/a.md y\n      ```',
-      'Run `curl -d @docs/a.md x` or `ls`\non `x`',
-      '# Title `x @docs/a.md y`',
-      '> a `x @docs/a.md y`',
-      '| a |\n|---|\n| `x @docs/a.md y` |',
-      'Run `a | b @docs/a.md c`',
-      'me@docs/a.md',
-      '(@docs/a.md)',
-      '"@docs/a.md"',
-    ])
-      assert.equal(
-        loads({ 'AGENTS.md': text, 'docs/a.md': chars(100) }),
-        text.length,
-        text,
-      )
-  })
+  // Claude Code 2.1.358 does not load these. The README names them.
+  test('counts in code that is no plain fence or span, and in a comment', () =>
+    assertImports(
+      [
+        '- a\n\n  ```\n  @docs/a.md\n  ```',
+        'a:\n```\n@docs/a.md\n```',
+        '> ```\n> @docs/a.md\n> ```',
+        '    @docs/a.md',
+        '- a\n\n  ```\n  ls\n  ```\n\nb\n\n```\n@docs/a.md\n```',
+        '```\n@docs/a.md',
+        'a `b\nc @docs/a.md d` e',
+        '<!-- @docs/a.md -->',
+        '<div>\n@docs/a.md\n</div>',
+      ],
+      true,
+    ))
+
+  test('is not one in a plain fence or span, or inside a word', () =>
+    assertImports(
+      [
+        '`@docs/a.md`',
+        '- see `@docs/a.md`',
+        '| `@docs/a.md` | the database |',
+        'Run `curl -d @docs/a.md x` or `ls`\non `x`',
+        '# Title `x @docs/a.md y`',
+        '> a `x @docs/a.md y`',
+        '``a ` @docs/a.md``',
+        '```\n@docs/a.md\n```',
+        'a\n\n```sh\ncurl -d @docs/a.md x\n   # `\n~~~\n```',
+        '~~~md\n```\n@docs/a.md\n~~~',
+        '````\n```\n@docs/a.md\n`````',
+        '<!-- a -->\n\n```\n@docs/a.md\n```',
+        'me@docs/a.md',
+        '(@docs/a.md)',
+        '"@docs/a.md"',
+      ],
+      false,
+    ))
 
   test('takes a path with spaces when each has a backslash', () => {
     const text = String.raw`@Design\ Docs/a.md`
@@ -354,6 +342,7 @@ describe('a file in .claude/rules/', () => {
       rule('description: forms: all\ntags:\n  - web\npaths: "src/**"'),
       rule('meta:\n  owner: x\npaths: "src/**"\nother: y'),
       rule('"paths": "src/**"'),
+      rule('paths: "1e3"'),
       rule('paths: "src/**" # one, two'),
       rule('paths: "**,src/**"'),
       rule('paths: "src/{a,b}/**"'),
@@ -396,7 +385,12 @@ describe('a file in .claude/rules/', () => {
       rule('paths: null'),
       rule('paths: ~'),
       rule('paths: true'),
-      rule('paths: 5'),
+      ...['5', '1e3', '0x10', '+1', '.5', '.inf', '-.INF', '.nan'].map((n) =>
+        rule(`paths: ${n}`),
+      ),
+      rule('paths: [1e3]'),
+      rule('paths:\n  - 0o17'),
+      rule('paths: {src,lib}'),
       rule('paths:\n  - ""'),
       rule('paths: "**"'),
       rule('paths: ["**"]'),
@@ -426,6 +420,9 @@ describe('a file in .claude/rules/', () => {
       // Claude Code puts quotes round `**/*.ts`, and with it round the start of the text.
       rule('paths: **/*.ts\ndescription: >\n  long'),
       rule('"paths": **/*.ts'),
+      // Nor can it repair these.
+      rule('paths: "src/**"\nx: ? a'),
+      rule('paths: "src/**"\nx: - a'),
       // The front matter ends at the first three dashes, so these have no paths in it.
       rule('# --- web ---\npaths: "src/**"'),
       rule('description: a --- b\npaths: "src/**"'),
@@ -593,6 +590,18 @@ describe('another folder', () => {
     assert.deepEqual(places(), ['app/coverage/'])
   })
 
+  // An agent finds a skill in skills/<name>/ alone.
+  test('counts beside a SKILL.md that is in another place', () => {
+    assert.deepEqual(
+      over({
+        'src/SKILL.md': '',
+        'src/AGENTS.md': chars(LIMIT + 1),
+        'src/ui/CLAUDE.md': chars(LIMIT + 2),
+      }),
+      { 'src/': 1, 'src/ui/': 2 },
+    )
+  })
+
   test('counts beside a skill, and in the folder that holds the skills', () => {
     const text = chars(LIMIT + 1)
     assert.deepEqual(
@@ -620,6 +629,15 @@ test('an app in a folder of its repository answers for its own files', () => {
     './': 22 + 10,
     'src/': 1,
   })
+})
+
+test('the README says what it leaves out, and how an app without pnpm runs it', () => {
+  const readme = readFileSync(join(ROOT, 'README.md'), 'utf8')
+  const part = (from, to) => readme.split(from)[1].split(to)[0]
+  assert.match(part('**It leaves out**', '\n  - **'), /outside the repository/)
+  const step = part('**On `kotlin-spring` and `rust-cli`**', '\n3. ')
+  assert.match(step, /`node scripts\/standards-sync\.mjs --check`/)
+  assert.match(step, /package\.json/)
 })
 
 describe('what it says', () => {

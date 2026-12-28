@@ -1,10 +1,11 @@
 // An agent starts to work with at most 5,000 characters of instructions (§5.4).
 //
-// The AGENTS.md and CLAUDE.md of the app load at the start of every session, with the rules
-// in .claude/rules/ that have no `paths`. Those of another folder load when work starts
-// there. The files of one folder count together, as a session loads them: a file behind a
-// symlink once, and with each file that an `@path` import brings in. Imports follow the
-// rules of Claude Code (https://code.claude.com/docs/en/memory#import-additional-files).
+// The AGENTS.md, CLAUDE.md and CLAUDE.local.md of the app load at the start of every session,
+// with the rules in .claude/rules/ that have no `paths`. Those of another folder load when
+// work starts there. The files of one folder count together, as a session loads them: a file
+// behind a symlink once, and with each file that an `@path` import brings in. Imports follow
+// the rules of Claude Code
+// (https://code.claude.com/docs/en/memory#import-additional-files).
 //
 // Each character over the limit is one finding, at the folder. So the baseline holds how far
 // the files were over the limit when the app adopted the check, and they cannot grow while
@@ -18,11 +19,9 @@
 //   because Claude Code loads that at the start.
 // - The files that other agents have under other names.
 //
-// It reads Markdown without a parser. Only what is surely code or a comment hides an import,
-// and the rest counts. So it can count more than Claude Code loads: an import in an indented
-// code block, in a comment in the middle of a line, in a code span over two lines or in an
-// HTML block, one after a fence that does not close as it opened, and one of a text file with
-// an unknown ending.
+// It reads no Markdown but this: a fence at the left margin below a blank line hides an
+// import, and so does a code span on one line of a paragraph. Everything else counts, so it
+// can count more than Claude Code loads. The README names these forms.
 
 import { execFileSync } from 'node:child_process'
 import { readFileSync, realpathSync, statSync } from 'node:fs'
@@ -37,11 +36,14 @@ const LIMIT = 5000
 const NAMES = [
   'AGENTS.md',
   'CLAUDE.md',
+  'CLAUDE.local.md',
   '.claude/AGENTS.md',
   '.claude/CLAUDE.md',
 ]
 const MAX_HOPS = 4
-const AGENT_FILE = /(^|\/)(AGENTS|CLAUDE)\.md$/
+const AGENT_FILE = /(^|\/)(AGENTS|CLAUDE|CLAUDE\.local)\.md$/
+// Where an agent finds a skill.
+const SKILL = /(^|\/)skills\/[^/]+\/SKILL\.md$/
 const RULES = '.claude/rules'
 // Also a .claude that is a link, because git does not list what is in it.
 const RULE_FILE = /(^|\/)\.claude(\/rules(\/.*)?)?$/
@@ -128,7 +130,7 @@ function foldersOf({ root, app, listed }) {
     .map((path) => path.slice(prefix.length))
     .filter((path) => !PACKAGE.test(path))
   const skills = own
-    .filter((path) => path.endsWith('/SKILL.md'))
+    .filter((path) => SKILL.test(path))
     .map((path) => `${posix.dirname(path)}/`)
   const inSkill = (path) => skills.some((skill) => path.startsWith(skill))
   const folders = own
@@ -174,97 +176,62 @@ function load({ root, app, listed, folder }) {
   return [...loaded.values()]
 }
 
-// The start of a line, before its text: the marks of a quote and of a list item.
-const LEAD = /^(?:[ \t>]|(?:[-*+]|\d+[.)])(?=[ \t]))*/
-const SPAN = /(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)/g
+// Another fence, `<pre>`, or a comment that stays open. A line below it can look like a fence
+// and be none.
+const UNSURE = /`{3}|~{3}|<!--(?!.*-->)|<(?:pre|script|style|textarea)\b/i
 
-/** `text` without its comments and its fenced blocks, as far as they surely are that. */
-function withoutBlocks(text) {
+/**
+ * The lines of `text` without each fence at the left margin below a blank line. After one
+ * that is unsure, it keeps everything.
+ */
+function withoutFences(text) {
   const lines = text.split('\n')
   const kept = []
-  let inHtml = false
-  let afterBlank = true
-  // Where the text of the last list item starts, or 0 outside a list.
-  let itemAt = 0
   for (let at = 0; at < lines.length; at += 1) {
-    const [lead] = LEAD.exec(lines[at])
-    const start = lines[at].slice(lead.length)
-    const [fence] = /^`{3,}(?=[^`]*$)|^~{3,}/.exec(start) ?? []
-    // Four spaces further is no fence, but a code span of the item.
-    const width = lead.replace(/\t/g, '    ').length
-    const isTooFar = itemAt > 0 && !afterBlank && width >= itemAt + 4
-    if (/[^\s>]/.test(lead) || (afterBlank && start && width < itemAt))
-      itemAt = lead.length
-    afterBlank = lines[at].trim() === ''
-    if (afterBlank) inHtml = false
-    // One of these goes on over blank lines.
-    if (/^<(?:pre|script|style|textarea)\b/i.test(start))
-      return [...kept, ...lines.slice(at)]
-    if (!fence && !start.startsWith('<!--')) {
-      inHtml ||= /^<[a-z/!?]/i.test(start)
-      kept.push(lines[at])
-      continue
-    }
-    // Each line of it starts as the first one does, with spaces for the mark of an item.
-    const inside = lead.replace(/[^\s>]/g, ' ')
-    const close = fence
-      ? new RegExp(`^[ \\t>]*${fence}${fence[0]}*[ \\t]*$`)
-      : /-->/
-    let end = fence ? at + 1 : at
-    while (
-      end < lines.length &&
-      !close.test(lines[end]) &&
-      (end === at ||
-        lines[end].startsWith(inside) ||
-        lines[end].trimEnd() === inside.trimEnd())
-    )
-      end += 1
-    const last = lines[end] ?? ''
-    const isClosed = fence
-      ? last.startsWith(inside + fence)
-      : close.test(last) && (end === at || last.startsWith(inside))
-    // From here on nobody can say which fence opens and which one closes.
-    if (!isClosed || (fence && (inHtml || isTooFar)))
-      return [...kept, ...lines.slice(at)]
-    // A dot stays in its place, because it was no blank line.
-    kept.push(`${lead}. ${fence ? '' : last.replace(/^.*?-->/, '')}`)
-    at = end
+    const [fence] = /^(?:`{3,}(?=[^`]*$)|~{3,})/.exec(lines[at]) ?? []
+    const isOpen = fence && !lines[at - 1]?.trim()
+    const close = new RegExp(`^ {0,3}${fence}[\`~]* *$`)
+    const end = isOpen
+      ? lines.findIndex((line, i) => i > at && close.test(line))
+      : -1
+    if (end > 0) at = end
+    else if (UNSURE.test(lines[at])) return [...kept, ...lines.slice(at)]
+    else kept.push(lines[at])
   }
   return kept
 }
 
-/**
- * The lines of `text` where an import can be. A code span hides one only where each backtick
- * has its pair on the same line, and not in a list, where Claude Code reads what is in it.
- */
-function openLines(text) {
-  const blocks = [[]]
-  for (const line of withoutBlocks(text))
-    if (line.trim() === '') blocks.push([])
-    else blocks[blocks.length - 1].push(line)
-  return blocks.flatMap((block) => {
-    const rest = block.map((line) => line.replace(SPAN, ' '))
-    const isPaired = !/`/.test(rest.join('')) && !/\\`/.test(block.join('\n'))
-    // A backtick without a pair can turn what is in a span and what is not round.
-    if (!isPaired) return block.map((line) => line.replace(/`/g, ' '))
-    const isParagraph = block.every((line) =>
-      /^(?:>[ \t]?)*(?![-*+][ \t]|\d+[.)][ \t])[^\s>]/.test(line),
-    )
-    return isParagraph ? rest : block
-  })
-}
+const SPAN = /(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)/g
+const LIST_OR_INDENT = /^(?:[ \t]|[ \t>]*(?:[-*+]|\d+[.)])(?:[ \t]|$))/m
 
-// At the start of a word, with a backslash before each space of the path.
-const IMPORT = /(?<![^\s*_[>])@((?:\\ |[^\s\\])+)/g
+/**
+ * `text` without its fences and code spans. A span hides an import only in a paragraph: in a
+ * list, Claude Code reads what is in it.
+ */
+const withoutCode = (text) =>
+  withoutFences(text)
+    .join('\n')
+    .split(/\n[ \t]*\n/)
+    .map((block) => {
+      const rest = block.replace(SPAN, ' ')
+      // Beside a backtick that has no pair on its line, no span is sure.
+      if (/`/.test(rest) || /\\`/.test(block))
+        return block.replace(/\\?`/g, ' ')
+      return LIST_OR_INDENT.test(block) ? block : rest
+    })
+    .join('\n')
+
+// At the start of a word or after other Markdown, with a backslash before each space.
+const IMPORT = /(?<=^|[\s*_[>)\]`]|\\.)@((?:\\ |[^\s\\])+)/g
 
 /** The paths that `text` names as imports. Most lead nowhere, such as `@types/node`. */
 const importsIn = (text) =>
-  [...openLines(text).join('\n').matchAll(IMPORT)].map(([, path]) =>
+  [...withoutCode(text).matchAll(IMPORT)].map(([, path]) =>
     path
       .replace(/\\ /g, ' ')
       // The section of a page, the address of a link, a tag, and the end of the sentence.
       .replace(/(#|\]\(|<).*$/, '')
-      .replace(/(?<![*_.,;:!?)\]])[*_.,;:!?)\]]+$/, ''),
+      .replace(/(?<![*_.,;:!?)\]}])[*_.,;:!?)\]}]+$/, ''),
   )
 
 const withCommas = (number) => number.toLocaleString('en-US')

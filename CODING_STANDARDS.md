@@ -631,10 +631,11 @@ of date when the code changes.
 - **State each rule in one place.** An instruction file links to this standard, a
   convention, or an ADR, and never copies from it.
 - **`AGENTS.md` and `CLAUDE.md` load at most 5,000 characters at the start of a
-  session.** The two root files count together, with the rules in `.claude/rules/` that
-  have no `paths`, and with every file that these import. Those of another folder have
-  the same limit on their own. A skill's folder has no limit. A rule with `paths` has
-  none either, because it loads only for the files it names.
+  session.** The two root files count together, with a `CLAUDE.local.md` that is in git,
+  with the rules in `.claude/rules/` that have no `paths`, and with every file that these
+  import. Those of another folder have the same limit on their own. The folder of a
+  skill, `skills/<name>/`, has no limit. A rule with `paths` has none either, because it
+  loads only for the files it names.
   - The root file holds what every task needs, and a table that says which page to read
     for which work. Details go on those pages, which an agent reads only when it needs
     them.

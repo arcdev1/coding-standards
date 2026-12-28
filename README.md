@@ -121,9 +121,9 @@ and you can run it again to see what is left.
   `.standards-version`. The sync takes the newest `main` and not a tag, so the commit it
   records can differ from the one that the version's tag names.
 - **`standards:check`** (network-free, for CI) recomputes the hash of the vendored
-  body, of each reference and check file, and of each local profile, and fails if a
-  vendored file was hand-edited or is missing, or a local profile changed without a
-  re-sync. It also fails if a check is not wired in, a lint rule is turned off, the
+  body, of each reference and check file, and of each local profile, and compares the
+  generated header of each text. It fails if a vendored file was hand-edited or is
+  missing, or a local profile changed without a re-sync. It also fails if a check is not wired in, a lint rule is turned off, the
   schema test is skipped, or the baseline breaks its rules. It reads your ESLint config
   through your own ESLint, so run it after the package install.
 
@@ -493,6 +493,19 @@ file that differs from its release, a test setting that allows more, a change of
 new config that a tool may load in place of the old one. For CI it compares the workflow folder that each
 host reads. `standards:check` prints the list and fails nothing for it. The job `standards-approval` fails until the owner has approved each line.
 
+**A change to a profile is on the list too,** because a profile decides which rules of the vendored text
+say `waiting`. These get a line, which says what changed:
+
+- a local profile that lists other checks or references in its front matter
+- a profile that covers another folder, or that is dropped
+- a local profile that is added with a `scope`, checks or references
+- a profile of the standard that is added, when a label of the text changes. Only the job can tell, so
+  `standards:check` prints a note.
+
+The sentences of a local profile get a note and no line. So does one that moves to another file with the
+same checks, references and folder. A reference that `.standards.json` adds gets a note too, because it
+only brings a file and changes no label. One that it drops gets a line.
+
 In CI the list needs the history: give the checkout of that step `fetch-depth: 0`.
 
 **Turn it on in this order:**
@@ -670,7 +683,8 @@ after the adoption".
    `bin` folder) and start a cluster of their own. A new check is a folder with a
    `check.json`, named in a profile's front matter (`checks: a, b`). It holds no Markdown,
    because consumers' CI treats Markdown as documentation and skips its tests. A check of the
-   `run` kind exports `run({ app, settings, owner })` from `index.mjs`. It returns
+   `run` kind exports `run({ app, settings, owner, parseProfile })` from `index.mjs`, where
+   `parseProfile` is the runner's reader of a profile. It returns
    `{ findings: [{ rule, at }], explain }`, and it throws when it cannot judge the app.
    `explain(fresh)` returns the messages for the findings the baseline does not allow. Leave it
    out to print each one's rule and place. A package named as `name@version` in `check.json`

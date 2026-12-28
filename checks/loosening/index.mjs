@@ -10,7 +10,7 @@ import {
   withWorkingTree,
 } from './tree.mjs'
 
-export async function run({ app, print = console.log }) {
+export async function run({ app, parseProfile, print = console.log }) {
   const root = tryGit(app, ['rev-parse', '--show-toplevel'])
   if (root === null)
     throw new Error(
@@ -31,6 +31,7 @@ export async function run({ app, print = console.log }) {
       before: treeOf({ dir: root, commit: base }),
       after,
       changes: changesBetween({ dir: root, before: base, after: commit, env }),
+      parseProfile,
     })
     if (blocked.length > 0) {
       const hasJob = treeOf({

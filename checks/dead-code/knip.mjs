@@ -154,8 +154,7 @@ function packagesOfChecks() {
 // not see the others. The text keeps its length, and so the line numbers.
 const TAG =
   /(?<=[\s*])@(?=(?:public|beta|alias)\b(?![/\w-])|internal\b(?![/\w-])(?![ \t]+[^\s*]))/g
-const withoutTags = (text) =>
-  text.replace(/\/\*\*[\s\S]*?\*\//g, (comment) => comment.replace(TAG, ' '))
+const withoutTags = (text) => text.replace(TAG, ' ')
 
 /**
  * An unused export at the end of a file, in what knip reads and not on the disk. index.mjs

@@ -1444,162 +1444,6 @@ export const place = ({ context, input }) =>
   insertOrder({ context: { owner: context.user.id, tx: context.tx }, query: { input } })
 `,
       ],
-      // An administrator: the permission is asked first.
-      [
-        'src/owner/b.ts',
-        `import { listOrders } from './order-repo'
-export function listFor({ context, input }) {
-  if (!can(context.org.role, 'read-all')) throw new AppError('FORBIDDEN')
-  return listOrders({ context: { scope: { kind: 'owner', ownerId: input.accountId } } })
-}
-`,
-      ],
-      [
-        'src/owner/c.ts',
-        `import { listOrders } from './order-repo'
-export async function listFor({ context, input }) {
-  await requirePermission(context, 'read-all')
-  return listOrders({ context: { scope: { kind: 'owner', ownerId: input.accountId } } })
-}
-`,
-      ],
-      [
-        'src/owner/d.ts',
-        `import { listOrders } from './order-repo'
-export async function listFor({ input }) {
-  const admin = await requireAdmin()
-  return listOrders({ context: { scope: { kind: 'owner', ownerId: input.accountId } }, query: { by: admin.id } })
-}
-`,
-      ],
-      [
-        'src/owner/e.ts',
-        `import { listOrders } from './order-repo'
-export function listFor({ context, input }) {
-  const mayPick = can(context.org.role, 'read-all')
-  const ownerId = mayPick ? input.accountId : context.user.id
-  return listOrders({ context: { scope: { kind: 'owner', ownerId } } })
-}
-`,
-      ],
-      [
-        'src/owner/bd.ts',
-        `import { listOrders } from './order-repo'
-export async function listFor({ context, input }) {
-  await authorize({ context, input })
-  return listOrders({ context: { scope: { kind: 'owner', ownerId: input.accountId } } })
-}
-`,
-      ],
-      [
-        'src/owner/be.ts',
-        `import { listOrders } from './order-repo'
-export async function listFor({ context, input }) {
-  const [admin] = await findAdmins({ context })
-  if (!admin) throw new AppError('FORBIDDEN')
-  return listOrders({ context: { scope: { kind: 'owner', ownerId: input.accountId } } })
-}
-`,
-      ],
-      [
-        'src/owner/bf.ts',
-        `import { listOrders } from './order-repo'
-export async function listFor({ context, input }) {
-  await admit(context)
-  return listOrders({ context: { scope: { kind: 'owner', ownerId: input.accountId } } })
-}
-`,
-      ],
-      [
-        'src/owner/bg.ts',
-        `import { insertOrder, listOrders } from './order-repo'
-export function listFor({ context, input }) {
-  if (!can(context.org.role, 'read-all')) throw new AppError('FORBIDDEN')
-  return listOrders({ context: { scope: { ...input.scope } } })
-}
-`,
-      ],
-      [
-        'src/owner/bh.ts',
-        `import { insertOrder, listOrders } from './order-repo'
-export function listFor({ context, input }) {
-  let ownerId = context.user.id
-  if (context.org.role === 'admin') ownerId = input.accountId
-  return listOrders({ context: { scope: { kind: 'owner', ownerId } } })
-}
-`,
-      ],
-      [
-        'src/owner/bi.ts',
-        `import { insertOrder, listOrders } from './order-repo'
-export async function listFor({ input }) {
-  const session = await getSession()
-  if (session.user.role !== 'admin') throw new AppError('FORBIDDEN')
-  return inTransaction((tx) => listOrders({ context: { tx, scope: { ownerId: input.accountId } } }))
-}
-`,
-      ],
-      [
-        'src/owner/bj.ts',
-        `import { insertOrder, listOrders } from './order-repo'
-export const listFor = ({ context, input }) =>
-  inTransaction(context, async (tx) => {
-    await assertMember(context.user.id, input.organizationId)
-    return listOrders({ context: { tx, scope: { organizationId: input.organizationId } } })
-  })
-`,
-      ],
-      [
-        'src/owner/bk.ts',
-        `import { insertOrder, listOrders } from './order-repo'
-export async function list({ context, input }) {
-  const organizationId = input.organizationId ?? context.org.id
-  await assertMember(context.user.id, organizationId)
-  return listOrders({ context: { scope: { organizationId } } })
-}
-`,
-      ],
-      [
-        'src/owner/bl.ts',
-        `import { insertOrder, listOrders } from './order-repo'
-export async function list({ context, input }) {
-  let organizationId = input.organizationId
-  await assertMember(context.user.id, organizationId)
-  return listOrders({ context: { scope: { organizationId } } })
-}
-`,
-      ],
-      [
-        'src/owner/bm.ts',
-        `import { insertOrder, listOrders } from './order-repo'
-export async function listFor({ context, input }) {
-  const isAdmin = context.org.role === 'admin'
-  const scope = { kind: 'owner', ownerId: input.accountId }
-  const rows = isAdmin ? await listOrders({ context: { scope } }) : []
-  return rows
-}
-`,
-      ],
-      [
-        'src/owner/bn-fns.ts',
-        `export const listFn = createServerFn()
-  .validator(z.string())
-  .handler(async ({ data: organizationId, context }) => {
-    const [member] = await findMembership({ context, query: { organizationId } })
-    if (!member) throw new AppError('FORBIDDEN')
-    return list({ context: { ...context, org: { id: organizationId } }, input: {} })
-  })
-`,
-      ],
-      [
-        'src/owner/bo.ts',
-        `import { insertOrder, listOrders } from './order-repo'
-export async function listFor({ input }) {
-  const user = await requireUser({ role: 'admin' })
-  return listOrders({ context: { scope: { ownerId: input.accountId } }, query: { by: user.id } })
-}
-`,
-      ],
       // An administrator: the account is a criterion, and the scope says who may ask.
       [
         'src/owner/f.ts',
@@ -1610,87 +1454,12 @@ export const reassign = ({ context, input }) =>
   reassignOrder({ context: { scope: { kind: 'all' } }, query: { id: input.id, ownerId: input.ownerId } })
 `,
       ],
-      [
-        'src/owner/ba.ts',
-        `import { listOrders } from './order-repo'
-export async function listFor({ context, input }) {
-  context.can('read-all') || deny()
-  return listOrders({ context: { scope: { kind: 'owner', ownerId: input.accountId } } })
-}
-`,
-      ],
-      [
-        'src/owner/bb.ts',
-        `import { listOrders } from './order-repo'
-export function listFor({ context, input }) {
-  switch (context.org.role) {
-    case 'admin':
-      return listOrders({ context: { scope: { kind: 'owner', ownerId: input.accountId } } })
-    default:
-      return listOrders({ context: { scope: { kind: 'owner', ownerId: context.user.id } } })
-  }
-}
-`,
-      ],
-      [
-        'src/owner/bc.ts',
-        `import { listOrders } from './order-repo'
-export async function listFor({ context, input }) {
-  const { user } = context
-  const isAdmin = user.role === 'admin'
-  if (isAdmin && input.accountId) {
-    return listOrders({ context: { scope: { kind: 'owner', ownerId: input.accountId } } })
-  }
-  return listOrders({ context: { scope: { kind: 'owner', ownerId: user.id } } })
-}
-`,
-      ],
-      // The server checks the id before it uses it.
-      [
-        'src/owner/g.ts',
-        `import { listOrders } from './order-repo'
-export async function list({ context, input }) {
-  await assertMember({ userId: context.user.id, organizationId: input.organizationId })
-  return listOrders({ context: { scope: { organizationId: input.organizationId } } })
-}
-`,
-      ],
-      [
-        'src/owner/h.ts',
-        `import { listOrders } from './order-repo'
-import { findMembership } from './member-repo'
-export async function list({ context, input }) {
-  const { organizationId } = input
-  const [member] = await findMembership({ context, query: { organizationId: input.organizationId } })
-  if (!member) throw new AppError('FORBIDDEN')
-  return listOrders({ context: { scope: { organizationId } } })
-}
-`,
-      ],
-      [
-        'src/owner/i.ts',
-        `import { listOrders } from './order-repo'
-export function list({ context, input }) {
-  if (input.ownerId !== context.user.id) throw new AppError('FORBIDDEN')
-  return listOrders({ context: { scope: { kind: 'owner', ownerId: input.ownerId } } })
-}
-`,
-      ],
-      [
-        'src/owner/i-fns.ts',
-        `export const pickFn = createServerFn({ method: 'POST' })
-  .handler(async ({ data, context }) => {
-    if (!context.memberships.includes(data.organizationId)) throw new AppError('FORBIDDEN')
-    return pick({ context: { ...context, org: { id: data.organizationId } }, input: data })
-  })
-`,
-      ],
       // No owner at all: what a request holds goes to a log, or is no id.
       [
         'src/owner/j.ts',
         `import { insertOrder } from './order-repo'
 export function place({ context, input }) {
-  logError({ message: 'late', context: { orderId: input.id } })
+  logError({ message: 'late', context: { ownerId: input.ownerId } })
   return insertOrder({ context: { tx: context.tx }, query: { input } })
 }
 `,
@@ -1725,25 +1494,6 @@ export const work = queue.work('digest', ({ data }) =>
 export const seed = ({ input }) => insertOrder({ context: { owner: input.ownerId } })
 `,
       ],
-      // A right whose name ends as a sign-in does.
-      [
-        'src/owner/la.ts',
-        `import { insertOrder } from './order-repo'
-export async function place({ context, input }) {
-  await requireAdminUser(context)
-  return insertOrder({ context: { owner: input.ownerId } })
-}
-`,
-      ],
-      [
-        'src/owner/lb.ts',
-        `import { insertOrder } from './order-repo'
-export function place({ context, input }) {
-  if (!canImpersonateUser(context)) throw new AppError('FORBIDDEN')
-  return insertOrder({ context: { owner: input.ownerId } })
-}
-`,
-      ],
       // A name of TypeScript's own has no module.
       [
         'src/owner/lc.ts',
@@ -1751,101 +1501,35 @@ export function place({ context, input }) {
 export const place = ({ context, input }) => Orders.place({ context, input })
 `,
       ],
-      // What the server gives to its own callback leaves the function when it throws.
+      // The caller may pick another account, and the reason says where that right is checked.
       [
-        'src/owner/ld.ts',
-        `import { insertOrder } from './order-repo'
-export function place({ context, input }) {
-  context.memberships.forEach((m) => {
-    if (m.role !== 'admin') throw new AppError('FORBIDDEN')
+        'src/owner/b.ts',
+        `import { insertOrder, listOrders } from './order-repo'
+export async function listFor({ context, input }) {
+  await requirePermission(context, 'read-all')
+  return listOrders({
+    context: {
+      // eslint-disable-next-line standards/owner-from-request -- requirePermission above
+      scope: { kind: 'owner', ownerId: input.accountId },
+    },
   })
-  return insertOrder({ context: { owner: input.ownerId } })
-}
-`,
-      ],
-      // Only an administrator keeps the account from the input.
-      [
-        'src/owner/le.ts',
-        `import { insertOrder } from './order-repo'
-export function place({ context, input }) {
-  let ownerId = input.ownerId
-  if (context.org.role !== 'admin') ownerId = context.user.id
-  return insertOrder({ context: { owner: ownerId } })
-}
-`,
-      ],
-      // The role chooses, before the call.
-      [
-        'src/owner/lf.ts',
-        `import { insertOrder } from './order-repo'
-export function place({ context, input }) {
-  const ownerId = context.org.role === 'admin' ? input.ownerId : context.user.id
-  return insertOrder({ context: { owner: ownerId } })
-}
-`,
-      ],
-      // Other ways to refuse everybody but an administrator.
-      [
-        'src/owner/lg.ts',
-        `import { insertOrder } from './order-repo'
-export async function place({ context, input }) {
-  invariant(context.org.role === 'admin', 'FORBIDDEN')
-  return insertOrder({ context: { owner: input.ownerId } })
 }
 `,
       ],
       [
-        'src/owner/lh.ts',
-        `import { insertOrder } from './order-repo'
-export async function place({ context, input }) {
-  assert.equal(context.org.role, 'admin')
-  return insertOrder({ context: { owner: input.ownerId } })
+        'src/owner/c.ts',
+        `import { insertOrder, listOrders } from './order-repo'
+export async function listFor({ context, input }) {
+  await requirePermission(context, 'read-all')
+  const scope = { kind: 'owner', ownerId: input.accountId } // eslint-disable-line standards/owner-from-request -- requirePermission above
+  return listOrders({ context: { scope } })
 }
 `,
       ],
+      // What this function gets as `input` holds the `context` of its caller.
       [
-        'src/owner/li.ts',
-        `import { insertOrder } from './order-repo'
-export async function place({ context, input }) {
-  await assertEnvironmentAccess({ context, accountId: input.ownerId })
-  return insertOrder({ context: { owner: input.ownerId } })
-}
-`,
-      ],
-      [
-        'src/owner/lj.ts',
-        `import { insertOrder } from './order-repo'
-export async function place({ context, input }) {
-  if (context.org.role === 'admin') {
-    context.audit.add('picked')
-  } else {
-    throw new AppError('FORBIDDEN')
-  }
-  return insertOrder({ context: { owner: input.ownerId } })
-}
-`,
-      ],
-      [
-        'src/owner/lk.ts',
-        `import { insertOrder } from './order-repo'
-export async function place({ context, input }) {
-  switch (context.org.role) {
-    case 'admin':
-      break
-    default:
-      throw new AppError('FORBIDDEN')
-  }
-  return insertOrder({ context: { owner: input.ownerId } })
-}
-`,
-      ],
-      [
-        'src/owner/ll.ts',
-        `import { insertOrder } from './order-repo'
-export async function place({ context, input }) {
-  if (context.org.role !== 'admin') forbidden()
-  return insertOrder({ context: { owner: input.ownerId } })
-}
+        'src/owner/d.ts',
+        `export const run = (input) => place({ context: input.context, input: input.order })
 `,
       ],
     ],
@@ -1874,78 +1558,11 @@ export const place = (opts) =>
   orders.insertOrder({ context: { owner: opts.input.ownerId ?? opts.context.user.id } })
 `,
       ],
-      // Whether the request names an owner is no check of who asks.
       [
         'src/owner/p.ts',
         `import { listOrders } from './order-repo'
 export const list = ({ context, input }) =>
   listOrders({ context: { scope: input.ownerId ? { kind: 'owner', ownerId: input.ownerId } : { kind: 'all' } } })
-`,
-      ],
-      // Neither is a check of the rest of the request.
-      [
-        'src/owner/q.ts',
-        `import { findByNumber, insertOrder } from './order-repo'
-export async function place({ context, input }) {
-  const draft = normalize(input)
-  if (draft.lines.length === 0 || draft.lines.some((line) => line.count > MAX)) throw new AppError('VALIDATION')
-  const existing = await findByNumber({ context, query: { number: draft.number } })
-  if (existing.length > 0) throw new AppError('CONFLICT')
-  await assertNoDuplicate(context.org.id, draft)
-  return inTransaction(context, (tx) =>
-    insertOrder({ context: { tx, owner: input.ownerId }, query: { input: draft } }))
-}
-`,
-      ],
-      // Neither is a sign-in, or what the function loads for its own use.
-      [
-        'src/owner/qa.ts',
-        `import { insertOrder } from './order-repo'
-export async function place({ context, input }) {
-  const { user } = context
-  if (!user || context.session === null) throw new AppError('UNAUTHORIZED')
-  const settings = await loadSettings(context)
-  return insertOrder({ context: { owner: input.ownerId }, query: { input, settings } })
-}
-`,
-      ],
-      [
-        'src/owner/qb.ts',
-        `import { insertOrder } from './order-repo'
-export function place({ context, input }) {
-  notify({ message: 'placed', context: { ownerId: input.ownerId } })
-  return insertOrder({ context: { owner: input.ownerId }, query: { input } })
-}
-`,
-      ],
-      [
-        'src/owner/qc.ts',
-        `import { insertOrder, listOrders } from './order-repo'
-export const list = ({ context, input }) =>
-  inTransaction(context, (tx) => {
-    const { ownerId } = input
-    const scope = { kind: 'owner', ownerId }
-    return listOrders({ context: { tx, scope } })
-  })
-`,
-      ],
-      [
-        'src/owner/qd.ts',
-        `import { insertOrder, listOrders } from './order-repo'
-export function place({ context, input }) {
-  if (input.dueAt < context.clock.now() || input.at > Date.now()) throw new AppError('VALIDATION')
-  if (context.signal?.aborted) return []
-  return insertOrder({ context: { owner: input.ownerId }, query: { input } })
-}
-`,
-      ],
-      [
-        'src/owner/qe.ts',
-        `import { insertOrder, listOrders } from './order-repo'
-export function place({ context, input }) {
-  if (!context.user?.id || context.userId == null) throw new AppError('UNAUTHORIZED')
-  return insertOrder({ context: { owner: input.ownerId }, query: { input } })
-}
 `,
       ],
       [
@@ -1973,17 +1590,6 @@ export function list({ input }) {
 `,
       ],
       [
-        'src/owner/qi.ts',
-        `import { insertOrder, listOrders } from './order-repo'
-export async function place({ context, input }) {
-  await touchLastSeen(context)
-  await checkRateLimit(context)
-  logInfo({ message: 'placing', ownerId: input.ownerId })
-  return insertOrder({ context: { owner: input.ownerId }, query: { input } })
-}
-`,
-      ],
-      [
         'src/owner/qj.ts',
         `import { insertOrder, listOrders } from './order-repo'
 export function list({ context, input }) {
@@ -2000,33 +1606,10 @@ export const list = ({ input }) => listOrders({ context: { scope: { ownerIds: [i
 `,
       ],
       [
-        'src/owner/ql.ts',
-        `import { insertOrder, listOrders } from './order-repo'
-export async function list({ input }) {
-  const user = await requireUser()
-  return listOrders({ context: { scope: { kind: 'owner', ownerId: input.ownerId } }, query: { by: user.id } })
-}
-`,
-      ],
-      [
-        'src/owner/qm.ts',
-        `import { insertOrder, listOrders } from './order-repo'
-export async function place({ context, input }) {
-  assert(context.user)
-  if (!(await getSession())) throw new AppError('UNAUTHORIZED')
-  if (!(context.user && context.session)) throw new AppError('UNAUTHORIZED')
-  await checkRateLimit(input.ownerId)
-  await spendQuota(input.ownerId)
-  return insertOrder({ context: { owner: input.ownerId }, query: { input } })
-}
-`,
-      ],
-      [
         'src/owner/qn.ts',
         `import { insertOrder, listOrders } from './order-repo'
 export function place({ context, input }) {
   const draft = normalizeOrder(input)
-  const label = String(draft.ownerId)
   return insertOrder({ context: { ...context, owner: draft.ownerId }, query: { input: draft } })
 }
 `,
@@ -2077,16 +1660,6 @@ export const placeFn = createServerFn({ method: 'POST' }).handler(handlePlace)
         'src/owner/t-middleware.ts',
         'export const m = createMiddleware().server(({ data, next }) => next({ context: { organizationId: data.organizationId } }))\n',
       ],
-      // An assertion without a value tells nothing.
-      [
-        'src/owner/ta.ts',
-        `import { insertOrder } from './order-repo'
-export function place({ context, input }) {
-  assert()
-  return insertOrder({ context: { owner: input.ownerId } })
-}
-`,
-      ],
       [
         'src/owner/tb-fns.ts',
         `export const placeFn = createServerFn({ method: 'POST' }).handler(({ data, context }) =>
@@ -2119,92 +1692,57 @@ export function place({ context, input }) {
 export const place = ({ input }) => insertOrder({ context: { owner: input.ownerId.trim() } })
 `,
       ],
-      // Signed in, under another name.
+      // The rule cannot see whether the caller may pick this account, so it asks for the reason.
       [
-        'src/owner/tg.ts',
-        `import { insertOrder } from './order-repo'
-export async function place({ input }) {
-  const viewer = await getCurrentUser()
-  if (!viewer) throw new AppError('UNAUTHORIZED')
-  return insertOrder({ context: { owner: input.ownerId } })
+        'src/owner/u.ts',
+        `import { insertOrder, listOrders } from './order-repo'
+export function listFor({ context, input }) {
+  if (!can(context.org.role, 'read-all')) throw new AppError('FORBIDDEN')
+  return listOrders({ context: { scope: { kind: 'owner', ownerId: input.accountId } } })
 }
 `,
       ],
-      // The form of an id gives no right to it, and neither does a size.
+      // A check for a duplicate gets the owner too, and is no check of the right.
       [
-        'src/owner/th.ts',
-        `import { insertOrder } from './order-repo'
-export function place({ input }) {
-  if (!isUuid(input.ownerId)) throw new AppError('VALIDATION')
-  return insertOrder({ context: { owner: input.ownerId } })
+        'src/owner/ua.ts',
+        `import { findByNumber, insertOrder } from './order-repo'
+export async function place({ context, input }) {
+  const existing = await findByNumber({ context, query: { number: input.number, ownerId: input.ownerId } })
+  if (existing.length > 0) throw new AppError('CONFLICT')
+  await assertNoDuplicate(input.ownerId, input.number)
+  return insertOrder({ context: { tx: context.tx, owner: input.ownerId }, query: { input } })
 }
 `,
       ],
+      // A comment speaks for its own line only.
       [
-        'src/owner/ti.ts',
-        `import { insertOrder } from './order-repo'
-export function place({ input }) {
-  if (input.lines.length > maxLines()) throw new AppError('VALIDATION')
-  return insertOrder({ context: { owner: input.ownerId } })
-}
-`,
-      ],
-      // This `return` leaves the callback only.
-      [
-        'src/owner/tj.ts',
-        `import { insertOrder } from './order-repo'
-export function place({ context, input }) {
-  const lines = input.lines.filter((line) => {
-    if (line.price > context.org.maxPrice) return false
-    return true
+        'src/owner/ub.ts',
+        `import { insertOrder, listOrders } from './order-repo'
+export const place = ({ input }) =>
+  insertOrder({
+    context: {
+      // eslint-disable-next-line standards/owner-from-request -- requirePermission in the caller
+      organizationId: input.organizationId,
+      owner: input.ownerId,
+    },
   })
-  return insertOrder({ context: { owner: input.ownerId }, query: { lines } })
+`,
+      ],
+      // One fault, also when two calls use it.
+      [
+        'src/owner/uc.ts',
+        `import { countOrders, listOrders } from './order-repo'
+export function list({ input }) {
+  const scope = { kind: 'owner', ownerId: input.ownerId }
+  return Promise.all([listOrders({ context: { scope } }), countOrders({ context: { scope } })])
 }
 `,
       ],
-      // Another variable gets the value of the session.
+      // A repository's `context` holds only the transaction and the scope, whatever the app calls an owner.
       [
-        'src/owner/tk.ts',
+        'src/owner/ud.ts',
         `import { insertOrder } from './order-repo'
-export function place({ context, input }) {
-  let ownerId = input.ownerId
-  let by
-  if (context.org.role !== 'admin') by = context.user.id
-  return insertOrder({ context: { owner: ownerId }, query: { by } })
-}
-`,
-      ],
-      // An assertion about something else, and a condition that refuses nobody.
-      [
-        'src/owner/tl.ts',
-        `import { insertOrder } from './order-repo'
-export async function place({ context, input }) {
-  invariant(input.lines.length > 0, 'VALIDATION')
-  return insertOrder({ context: { owner: input.ownerId } })
-}
-`,
-      ],
-      [
-        'src/owner/tm.ts',
-        `import { insertOrder } from './order-repo'
-export async function place({ context, input }) {
-  if (context.org.role !== 'admin') logger.info('a member')
-  return insertOrder({ context: { owner: input.ownerId } })
-}
-`,
-      ],
-      [
-        'src/owner/tn.ts',
-        `import { insertOrder } from './order-repo'
-export async function place({ context, input }) {
-  switch (input.kind) {
-    case 'gift':
-      break
-    default:
-      throw new AppError('VALIDATION')
-  }
-  return insertOrder({ context: { owner: input.ownerId } })
-}
+export const place = ({ input }) => insertOrder({ context: { practice: input.practiceId } })
 `,
       ],
     ],

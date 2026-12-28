@@ -74,24 +74,51 @@ const allowed = (() => {
 
 const appPath = (file) => relative(APP, file).split(sep).join('/')
 
+/** The lines where a comment for one line switches off the rule by its name, with a reason. */
+function linesWithReason({ id, sourceCode }) {
+  const { directives } = sourceCode.getDisableDirectives()
+  return directives
+    .filter(
+      ({ value, justification }) =>
+        justification && value.split(',').some((name) => name.trim() === id),
+    )
+    .map(
+      ({ type, node: { loc } }) =>
+        ({
+          'disable-line': loc.start.line,
+          'disable-next-line': loc.end.line + 1,
+        })[type],
+    )
+}
+
 /**
  * A rule from the function that finds its violations. `find({ context, report })`
  * returns an ESLint visitor. A file reports nothing while it has exactly the number
  * of violations its baseline entry allows, everything when it has more, and the
  * stale entry when it has fewer, so an entry can only shrink.
+ *
+ * With `takesReason`, a violation whose line has a comment with a reason does not count.
+ * It is still reported, for the comment to hide, under an id that `standards:check` skips.
  */
-function rule(message, find) {
+function rule(message, find, { takesReason = false } = {}) {
   return {
-    meta: { type: 'problem', schema: [{ type: 'object' }] },
+    meta: {
+      type: 'problem',
+      schema: [{ type: 'object' }],
+      messages: { excused: message },
+    },
     create(context) {
       const at = appPath(context.filename)
       const max = context.options[0]?.allowed?.[at] ?? 0
       const found = []
-      const report = (place, detail) =>
-        found.push({
-          ...(place.type ? { node: place } : { loc: place }),
-          message: detail ?? message,
-        })
+      const excused = takesReason ? linesWithReason(context) : []
+      const report = (place, detail) => {
+        const at = place.type ? { node: place } : { loc: place }
+        const { line } = (place.loc ?? place).start
+        if (excused.includes(line))
+          context.report({ ...at, messageId: 'excused' })
+        else found.push({ ...at, message: detail ?? message })
+      }
       const visitor = find({ context, report })
       return {
         ...visitor,
@@ -1268,8 +1295,9 @@ const rules = {
     (node, context) => !isElapsedTime(node.arguments[0], context),
   ),
   'owner-from-request': rule(
-    'This comes from the request and goes into `context`, which holds what the server knows, so a client can act for another owner. Take it from the session on `context`. When the caller may pick another account, check that first, in this function. An id that only says what the caller asks for goes in `query` or `input` (§8).',
+    'This comes from the request and goes into `context`, so a client can act for another owner. Take the owner from the session. Where the caller may pick another account, check that right, and disable this rule on this line with the reason: `// eslint-disable-next-line standards/owner-from-request -- <where the right is checked>`. A value that is no owner goes in `query` or `input` (§8).',
     requestOwners,
+    { takesReason: true },
   ),
   'optional-scope': rule(
     "A caller can leave this out, and the query then runs for every owner. Make the scope a required field of a required `context`, as a closed union: `{ kind: 'owner', ownerId }` or `{ kind: 'all' }`. A filter that a caller may leave out goes in `query` (§7.2).",

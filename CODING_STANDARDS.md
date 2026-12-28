@@ -1098,11 +1098,17 @@ the data-access layer. [note] It owns the rules that neither of them can.
 - **Take the owner from `context`, never from the payload.** [check: owner-from-request; waiting; judgment] The input
   type carries no owner id. The service takes it from the session on `context`, so a client
   cannot assign ownership by editing its request.
+  - The lint rule finds a value from the request that goes into the `context` of a call. It
+    does not see an owner that goes on as a plain argument or in `query`.
   - An administrator, or a member of several organizations, may pick another account. The
     input type then names it, and the service checks that this caller may pick it, before
     it uses the id.
+  - The lint rule reports that account too, because it cannot tell whether the right was
+    checked. Check the right, then disable the rule on that line, and give as the reason
+    where the right is checked. That is no deviation, for the code complies
+    ([§5.3](#53-comments)). A comment without a reason is refused.
   - An input type looks the same with that check and without it. The reviewer finds the
-    check for each account id that an input type holds.
+    check for each account id that an input type holds, and reads each such reason.
 - **`input` is what the client sent. `context` is what the server supplies.** [check: owner-from-request; waiting] The
   service validates `input` and never trusts it for identity or scope. Middleware at the
   edge fills `context` with two kinds of thing:

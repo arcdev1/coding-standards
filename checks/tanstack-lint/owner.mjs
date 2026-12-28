@@ -24,35 +24,6 @@ function around(node, matches) {
   return found
 }
 
-/**
- * Every node inside `node`, itself first. `visit` returns false to skip what is in it.
- * The name of a key is no variable, so `{ input: 1 }` and `a.input` do not visit `input`.
- */
-function walk(node, context, visit) {
-  if (visit(node) === false) return
-  for (const key of context.sourceCode.visitorKeys[node.type] ?? [])
-    if (!/^(key|property)$/.test(key) || node.computed)
-      for (const child of [node[key]].flat())
-        if (child) walk(child, context, visit)
-}
-
-/** True when `matches` one of the nodes inside `node`. */
-function holds(node, context, matches) {
-  let found = false
-  walk(node, context, (inner) => {
-    found ||= matches(inner)
-    return !found
-  })
-  return found
-}
-
-/** The node with the casts around it, which `bare` takes off. */
-function outside(node) {
-  let outer = node
-  while (bare(outer.parent) !== outer.parent) outer = outer.parent
-  return outer
-}
-
 const nameOfCallee = (call) => {
   const callee = bare(call.callee)
   return callee.name ?? callee.property?.name ?? ''
@@ -200,220 +171,6 @@ function requestReads(expression, context, names = [], seen = new Set()) {
   })
 }
 
-/** A question about a node, asked once: a `const` that is read twice is not read again. */
-function remembered(ask) {
-  const answers = new WeakMap()
-  return (node, context) => {
-    if (!answers.has(node)) answers.set(node, ask(node, context))
-    return answers.get(node)
-  }
-}
-
-/** True for a value that anything from the request went into, such as `normalize(input)`. */
-const holdsRequest = remembered((node, context) =>
-  holds(node, context, (inner) => {
-    if (inner.type !== 'Identifier') return false
-    const init = declarationOf(inner, context)?.node.init
-    return (
-      isRequest(inner, context) ||
-      (init !== undefined && holdsRequest(init, context))
-    )
-  }),
-)
-
-// What a function uses, and what says nothing about who is acting.
-const RUNTIME =
-  /\b(clock|Date|Math|(max|min)([A-Z]\w*)?|now|performance|random|signal|tx|trx)\b/
-
-/**
- * True when a condition or an argument tells who is acting: it reads another parameter
- * than the request, what the function made without the request, or a call without it.
- */
-const tellsWhoActs = remembered((node, context) =>
-  holds(node, context, (inner) => {
-    if (inner.type === 'CallExpression')
-      return (
-        !holdsRequest(inner, context) &&
-        !RUNTIME.test(context.sourceCode.getText(inner.callee))
-      )
-    if (inner.type !== 'Identifier') return false
-    // `context.clock` is the clock, and `context.org` is who is acting.
-    const { object, property } = inner.parent
-    if (RUNTIME.test(object === inner ? property.name : inner.name))
-      return false
-    const [definition] = variableOf(inner, context)?.defs ?? []
-    if (definition?.type === 'Parameter')
-      return (
-        Boolean(around(node, (n) => n === definition.node)) &&
-        !isRequest(inner, context)
-      )
-    const init = declarationOf(inner, context)?.node.init
-    return (
-      init !== undefined &&
-      !holdsRequest(init, context) &&
-      tellsWhoActs(init, context)
-    )
-  }),
-)
-
-// `getCurrentUser` and `isSignedIn`, and not `requireAdminUser`, which asks for more.
-const SIGN_IN =
-  /^(assert|check|ensure|fetch|find|get|has|is|load|need|read|require|verify)?(Current|Valid)?(User|Session|Auth|Authenticated|SignedIn|LoggedIn)$/i
-
-/** True for a value that only says whether somebody signed in. */
-function isSignIn(value, context) {
-  const node = bare(value)
-  if (node.type === 'AwaitExpression') return isSignIn(node.argument, context)
-  if (node.type === 'CallExpression')
-    return (
-      SIGN_IN.test(nameOfCallee(node)) &&
-      // `requireUser({ role: 'admin' })` asks for more.
-      !node.arguments.some((a) =>
-        holds(a, context, (n) => n.type === 'Literal'),
-      )
-    )
-  const made = constantOf(node, context)
-  if (made && isSignIn(made, context)) return true
-  return (
-    /^(Identifier|MemberExpression)$/.test(node.type) &&
-    /(^|\.)((user|session|org|organization)(\.\w*[iI]d)?|userId)$/.test(
-      context.sourceCode.getText(node).replaceAll('?', ''),
-    )
-  )
-}
-
-/** True for a condition that asks more of who is acting than whether they signed in. */
-function asksWhoActs(condition, context) {
-  const node = bare(condition)
-  if (!node) return false
-  const asks = (part) => asksWhoActs(part, context)
-  if (node.type === 'LogicalExpression')
-    return asks(node.left) || asks(node.right)
-  if (/^(Unary|Await)Expression$/.test(node.type)) return asks(node.argument)
-  if (
-    node.type === 'BinaryExpression' &&
-    (node.right.value === null || node.right.name === 'undefined')
-  )
-    return asks(node.left)
-  return !isSignIn(node, context) && tellsWhoActs(node, context)
-}
-
-// A function with such a name refuses, or answers whether to.
-const ASKS =
-  /^(admit|allow|assert|authori[sz]e|can|check|deny|enforce|ensure|forbid|guard|has|is|may|must|only|permit|refuse|require|verify)(?![a-z])/
-// One with such a name is about something else than a right.
-const NO_RIGHT =
-  /^(log|debug|info|warn|error|trace|track|audit|Number)(?![a-z])|(Limit|Quota|Cache|Env)[ds]?(?![a-z])|^Boolean$|^(assert|check|is|validate)(Valid)?(Defined|Empty|Id|String|UUID|Uuid)$/
-
-// `assert(role === 'admin')` and `assert.equal(role, 'admin')`: a condition, as in an `if`.
-const ASSERTION = /^(assert|invariant)\b/
-// A call to such a function does not come back, as in `if (!isAdmin) forbidden()`.
-const REFUSES =
-  /^(abort|deny|fail|forbid|forbidden|notFound|panic|raise|redirect|refuse|reject|throw|unauthori[sz]ed)(?![a-z])/
-
-/** The statements that a condition chooses from: of an `if` or a `switch`, or none. */
-const chosenBy = ({ type, consequent, alternate, cases }) =>
-  ({
-    IfStatement: () => [consequent, alternate],
-    SwitchStatement: () => cases.flatMap((c) => c.consequent),
-  })
-    [type]?.()
-    .flatMap((s) => (s?.type === 'BlockStatement' ? s.body : s))
-    .filter(Boolean) ?? []
-
-/** True for a statement that ends the function of `call`. A callback only does by a throw. */
-const leaves = (statement, call) =>
-  statement.type === 'ThrowStatement' ||
-  (statement.type === 'ReturnStatement' &&
-    functionsAround(statement)[0].range[1] > call.range[0]) ||
-  (statement.type === 'ExpressionStatement' &&
-    bare(statement.expression).type === 'CallExpression' &&
-    REFUSES.test(nameOfCallee(bare(statement.expression))))
-
-/**
- * True when the function decided about the id before `call` uses it, so that only a reader
- * can tell whether it decided well. It did when, before the call or around it:
- *   - a condition that tells who is acting leaves the function, or chooses the id, or
- *     gives another value to the `let` that holds it
- *   - another function gets the id, and not only to log, count or convert it
- *   - a function that asks for a right gets who is acting and the whole request, or
- *     nothing of the request
- */
-function isDecided({ read, call, context }) {
-  const { fn, keys } = originOf(read, context)
-  for (const start of [read, call])
-    for (let node = start; node !== fn && node; node = node.parent) {
-      const { test, discriminant, operator, left } = node.parent ?? {}
-      const condition = test ?? discriminant ?? (operator === '&&' && left)
-      if (condition && condition !== node && asksWhoActs(condition, context))
-        return true
-    }
-  const isSameId = (node) =>
-    /^(Identifier|MemberExpression)$/.test(node.type) &&
-    (originOf(node, context)?.keys.join() === keys.join() ||
-      requestReads(node, context).some((r) => r.read === read)) &&
-    // The whole request is an id only where it has the name of one.
-    (keys.length > 1 ||
-      [node.name, outside(node).parent.key?.name].some((n) => IS_ID.test(n)))
-  const getsId = (argument) => {
-    let found = false
-    walk(argument, context, (node) => {
-      if (node.range[0] >= call.range[0]) return false
-      // The calls inside this function are asked one by one.
-      if (isFunction(node) && node.range[1] > call.range[0]) return false
-      // The same fault in a call before this one is no check.
-      if (node.type === 'Property' && node.key.name === 'context') return false
-      found ||= isSameId(node)
-      return !found
-    })
-    return found
-  }
-  // `input` itself, and not the draft that the function made of it.
-  const getsRequest = (argument) =>
-    holds(
-      argument,
-      context,
-      (node) =>
-        node.type === 'Identifier' &&
-        variableOf(node, context)?.defs[0]?.type === 'Parameter' &&
-        isRequest(node, context) &&
-        originOf(node, context).keys.length === 1 &&
-        node.parent.type !== 'MemberExpression',
-    )
-  // `if (role !== 'admin') ownerId = context.user.id`, for a `let` that holds the id.
-  const replacesId = (statement) =>
-    holds(
-      statement,
-      context,
-      ({ type, left }) =>
-        type === 'AssignmentExpression' &&
-        requestReads(left, context).some((r) => r.read === read),
-    )
-  return holds(fn.body, context, (node) => {
-    if (node.range[0] >= call.range[0]) return false
-    const chosen = chosenBy(node)
-    if (chosen.length > 0)
-      return (
-        chosen.some((s) => leaves(s, call) || replacesId(s)) &&
-        asksWhoActs(node.test ?? node.discriminant, context)
-      )
-    if (node.type !== 'CallExpression') return false
-    const name = nameOfCallee(node)
-    if (NO_RIGHT.test(name) || CONVERTS.test(name)) return false
-    if (node.arguments.some(getsId)) return true
-    if (node.range[1] > call.range[0]) return false
-    if (ASSERTION.test(context.sourceCode.getText(node.callee)))
-      return asksWhoActs(node.arguments[0], context)
-    if (!ASKS.test(name) || isSignIn(node, context)) return false
-    // `authorize({ context, input })`, and not `assertNoDuplicate(context, draft)`.
-    return (
-      !holdsRequest(node, context) ||
-      (node.arguments.some((a) => tellsWhoActs(a, context)) &&
-        node.arguments.some(getsRequest))
-    )
-  })
-}
-
 /** True for a function that the file imports from a data-access module. */
 function isRepoFunction(callee, context) {
   const node = bare(callee)
@@ -426,37 +183,42 @@ function isRepoFunction(callee, context) {
   )
 }
 
-const IS_ID = /(^id|_id|Id|ID)$/
 // Who is acting, in the `context` of a service, which also has a locale or a page.
 const ACTOR =
   /(user|owner|account|member|org|organi[sz]ation|tenant|customer|actor|team|workspace|role|permissions?|scope)(_?id)?$/i
 
-/** What a request may not decide: the owner in the `context` of a call. */
-export const requestOwners = ({ context, report }) => ({
-  CallExpression(call) {
-    const argument = call.arguments
-      .map((a) => bare(constantOf(bare(a), context) ?? a))
-      .find((a) => a.type === 'ObjectExpression' && propertyOf(a, 'context'))
-    if (!argument) return
-    // A log and an error take a `context` too, and it may hold what the client sent.
-    const isRepo = isRepoFunction(call.callee, context)
-    const isService =
-      propertyOf(argument, 'input') || nameOfCallee(call) === 'next'
-    if (!isRepo && !isService) return
-    const { value } = propertyOf(argument, 'context')
-    const found = requestReads(value, context).find(({ read, names }) => {
-      if (isRepo) return !isDecided({ read, call, context })
-      // `{ ...context, ...data }` lets the request replace who is acting.
-      if (names.length === 0)
-        return originOf(read, context).keys.at(-1) !== 'context'
-      return (
-        names.some((name) => ACTOR.test(name)) &&
-        !isDecided({ read, call, context })
-      )
-    })
-    if (found) report(found.read)
-  },
-})
+/**
+ * Each value from the request that goes into the `context` of a call. Whether the caller may
+ * pick that owner is for a reader to judge: a comment with the reason says where it is checked.
+ */
+export function requestOwners({ context, report }) {
+  const reported = new Set()
+  return {
+    CallExpression(call) {
+      const argument = call.arguments
+        .map((a) => bare(constantOf(bare(a), context) ?? a))
+        .find((a) => a.type === 'ObjectExpression' && propertyOf(a, 'context'))
+      if (!argument) return
+      // A log and an error take a `context` too, and it may hold what the client sent.
+      const isRepo = isRepoFunction(call.callee, context)
+      const isService =
+        propertyOf(argument, 'input') || nameOfCallee(call) === 'next'
+      if (!isRepo && !isService) return
+      const { value } = propertyOf(argument, 'context')
+      for (const { read, names } of requestReads(value, context)) {
+        const isOwner =
+          isRepo ||
+          names.some((name) => ACTOR.test(name)) ||
+          // `{ ...context, ...data }` lets the request replace who is acting.
+          (names.length === 0 &&
+            originOf(read, context).keys.at(-1) !== 'context')
+        if (!isOwner || reported.has(read)) continue
+        reported.add(read)
+        report(read)
+      }
+    },
+  }
+}
 
 // ---- optional-scope ----
 

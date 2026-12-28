@@ -11,6 +11,7 @@ import {
   lint,
   makeApp,
   makeSource,
+  only,
   readJson,
   ROOT,
   runner,
@@ -282,23 +283,78 @@ export async function addPage({ context, input }: { context: Runtime; input: Pag
   test(`${eslint}: a long chain of constants does not hold up the lint`, () => {
     const chain = Array.from(
       { length: 40 },
-      (_, i) => `  const v${i + 1} = f(v${i}, v${i})\n`,
+      (_, i) => `  const v${i + 1} = v${i} ?? v${i}\n`,
     )
     const app = synced({
       eslint,
       files: {
         'src/order/order.ts': `import { insertOrder } from './order-repo'
-export function place({ context, input }) {
-  const v0 = clean(input)
-${chain.join('')}  if (v40.length > MAX) throw new AppError('VALIDATION')
-  return insertOrder({ context: { owner: input.ownerId }, query: { input: v40 } })
+export function place({ input }) {
+  const v0 = { ownerId: input.ownerId }
+${chain.join('')}  return insertOrder({ context: { scope: v40 } })
 }
 `,
       },
     })
-    assert.deepEqual(lint(app)['standards/owner-from-request'], [
-      'src/order/order.ts:45',
-    ])
+    assert.deepEqual(lint(app), {
+      'standards/owner-from-request': ['src/order/order.ts:3'],
+    })
+  })
+
+  test(`${eslint}: a comment with a reason lets the caller pick an owner, and no other comment does`, () => {
+    const file = (comment) => `import { listOrders } from './order-repo'
+export const list = ({ input }) =>
+  listOrders({
+    context: {
+      ${comment}
+      scope: { kind: 'owner', ownerId: input.accountId },
+    },
+  })
+`
+    const rule = 'standards/owner-from-request'
+    const app = synced({
+      eslint,
+      files: {
+        '.standards.json': { checks: only({ 'tanstack-lint': {} }) },
+        'src/order/order-repo.ts': 'export const listOrders = () => []\n',
+        // The app had this fault before it had the check.
+        'src/order/old.ts': file('// The scope.'),
+      },
+    })
+    const adopted = runner(app, ['--baseline'])
+    assert.equal(adopted.code, 0, adopted.out)
+    assert.ok(adopted.out.includes(`${rule}: adopted with 1`), adopted.out)
+
+    const next = `// eslint-disable-next-line ${rule}`
+    const reason = '-- requirePermission above'
+    write(app, {
+      'src/order/a.ts': file(`${next} ${reason}`),
+      'src/order/b.ts': file(
+        `/* eslint-disable-next-line ${rule} ${reason} */`,
+      ),
+      // Beside a fault in the baseline, which still counts as one.
+      'src/order/old.ts': `${file('// The scope.')}${file(`${next} ${reason}`)
+        .replace(/^import.*\n/, '')
+        .replace('list =', 'listFor =')}`,
+    })
+    assert.deepEqual(lint(app), {})
+    const accepted = runner(app, ['--check'])
+    assert.equal(accepted.code, 0, accepted.out)
+
+    const refused = {
+      'src/order/no-reason.ts': file(next),
+      'src/order/every-rule.ts': file(`// eslint-disable-next-line ${reason}`),
+      'src/order/whole-file.ts': `/* eslint-disable ${rule} ${reason} */\n${file('// The scope.')}`,
+    }
+    write(app, refused)
+    assert.deepEqual(lint(app), {
+      'standards/suppression-reason': ['src/order/no-reason.ts:5'],
+    })
+    const { code, out } = runner(app, ['--check'])
+    assert.equal(code, 1, out)
+    for (const at of Object.keys(refused))
+      assert.ok(out.includes(`${rule}: ${at}:`), `${at}\n${out}`)
+    assert.ok(!/order\/(a|b|old)\.ts/.test(out), out)
   })
 
   test(`${eslint}: the vendored folder is not linted`, () => {

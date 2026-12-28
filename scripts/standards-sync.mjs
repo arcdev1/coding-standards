@@ -1109,9 +1109,11 @@ async function lintVendored({ dest, check }) {
 /** The findings in ESLint's results. Throws when it could not read a file. */
 function messagesOf({ results, appPath }) {
   return results.flatMap(({ filePath, messages }) =>
-    messages.flatMap(({ ruleId, line, message, fatal }) => {
+    messages.flatMap(({ ruleId, messageId, line, message, fatal }) => {
       const at = appPath(filePath)
       if (fatal) throw new Error(`${at}:${line} ${message}`)
+      // The rule itself takes a comment with a reason, and found one on this line.
+      if (messageId === 'excused') return []
       return ruleId ? [{ rule: ruleId, at, line, message }] : []
     }),
   )

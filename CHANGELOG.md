@@ -18,29 +18,30 @@ code is held to the check. `standards:check` still fails between the sync and th
 Three lint rules hold the first parts of who owns the data. They are in `tanstack-lint`, so only a
 `tanstack-start` app gets them.
 
-**What an app does:** sync, then run `node scripts/standards-sync.mjs --baseline`, in one pull request.
-`standards:check` fails between the two. There is nothing to set up, and the baseline holds the faults
-that an app already has. In an app without owned data the rules find nothing.
+**What an app does:** copy the new `scripts/standards-sync.mjs` into the app, sync, then run
+`node scripts/standards-sync.mjs --baseline`, in one pull request. `standards:check` fails between the sync
+and the baseline. An older runner refuses a comment that `owner-from-request` accepts. There is nothing to
+set up, and the baseline holds the faults that an app already has. In an app without owned data the rules
+find nothing.
 
 Added:
 
-- `owner-from-request` (core §8): an owner from the request goes into the `context` of a call, and the
-  function did not check it first. The request is `input`, and `data` in a server function or middleware.
-  - **It leaves alone what a reader has to judge.** Before the call or around it, the function asks who is
-    acting, as in `if (!can(context.org.role, …)) throw` or `await requirePermission(context, …)`, or hands
-    the id to another function, as in `assertMember({ … })`. An administrator who picks another account
-    passes in this way, and so does an id that the server looked up. The check cannot tell whether that
-    decision is right. A sign-in, a log line, a rate limit and a check of the id's form are no such decision.
-  - **An account in `query` passes too,** as in `query: { ownerId: input.accountId }` beside a scope that
-    comes from the session.
-  - **It reads one function.** Where only the middleware of the server function asks for the right, it
-    reports the service: a service checks for itself, whoever calls it.
-  - **In the `context` of a service** it looks at a user, an organization, a role and the like, by the name of
-    the key. A locale or a page passes. A repository's `context` holds only the transaction and the scope, so
-    there it looks at every value.
-  - **It does not see** an owner in an item of a list that the client sent, one in a `let` that is taken
-    apart from the input, or one that went through a function whose name does not say that it converts, as
-    `normalize` does. Nor does it see a service that takes only a `context` and no `input`.
+- `owner-from-request` (core §8): a value from the request goes into the `context` of a call. The request is
+  `input`, and `data` in a server function or middleware.
+  - **In the `context` of a repository** it reports every such value, because that `context` holds only the
+    transaction and the scope. **In the `context` of a service** it reports a user, an organization, a role
+    and the like, by the name of the key. A locale or a page passes.
+  - **It does not judge whether the caller may pick that owner.** So it also reports an administrator who
+    picks an account. Check that right, and disable the rule on that line with the reason:
+    `// eslint-disable-next-line standards/owner-from-request -- requirePermission above`.
+  - **It sees only what goes into `context`.** An app that passes the owner as a plain argument or in `query`
+    is not covered, and that part of the rule still waits for a check. Nor does the rule see an owner in an
+    item of a list that the client sent, one in a `let` that is taken apart from the input, one that went
+    through a function whose name does not say that it converts, as `normalize` does, or a service that
+    takes only a `context` and no `input`.
+- **The runner accepts that comment, for this rule only.** `standards:check` refuses a comment that switches
+  off any other shipped rule, as before. It also refuses one here that gives no reason, does not name the
+  rule, or holds for more than one line. A line with an accepted comment does not count in the baseline.
 - `optional-scope` (core §7.2): a field of a repository's `context` limits the rows, and a caller can leave
   it out. The type says so with `scope?`, `| undefined`, `Partial<…>`, or a `context?` around it. It reads
   types that are in the same file. It does not see a condition that is written as raw `sql`, or one that is
@@ -54,8 +55,9 @@ Rules whose meaning changes:
 
 - Core §8, "Take the owner from `context`": the text now names the exception. A caller who may pick another
   account, such as an administrator, names it in the input, and the service checks that right before it
-  uses the id. The reviewer finds that check for each account id in an input type. The `*Payload` row and
-  §14 say the same.
+  uses the id. A comment with the reason then disables `owner-from-request` on that line, and is no
+  deviation. The reviewer finds that check for each account id in an input type, and reads each such reason.
+  The `*Payload` row and §14 name the exception too.
 
 **Not a check:** an owner id in a `*Payload` type. The payload of an administrator who picks an account looks
 the same as a faulty one, so that part is a judgment.

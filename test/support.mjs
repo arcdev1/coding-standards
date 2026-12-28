@@ -99,8 +99,8 @@ export function commitAll(dir) {
   git(dir, [...NAMED, 'commit', '-qm', 'state'])
 }
 
-export const mergeIn = (dir, branch) =>
-  git(dir, [...NAMED, 'merge', '-q', '--no-ff', '-m', 'merge', branch])
+export const mergeIn = (dir, branch, ...more) =>
+  git(dir, [...NAMED, 'merge', '-q', '--no-ff', '-m', 'merge', ...more, branch])
 
 /**
  * The branches `main` and `change` with two commits where they last met, as merged pull

@@ -18,6 +18,12 @@ const HOLDER = /^(array|set|optional|nullable|nullish|pipe|union)$/
 /** Methods whose arguments say something about a value, and hold no other schema. */
 const DETAILS =
   /^(refine|superRefine|transform|overwrite|check|min|max|length|size|regex|includes|startsWith|endsWith|gte?|lte?|multipleOf|default|prefault|catch|describe|meta|brand|register|enum|nativeEnum|literal)$/
+/** Methods of a list that hand each part of it to a callback. */
+const LIST_METHODS =
+  /^(map|flatMap|forEach|filter|find|findLast|findIndex|some|every|sort|toSorted|reduce|reduceRight)$/
+/** Methods of a text, a number, a list, a file or a date that lead to no key. */
+const PLAIN_METHODS =
+  /^(trim|trimStart|trimEnd|to(Lower|Upper)Case|normalize|split|replace|replaceAll|startsWith|endsWith|includes|indexOf|match|test|padStart|padEnd|substring|charAt|join|toString|toFixed|toISOString|getTime|arrayBuffer|bytes|text|stream)$/
 const PARSES = /^(safeParse|parse|assert|check)(Async)?$/
 
 export function inputReader({ ts, parse, fileOf, reader, accounts }) {
@@ -353,9 +359,9 @@ export function inputReader({ ts, parse, fileOf, reader, accounts }) {
       node && ts.isStringLiteralLike(node) ? [{ name: node.text }] : undefined
 
     /** Every use of a variable that holds the value. */
-    const ofVariable = (name) => {
-      if (seen.has(name)) return []
-      seen.add(name)
+    const ofVariable = (name, next = from, within = scope, key = name) => {
+      if (seen.has(key)) return []
+      seen.add(key)
       const uses = []
       let typed
       const visit = (part) => {
@@ -368,12 +374,155 @@ export function inputReader({ ts, parse, fileOf, reader, accounts }) {
             parent.left === part &&
             parent.operatorToken.kind === SyntaxKind.EqualsToken
           if (isDeclared) typed ??= typedAs(parent.type)
-          else if (!isSet && !ts.isBindingElement(parent)) uses.push(from(part))
+          else if (
+            !isSet &&
+            !ts.isBindingElement(parent) &&
+            !ts.isParameter(parent)
+          )
+            uses.push(next(part))
         }
         ts.forEachChild(part, visit)
       }
-      visit(scope)
-      return typed ?? all(uses)
+      visit(within)
+      // What a type leaves open, the uses can still name.
+      if (typed) return [...typed, ...uses.flatMap((use) => use ?? [])]
+      return next === follow && uses.length === 0 ? [] : all(uses)
+    }
+
+    /** The names that a declaration, a loop or a callback gives to a value taken by name. */
+    const bind = (name, within = scope) => {
+      if (ts.isIdentifier(name))
+        return ofVariable(name.text, follow, within, name)
+      if (name.elements.length === 0) return []
+      return all(
+        name.elements.map((el) => {
+          if (ts.isOmittedExpression(el)) return []
+          if (el.dotDotDotToken) return undefined
+          if (ts.isArrayBindingPattern(name)) return bind(el.name, within)
+          const key = el.propertyName ?? el.name
+          return ts.isIdentifier(key) || ts.isStringLiteralLike(key)
+            ? named(key.text, bind(el.name, within))
+            : undefined
+        }),
+      )
+    }
+    const named = (name, rest) => rest && [{ name }, ...rest]
+
+    /**
+     * What the code takes from a value that it got by its name. Handed on whole, the value
+     * says no more than its name does. Undefined where it goes deeper in another way.
+     */
+    const follow = (node) => {
+      const { parent } = node
+      if (ts.isAsExpression(parent)) {
+        const typed = typedAs(parent.type)
+        return typed ? [...typed, ...(follow(parent) ?? [])] : follow(parent)
+      }
+      if (
+        ts.isAwaitExpression(parent) ||
+        ts.isParenthesizedExpression(parent) ||
+        ts.isNonNullExpression(parent) ||
+        ts.isSatisfiesExpression(parent)
+      )
+        return follow(parent)
+      if (ts.isPropertyAccessExpression(parent)) {
+        const { parent: call } = parent
+        if (ts.isCallExpression(call) && call.expression === parent)
+          return ofMethod(parent.name.text, call)
+        return named(parent.name.text, follow(parent))
+      }
+      if (ts.isElementAccessExpression(parent) && parent.expression === node) {
+        const at = parent.argumentExpression
+        if (ts.isNumericLiteral(at)) return follow(parent)
+        return ts.isStringLiteralLike(at)
+          ? named(at.text, follow(parent))
+          : undefined
+      }
+      if (ts.isVariableDeclaration(parent)) {
+        const typed = typedAs(parent.type)
+        const rest = bind(parent.name)
+        return typed ? [...typed, ...(rest ?? [])] : rest
+      }
+      if (ts.isForOfStatement(parent) && parent.expression === node) {
+        const { initializer } = parent
+        return ts.isVariableDeclarationList(initializer)
+          ? bind(initializer.declarations[0].name, parent)
+          : undefined
+      }
+      if (ts.isBinaryExpression(parent)) {
+        const { left, right, operatorToken } = parent
+        const { kind } = operatorToken
+        if (
+          [
+            SyntaxKind.QuestionQuestionToken,
+            SyntaxKind.BarBarToken,
+            SyntaxKind.AmpersandAmpersandToken,
+          ].includes(kind)
+        )
+          return follow(parent)
+        if (kind !== SyntaxKind.EqualsToken) return []
+        if (right !== node) return undefined
+        return ts.isIdentifier(left)
+          ? ofVariable(left.text, follow, scope, `= ${left.text}`)
+          : []
+      }
+      if (ts.isConditionalExpression(parent))
+        return parent.condition === node ? [] : follow(parent)
+      if (ts.isCallExpression(parent)) {
+        const { expression } = parent
+        const made = expression.getText()
+        if (made === 'JSON.parse') return follow(parent)
+        if (/^Object\./.test(made)) return undefined
+        if (
+          !ts.isPropertyAccessExpression(expression) ||
+          !/^(safeParse|parse)(Async)?$/.test(expression.name.text)
+        )
+          return []
+        const schema = expression.expression
+        return isIdSchema(schema, source)
+          ? [{ name: schema.getText().slice(0, 60), isId: true }]
+          : keysOf(schema, source)
+      }
+      const isWhole = [
+        ts.isNewExpression,
+        ts.isReturnStatement,
+        ts.isExpressionStatement,
+        ts.isArrowFunction,
+        ts.isPropertyAssignment,
+        ts.isShorthandPropertyAssignment,
+        ts.isArrayLiteralExpression,
+        ts.isTemplateSpan,
+        ts.isTypeOfExpression,
+        ts.isPrefixUnaryExpression,
+        ts.isIfStatement,
+      ].some((is) => is(parent))
+      return isWhole ? [] : undefined
+    }
+
+    /** A method of a value taken by name: of a list, a text, a file or a date. */
+    const ofMethod = (method, call) => {
+      if (PLAIN_METHODS.test(method)) return []
+      if (/^(at|flat|slice|reverse|toReversed)$/.test(method))
+        return follow(call)
+      if (!LIST_METHODS.test(method)) return undefined
+      const [callback] = call.arguments
+      const isPlain =
+        !callback || /^(Boolean|String|Number)$/.test(callback.getText())
+      if (!isPlain && !ts.isFunctionLike(callback)) return undefined
+      const taken = isPlain
+        ? []
+        : /^reduce/.test(method)
+          ? callback.parameters.slice(1, 2)
+          : callback.parameters.slice(0, /ort(ed)?$/.test(method) ? 2 : 1)
+      const inside = taken.map(({ name, type }) => {
+        const rest = bind(name, callback)
+        const typed = typedAs(type)
+        return typed ? [...typed, ...(rest ?? [])] : rest
+      })
+      const after = follow(call)
+      return after && inside.every(Boolean)
+        ? [...inside.flat(), ...after]
+        : undefined
     }
 
     const ofProperty = (node, access, isUrl) => {
@@ -383,7 +532,11 @@ export function inputReader({ ts, parse, fileOf, reader, accounts }) {
         access.parent.expression === access &&
         access.parent
       if (called) {
-        if (/^(get|getAll|has)$/.test(name)) return literal(called.arguments[0])
+        if (name === 'has') return literal(called.arguments[0])
+        if (/^(get|getAll)$/.test(name)) {
+          const [key] = literal(called.arguments[0]) ?? []
+          return key && named(key.name, follow(called))
+        }
         // `request.json().catch(() => null)`
         return name === 'catch' ? from(called) : undefined
       }
@@ -392,24 +545,16 @@ export function inputReader({ ts, parse, fileOf, reader, accounts }) {
         return /^(pathname|origin|host|hostname|protocol|port)$/.test(name)
           ? []
           : undefined
-      const deeper = access.parent
-      return [
-        { name },
-        ...(ts.isPropertyAccessExpression(deeper) &&
-        deeper.expression === access &&
-        !(
-          ts.isCallExpression(deeper.parent) &&
-          deeper.parent.expression === deeper
-        )
-          ? ofProperty(access, deeper)
-          : []),
-      ]
+      return named(name, follow(access))
     }
 
     const from = (node, isUrl = false) => {
       const { parent } = node
-      if (ts.isAsExpression(parent))
-        return typedAs(parent.type) ?? from(parent, isUrl)
+      if (ts.isAsExpression(parent)) {
+        const typed = typedAs(parent.type)
+        const rest = from(parent, isUrl)
+        return typed ? [...typed, ...(rest ?? [])] : rest
+      }
       if (
         ts.isAwaitExpression(parent) ||
         ts.isParenthesizedExpression(parent) ||
@@ -451,8 +596,10 @@ export function inputReader({ ts, parse, fileOf, reader, accounts }) {
       }
       if (ts.isPropertyAccessExpression(parent))
         return ofProperty(node, parent, isUrl)
-      if (ts.isElementAccessExpression(parent) && parent.expression === node)
-        return literal(parent.argumentExpression)
+      if (ts.isElementAccessExpression(parent) && parent.expression === node) {
+        const [key] = literal(parent.argumentExpression) ?? []
+        return key && named(key.name, follow(parent))
+      }
       if (ts.isNewExpression(parent) && parent.arguments?.[0] === node) {
         const made = parent.expression.getText()
         if (made === 'URL') return urlOf(parent)
@@ -469,18 +616,16 @@ export function inputReader({ ts, parse, fileOf, reader, accounts }) {
       }
       if (!ts.isVariableDeclaration(parent) || parent.initializer !== node)
         return undefined
-      if (typedAs(parent.type)) return typedAs(parent.type)
       if (ts.isIdentifier(parent.name)) return ofVariable(parent.name.text)
-      if (!ts.isObjectBindingPattern(parent.name)) return undefined
-      return all(
-        parent.name.elements.map(({ dotDotDotToken, propertyName, name }) => {
-          if (dotDotDotToken) return undefined
-          const key = (propertyName ?? name).getText()
-          return key === 'searchParams' && ts.isIdentifier(name)
-            ? ofVariable(name.text)
-            : [{ name: key }]
-        }),
-      )
+      const typed = typedAs(parent.type)
+      if (typed) return [...typed, ...(bind(parent.name) ?? [])]
+      // `const { searchParams } = new URL(request.url)`
+      const [only, more] = parent.name.elements
+      return ts.isNewExpression(node) &&
+        !more &&
+        only?.name.getText() === 'searchParams'
+        ? ofVariable('searchParams')
+        : bind(parent.name)
     }
     /** `new URL(request.url)`, used in place or through a variable. */
     const urlOf = (made) => {

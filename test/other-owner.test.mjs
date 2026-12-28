@@ -517,6 +517,68 @@ test('a route is judged by the keys that it asks for by name, or by the type of 
   )
 })
 
+test('an id inside a value that a route takes by name is found, however it gets there', () => {
+  const reads = (body) =>
+    route('/api/reports', `async ({ request }) => { ${body} }`)
+  const parsed = (rest) => reads(`const body = await request.json(); ${rest}`)
+  each(
+    [
+      reads('const { order } = await request.json(); return save(order.id)'),
+      parsed('const order = body.order; return save(order.id)'),
+      parsed('return save(body.items.map((i) => i.orderId))'),
+      reads(
+        'const { items } = await request.json(); for (const { orderId } of items) await save(orderId)',
+      ),
+      reads(
+        'const { data: { orderId } } = await request.json(); return save(orderId)',
+      ),
+      parsed('return save({ ...body.order })'),
+      parsed('return save(body.orders[0].id)'),
+      // The same behind another step.
+      parsed('const { order } = body; const { id } = order; return save(id)'),
+      parsed('for (const item of body.items) await save(item.orderId)'),
+      parsed('return save(body.items.filter(Boolean).map(({ id }) => id))'),
+      parsed('return save((body.order ?? {}).id)'),
+      parsed(
+        'const order = (body.order) as { id: string }; return save(order)',
+      ),
+      parsed('let order; order = body.order; return save(order.id)'),
+      reads(
+        `const form = await request.formData(); return save(JSON.parse(form.get('payload')).orderId)`,
+      ),
+      reads(
+        'const body = (await request.json()) as { order: any }; return save(body.order.id)',
+      ),
+      parsed('return save(z.uuid().parse(body.order))'),
+      // What it cannot follow.
+      parsed('return save(body.items.map(toOrder))'),
+      parsed('return save(body.order[key])'),
+      parsed('const { from, ...rest } = body.range; return save(from)'),
+      parsed('return save(Object.values(body.order))'),
+      parsed('return save(...body.items)'),
+    ],
+    [`${RECORD} src/a.ts#GET`],
+  )
+  each(
+    [
+      reads('const { range } = await request.json(); return save(range.from)'),
+      reads(
+        'const { range: { from, to } } = await request.json(); return save(from, to)',
+      ),
+      parsed('return save(body.names.map((name) => name.trim()))'),
+      parsed('for (const { from } of body.ranges) await save(from)'),
+      parsed('return save(body.lines[0].note, body.lines.length)'),
+      parsed(
+        `if (body.note === '') return refuse(); return save(body.note ?? null)`,
+      ),
+      reads(
+        `const file = (await request.formData()).get('file'); if (!(file instanceof File) || file.size > 9) return refuse(); return save(await file.arrayBuffer(), file.name)`,
+      ),
+    ],
+    [],
+  )
+})
+
 test('a handler may read the headers before it hands the request to the auth library', () => {
   const more = {
     'src/lib/auth.ts': `import { betterAuth } from 'better-auth'\nexport const auth = betterAuth({})\n`,

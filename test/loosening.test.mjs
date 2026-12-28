@@ -902,7 +902,7 @@ describe("the standard's own files", () => {
       /no version and commit/,
     )
   })
-  test('a runner that is older than this check hides no file, and stops nothing', async () => {
+  test('a runner that is older than this check leaves only the texts uncompared', async () => {
     const dir = tempDir('older-runner')
     write(dir, {
       ...Object.fromEntries(
@@ -916,15 +916,31 @@ describe("the standard's own files", () => {
     const { readRelease: older } = await import(
       pathToFileURL(join(dir, 'standards/loosening/release.mjs')).href
     )
+    const standard = (meta) =>
+      older({
+        dir: source,
+        main: 'main',
+        version: meta.version,
+        sha: meta.sha,
+      })
+    const byHand = { [LOOPS]: '// edited\n', [APPROVAL]: `${shipped}# more\n` }
     await blocks(
       {
-        standard: () => older({ dir: source, main: 'main', version, sha }),
+        standard,
         before: app,
-        after: { 'CODING_STANDARDS.md': 'Do as you like.\n' },
+        after: { ...byHand, 'CODING_STANDARDS.md': 'Do as you like.\n' },
       },
       /^scripts\/standards-sync\.mjs on the default branch is older than/,
       /^CODING_STANDARDS\.md cannot be compared with a release \(content /,
+      /^standards\/import-loops\/index\.mjs differs from the standard's release/,
+      /^\.github\/workflows\/standards-approval\.yml differs from the standard's release/,
     )
+    // Without a text among them, nothing is left out.
+    await blocks(
+      { standard, before: app, after: { [LOOPS]: '// edited\n' } },
+      /^standards\/import-loops\/index\.mjs differs from the standard's release/,
+    )
+    assert.match(standard({ version: '7.0.0', sha }).problem, /no tag v7\.0\.0/)
   })
   test('without a release to read, it says what it did not compare', async () => {
     const { blocked, notes } = await listOf({

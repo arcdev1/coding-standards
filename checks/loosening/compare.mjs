@@ -370,8 +370,8 @@ function sourceOf(file) {
 
 /**
  * Compares the vendored files with the release that .standards-version names. `standard`
- * is asked only when one of them changed: ({ version, sha }) => { read, textsOf }, or
- * { problem }.
+ * is asked only when one of them changed: ({ version, sha }) => { read, textsOf },
+ * { read, textsProblem } or { problem }.
  */
 async function ownFileChanges(input) {
   const { trees, before, after, folder, changes, standard } = input
@@ -434,7 +434,10 @@ async function ownFileChanges(input) {
         `${compared.length} files of the standard changed, and only the approval job compares them with the release`,
       ],
     }
-  if (release.problem) lines.push(release.problem)
+  const isText = (path) => TEXT.test(path.slice(folder.length))
+  const problemOf = (path) =>
+    release.problem ?? (isText(path) ? release.textsProblem : undefined)
+  lines.push(...new Set(compared.map(problemOf).filter(Boolean)))
 
   let texts
   const isAsReleased = (path) => {
@@ -452,7 +455,7 @@ async function ownFileChanges(input) {
   }
   for (const path of compared) {
     const content = contentOf(trees.after.read(path))
-    if (release.problem)
+    if (problemOf(path))
       lines.push(`${path} cannot be compared with a release (${content})`)
     else if (!isAsReleased(path))
       lines.push(

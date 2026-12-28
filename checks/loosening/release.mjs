@@ -16,16 +16,10 @@ const named = (entry, key) =>
 /**
  * A release, from a clone of the standard at `dir`: { read, textsOf }, or { problem } when
  * what the app names is no release. Everything on the standard's main was merged by its
- * owner, so a tag that somebody moved elsewhere is refused.
+ * owner, so a tag that somebody moved elsewhere is refused. `textsProblem` stands in place
+ * of `textsOf` when this app's runner cannot give the texts.
  */
 export function readRelease({ dir, main, version, sha }) {
-  // An app copies the runner by hand, so it can be older than this check. A line on the
-  // list can be approved, and an import that fails would stop each pull request.
-  if (!runner.textsFor)
-    return {
-      problem:
-        'scripts/standards-sync.mjs on the default branch is older than standards/loosening, and cannot say what a sync writes. Copy the current one from the standard',
-    }
   const problem = (why) => ({
     problem: `.standards-version names release ${version} at ${String(sha).slice(0, 7)}, and ${why}`,
   })
@@ -49,6 +43,14 @@ export function readRelease({ dir, main, version, sha }) {
       `the tag v${version} holds release ${read('VERSION')?.trim()}`,
     )
 
+  // An app copies the runner by hand, so it can be older than this check. That is a line on
+  // the list, which can be approved: an import that fails would stop each pull request.
+  if (!runner.textsFor)
+    return {
+      read,
+      textsProblem:
+        'scripts/standards-sync.mjs on the default branch is older than standards/loosening, and cannot say which text a sync writes. Copy the current one from the standard',
+    }
   return {
     read,
     /**

@@ -12,6 +12,8 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { queriesInLoops } from './accepts.mjs'
+import { readNames } from './app-names.mjs'
 import { gitIgnored } from './git-ignored.mjs'
 import {
   bare,
@@ -20,8 +22,20 @@ import {
   textOf,
   variableOf,
 } from './nodes.mjs'
+import { writesApart } from './one-transaction.mjs'
 import { optionalScopes, requestOwners, sessionSettings } from './owner.mjs'
-import { floatingPromises, misusedPromises, parser } from './promises.mjs'
+import { patternsFor } from './patterns.mjs'
+import {
+  floatingPromises,
+  misusedPromises,
+  namingConvention,
+  parser,
+  switchExhaustiveness,
+  unusedCaughtErrors,
+  voidPromises,
+} from './promises.mjs'
+import { timestampLocks } from './timestamp-lock.mjs'
+import { missingUniqueKeys } from './unique-key.mjs'
 
 // This file is <app>/standards/tanstack-lint/index.mjs.
 const APP = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -55,6 +69,7 @@ function filesFrom(name, fallback) {
 }
 const clockModules = filesFrom('clockModules', 'src/context/clock.ts')
 const configModules = filesFrom('configModules', 'src/config/server-config.ts')
+const patterns = patternsFor(readNames({ app: APP, settings, parser }))
 
 /** { rule: { file: count } }: the violations standards-baseline.json allows. */
 const allowed = (() => {
@@ -1069,6 +1084,19 @@ const rules = {
     'What calls this function ignores the promise it returns, so a failure is lost: catch the error in the function and show it, or call `mutate`, not `mutateAsync` (§2).',
     misusedPromises,
   ),
+  'void-promise': rule(
+    'On the server, `void` hides work that nobody registered, and its failure with it: `await` it, or give it to `afterResponse` with an `onFailure` (§11).',
+    voidPromises,
+  ),
+  'switch-exhaustive': rule(
+    'This switch leaves out a case of its union: name each case, and end in a `never` check, so that a new one fails the type check (§8.2).',
+    switchExhaustiveness,
+  ),
+  'unused-caught-error': rule(
+    'This `catch` takes the error and nothing reads it: an unexpected failure must not vanish. Rethrow it, or pass it on as the cause (§5.2).',
+    unusedCaughtErrors,
+  ),
+  naming: rule('Follow the naming of TypeScript (§3).', namingConvention),
   'query-other-handle': refuse(
     'CallExpression',
     "Move the query to the aggregate's `-repo.ts`, in a function that takes `{ context, query }`, and call that. The connection has another name here than `db` or `tx`, and is one all the same (§7.2).",
@@ -1308,6 +1336,33 @@ const rules = {
     "This setting outlives its transaction, and the next request gets the connection with it. Send `select set_config('app.tenant_id', ${tenantId}, true)` as the first statement of the transaction. Set what is the same for every request on the database or the role, in a migration (§7.5).",
     sessionSettings,
   ),
+  'timestamp-lock-type': rule(
+    'This update compares a timestamp and sets it, so the timestamp is its lock. It loses precision on the round trip, and every update conflicts. Lock on an integer `version` (§7.3).',
+    timestampLocks,
+  ),
+  'writes-apart': rule(
+    'This function writes twice, and its handle opens no transaction, so a failure of the second write leaves the first. Put both in one transaction: the one of the caller, or a new one (§7.2).',
+    writesApart,
+  ),
+  'unique-key': rule(
+    'No unique key stops the second of two requests that insert the same value at the same time. Add a unique index on the column. The look before it stays, for its message (§8).',
+    missingUniqueKeys,
+  ),
+  'script-sql-raw': refuse(
+    "CallExpression[callee.object.name='sql'][callee.property.name='raw']",
+    'Pass the value as a parameter, `sql`…${value}``, or a name with `sql.identifier()`: a script sends what `sql.raw()` holds as it is, on a real database (§7.2).',
+    (node, context) => isConstantText(node.arguments[0], context),
+  ),
+  'query-in-loop': rule(
+    'Never run a query in a loop: load or write all rows with one statement (§7.5).',
+    queriesInLoops,
+  ),
+  ...Object.fromEntries(
+    patterns.map(({ name, selector, message, accept }) => [
+      name,
+      selector ? refuse(selector, message, accept) : rule(message, () => ({})),
+    ]),
+  ),
 }
 
 const plugin = { meta: { name: 'arcnovus-standards' }, rules }
@@ -1540,6 +1595,23 @@ export default [
     names: ['floating-promise', 'misused-promise'],
   }),
   block({
+    // What the server runs: a component shows its own failure.
+    files: ['src/**/*.ts'],
+    ignores: [
+      ...TEST_CODE,
+      '**/*.d.ts',
+      'src/{components,hooks}/**',
+      'src/routes/!(api)/**',
+      'src/routes/*.ts',
+    ],
+    names: ['void-promise'],
+  }),
+  block({
+    files: [SOURCE],
+    ignores: [...TEST_CODE, '**/*.d.ts'],
+    names: ['switch-exhaustive', 'unused-caught-error', 'naming'],
+  }),
+  block({
     files: [SOURCE],
     ignores: [REPO, 'src/db/**', ...TEST_CODE],
     names: ['query-other-handle'],
@@ -1598,4 +1670,15 @@ export default [
   }),
   block({ files: [REPO], ignores: TEST_CODE, names: ['optional-scope'] }),
   block({ files: [SOURCE], ignores: TEST_CODE, names: ['session-setting'] }),
+  block({
+    files: [REPO],
+    ignores: TEST_CODE,
+    names: ['timestamp-lock-type', 'writes-apart'],
+  }),
+  block({ files: [SOURCE], ignores: TEST_CODE, names: ['unique-key'] }),
+  block({ files: [SOURCE], ignores: TEST_CODE, names: ['query-in-loop'] }),
+  block({ files: ['scripts/**/*.ts'], names: ['script-sql-raw'] }),
+  ...patterns.map(({ name, files, ignores }) =>
+    block({ files, ignores, names: [name] }),
+  ),
 ]

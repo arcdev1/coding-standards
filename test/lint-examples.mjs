@@ -945,6 +945,78 @@ export const examples = {
       ],
     ],
   },
+  'void-promise': {
+    pass: [
+      [
+        'src/promise/v1.ts',
+        "import { save } from './save'\nexport async function f(show: () => void) {\n  await save()\n  void save().catch(show)\n}\n",
+      ],
+      // The browser runs a hook, and a module that takes one.
+      [
+        'src/promise/use-v2.ts',
+        "import { save } from './save'\nexport function useSave() {\n  void save()\n}\n",
+      ],
+      [
+        'src/promise/v3.ts',
+        "import { useEffect } from 'react'\nimport { save } from './save'\nexport const f = () => useEffect(() => {\n  void save()\n}, [])\n",
+      ],
+      // A promise with no `void` is floating-promise's.
+      [
+        'src/promise/v4.ts',
+        "import { save } from './save'\nexport function f() {\n  save()\n}\n",
+      ],
+    ],
+    fail: [
+      [
+        'src/promise/v5.ts',
+        "import { save } from './save'\nexport function f() {\n  void save()\n}\n",
+      ],
+    ],
+  },
+  'switch-exhaustive': {
+    pass: [
+      [
+        'src/promise/s1.ts',
+        "export function f(s: 'a' | 'b') {\n  switch (s) {\n    case 'a':\n      return 1\n    case 'b':\n      return 2\n  }\n}\n",
+      ],
+      [
+        'src/promise/s2.ts',
+        "export function f(s: string) {\n  switch (s) {\n    case 'a':\n      return 1\n    default:\n      return 2\n  }\n}\n",
+      ],
+    ],
+    fail: [
+      [
+        'src/promise/s3.ts',
+        "export function f(s: 'a' | 'b') {\n  switch (s) {\n    case 'a':\n      return 1\n    default:\n      return 2\n  }\n}\n",
+      ],
+    ],
+  },
+  'unused-caught-error': {
+    pass: [
+      [
+        'src/order/caught-a.ts',
+        "import { x } from './x'\nconst spare = 1\nexport function f(run: () => void) {\n  try {\n    run()\n  } catch (error) {\n    throw new Error('no', { cause: error })\n  }\n  try {\n    run()\n  } catch {\n    return false\n  }\n}\n",
+      ],
+    ],
+    fail: [
+      [
+        'src/order/caught-b.ts',
+        'export function f(run: () => void) {\n  try {\n    run()\n  } catch (error) {\n    return false\n  }\n}\n',
+      ],
+    ],
+  },
+  naming: {
+    pass: [
+      [
+        'src/order/names-a.ts',
+        "const __dirname = '.'\nexport const MAX_SIZE = 1\nexport type Row = { created_at: string; user_id: string }\nexport function f({ user_id }: Row, row: Row, _: number) {\n  const { created_at } = row\n  return [__dirname, user_id, created_at]\n}\n",
+      ],
+    ],
+    fail: [
+      ['src/order/names-b.ts', 'export const order_total = 1\n'],
+      ['src/order/names-c.ts', 'export type order_row = string\n'],
+    ],
+  },
   'query-other-handle': {
     pass: [
       // standards/query-outside-repo reports this one.
@@ -2282,6 +2354,77 @@ export const stop = (client) => client.query('RESET ROLE')
   await migrate(drizzle(client), { migrationsFolder })
   await client.query("SET statement_timeout TO DEFAULT")
   client.release()
+}
+`,
+      ],
+    ],
+  },
+  'unique-key': {
+    pass: [
+      [
+        'src/unique/a.ts',
+        `import { findKeyed, insertKeyed } from './taken-repo'
+export async function add(query: { email: string }) {
+  const taken = await findKeyed({ query })
+  if (taken.length > 0) throw new AppError('CONFLICT', 'Taken.')
+  await insertKeyed({ query })
+}
+`,
+      ],
+    ],
+    fail: [
+      [
+        'src/unique/b.ts',
+        `import { findPlain, insertPlain } from './taken-repo'
+export async function add(query: { email: string }) {
+  const taken = await findPlain({ query })
+  if (taken.length > 0) throw new AppError('CONFLICT', 'Taken.')
+  await insertPlain({ query })
+}
+`,
+      ],
+    ],
+  },
+  // Their own tests, with the types of Drizzle: timestamp-lock.test.mjs and
+  // one-transaction.test.mjs.
+  'timestamp-lock-type': {
+    pass: [
+      [
+        'src/order/lock-pa-repo.ts',
+        'export const f = (o, q) => db.update(o).set({ version: 2 }).where(eq(o.version, q.version))\n',
+      ],
+    ],
+    fail: [
+      [
+        'src/order/lock-ra-repo.ts',
+        `interface Column { _: { columnType: 'PgTimestamp' } }
+declare const order: { touched: Column }
+declare const db: any, eq: any
+export const f = (at: Date) =>
+  db.update(order).set({ touched: at }).where(eq(order.touched, at))
+`,
+      ],
+    ],
+  },
+  'writes-apart': {
+    pass: [
+      [
+        'src/order/writes-pa-repo.ts',
+        `import { db } from '../db/client'
+export const f = () => db.transaction(async (tx) => {
+  await tx.insert(a).values({})
+  await tx.insert(b).values({})
+})
+`,
+      ],
+    ],
+    fail: [
+      [
+        'src/order/writes-ra-repo.ts',
+        `import { db } from '../db/client'
+export async function f() {
+  await db.insert(a).values({})
+  await db.insert(b).values({})
 }
 `,
       ],

@@ -6,6 +6,11 @@
     "read.mjs",
     "commands.mjs",
     "gates.mjs",
+    "ignore-reasons.mjs",
+    "protected-stores.mjs",
+    "patterns.mjs",
+    "zizmor.mjs",
+    "zizmor.yml",
     "ready-mark.mjs",
     "git-ignored.mjs"
   ],
@@ -29,6 +34,21 @@
     { "id": "standards/ci-gate-step", "section": "12.1" },
     { "id": "standards/ci-secret-scan", "section": "12.1" },
     { "id": "standards/ci-smoke-check", "section": "12.1" },
-    { "id": "standards/ci-ready-mark", "section": "12.1" }
+    { "id": "standards/ci-ready-mark", "section": "12.1" },
+    { "id": "standards/ci-ignore-reason", "section": "12.1" },
+    { "id": "standards/ci-protected-store", "section": "12.1" },
+    { "id": "standards/ci-deploy-on-pull-request", "section": "12.1" },
+    { "id": "standards/ci-setup-version", "section": "12.1" },
+    { "id": "standards/ci-long-lived-credential", "section": "12.1" },
+    { "id": "standards/ci-secret-outside-step", "section": "12.1" },
+    { "id": "standards/ci-last-job", "section": "12.1" },
+    { "id": "standards/ci-report-only", "section": "12.1" },
+    { "id": "standards/ci-deploy-paths", "section": "12.1" },
+    { "id": "standards/ci-schedule", "section": "12.1" },
+    { "id": "standards/ci-workflow-audit", "section": "12.1" },
+    { "id": "standards/ci-other-label", "section": "12.1" },
+    { "id": "standards/ci-coverage", "section": "12.1" },
+    { "id": "standards/ci-stopped-check", "section": "12.1" },
+    { "id": "standards/ci-drizzle-kit", "section": "7.4" }
   ]
 }

@@ -312,7 +312,12 @@ test('--check does not run a rule that needs types, and says so', () => {
   assert.deepEqual(typed.split(', ').sort(), [
     'standards/floating-promise',
     'standards/misused-promise',
+    'standards/switch-exhaustive',
+    'standards/timestamp-lock-type',
     'standards/typed-word',
+    'standards/unique-key',
+    'standards/void-promise',
+    'standards/writes-apart',
   ])
   assert.deepEqual(lint(app)['standards/typed-word'], ['src/a.ts:1'])
 })
@@ -896,6 +901,11 @@ for (const [profile, names] of Object.entries({
     'text-entries',
     'bdd-coverage',
     'statement-counts',
+    'other-owner',
+    'owner-scope',
+    'test-isolation',
+    'signed-in',
+    'accessibility-suites',
     'host-rules',
     'client-canary',
     'agent-files',

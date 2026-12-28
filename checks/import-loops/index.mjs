@@ -699,7 +699,10 @@ export function run({ app, settings = {} }) {
         ...explainLoops({ app, rule: INDIRECT, imports, fresh: of(INDIRECT) }),
         ...upward
           .filter(isFresh)
-          .map((i) => `${i.rule} (§4): ${placeOf({ app, ...i })}.\n  ${i.why}`),
+          .map(
+            (i) =>
+              `${i.rule} (§${i.section}): ${placeOf({ app, ...i })}.\n  ${i.why}`,
+          ),
         ...computed.filter(isFresh).map(({ message }) => message),
       ].map((message) => `${message}${note}`)
     },

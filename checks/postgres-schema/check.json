@@ -1,7 +1,13 @@
 {
   "name": "postgres-schema",
   "title": "Catalog test of the migrated PostgreSQL schema",
-  "files": ["index.d.mts", "index.mjs", "schema.sql"],
+  "files": [
+    "index.d.mts",
+    "index.mjs",
+    "schema.sql",
+    "edited.mjs",
+    "from-snapshot.mjs"
+  ],
   "packages": ["pg", "vitest"],
   "wiring": {
     "kind": "test",
@@ -21,7 +27,8 @@
     ]
   },
   "settings": [
-    "notOwned: tables another tool generates and reads, as [{ \"tables\": [\"user\", \"session\"], \"reason\": \"Better Auth generates these\" }]."
+    "notOwned: tables another tool generates and reads, as [{ \"tables\": [\"user\", \"session\"], \"reason\": \"Better Auth generates these\" }].",
+    "edited: the tables that people edit as a whole record, such as [\"order\"]. Each needs the lock column `version`."
   ],
   "rules": [
     {
@@ -39,6 +46,10 @@
     {
       "id": "standards/schema-version",
       "section": "7.3"
+    },
+    {
+      "id": "standards/schema-hand-edited",
+      "section": "7.4"
     },
     {
       "id": "standards/schema-fk-index",

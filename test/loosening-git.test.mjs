@@ -133,6 +133,16 @@ for (const [what, text] of Object.entries({
     await assert.rejects(printed(app), /git/)
   })
 
+test('git before 2.44 stops on MERGE_HEAD when there is no merge', async () => {
+  const app = appOnMain()
+  write(app, allowing(450))
+  const word = 'symbolic-ref -q MERGE_HEAD'
+  const act = "echo 'fatal: No such ref: MERGE_HEAD' >&2; exit 128"
+  await whileGit({ word, act }, async () =>
+    assert.ok((await printed(app)).includes(MORE)),
+  )
+})
+
 test('a tag with the name of the main branch hides nothing', async () => {
   const app = appOnMain()
   write(app, allowing(450))

@@ -1,5 +1,6 @@
-// Asks the Git host for the rules of the default branch and of each production branch,
-// and fails when one is missing (§12, §12.1). A scheduled workflow runs it:
+// Asks the Git host for the rules of the default branch and of each production branch, and
+// for the secrets it stores for CI. It fails when a rule is missing or a secret is there
+// (§12, §12.1). A scheduled workflow runs it:
 //
 //   - run: node standards/host-rules/host.mjs
 //     env: { GITHUB_TOKEN: '${{ github.token }}' }
@@ -9,13 +10,14 @@
 //   GITHUB_REPOSITORY=owner/name GITHUB_TOKEN=$(gh auth token) node standards/host-rules/host.mjs
 //
 // It only reads. GitHub shows the rules of a branch to every token of the repository, and
-// who may pass them by only to an administrator. Gitea shows less still. What the token
-// cannot see is printed as a note, and never counts as good.
+// who may pass them by, and which secrets are stored, only to an administrator. Gitea shows
+// less still. What the token cannot see is printed as a note, and never counts as good.
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { readSettings } from './index.mjs'
+import { askSecrets } from './secrets.mjs'
 import {
   canReport,
   GITEA,
@@ -53,6 +55,8 @@ const FIX = {
     'takes a merge without a passed check. Require the one check that CI reports',
   'force-push': 'takes a force-push. Block it',
   delete: 'can be deleted. Block it',
+  'host-version':
+    'is on a Gitea older than 29.0.0, where a pull request can pass the approval job without the owner. Update the host',
   reserved:
     'deploys production, and any account that can merge can merge into it. Reserve it for the owner',
 }
@@ -182,6 +186,27 @@ async function askGitea({ get, repo, branch, isProduction, owner, about }) {
   }
 }
 
+/** Gitea's own answer is `1.26.1`, and Forgejo's `13.0.2+gitea-1.22.0`. */
+async function giteaVersion(get) {
+  const answer = await get('/version', { without: [401, 403, 404] })
+  const version = String(answer?.version ?? '')
+  const major = Number(version.match(/^v?(\d+)\./)?.[1] ?? NaN)
+  if (Number.isNaN(major) || /gitea-/.test(version))
+    return {
+      gaps: [],
+      notes: [
+        `runs on a host whose version is ${version || 'not shown'}, so this cannot tell whether a pull request can pass the approval job. Gitea needs 29.0.0 or later`,
+      ],
+      unseen: ['host-version'],
+    }
+  return {
+    gaps:
+      major < 29 ? [{ rule: 'host-version', say: FIX['host-version'] }] : [],
+    notes: [],
+    unseen: [],
+  }
+}
+
 /** Every gap and note of the repository's branches. */
 export async function judge({ app, api, repo, token, settings, owner }) {
   const { production, accepted } = readSettings(settings)
@@ -224,6 +249,12 @@ export async function judge({ app, api, repo, token, settings, owner }) {
       owner,
       about,
     })
+    if (gitea && branch === trunk) {
+      const host = await giteaVersion(get)
+      found.gaps.push(...host.gaps)
+      found.notes.push(...host.notes)
+      found.unseen.push(...host.unseen)
+    }
     if (isProduction && owner === undefined) {
       found.unseen.push(gitea ? 'reserved' : 'bypass')
       found.notes.push(
@@ -248,6 +279,10 @@ export async function judge({ app, api, repo, token, settings, owner }) {
     notes.push(...found.notes.map((say) => ({ branch, say })))
     unseen.push(...found.unseen.map((rule) => ({ branch, rule })))
   }
+  const stored = await askSecrets({ get, repo, gitea, accepted })
+  gaps.push(...stored.gaps)
+  notes.push(...stored.notes)
+  unseen.push(...stored.unseen)
   const covers = (entry) => (gap) =>
     gap.branch === entry.branch && gap.rule === entry.rule
   // An accepted gap that is not there. One left in the list would hide the next of its name.
@@ -287,7 +322,9 @@ async function main() {
   })
   for (const { branch, say } of notes) console.log(`Note, ${branch}: ${say}.`)
   for (const { branch, rule, say } of gaps)
-    console.log(`::error::${branch}: ${rule}. The branch ${say}.`)
+    console.log(
+      `::error::${branch}: ${rule}. ${branch === '*' ? 'Any branch' : 'The branch'} ${say}.`,
+    )
   for (const { branch, rule } of stale)
     console.log(
       `::error::${branch}: "accepted" in .standards.json lists ${rule}, and the host has no such gap. Delete the entry.`,

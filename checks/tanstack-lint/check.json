@@ -3,10 +3,16 @@
   "title": "ESLint rules for TanStack Start",
   "files": [
     "index.mjs",
+    "accepts.mjs",
+    "app-names.mjs",
     "git-ignored.mjs",
     "nodes.mjs",
+    "one-transaction.mjs",
     "owner.mjs",
-    "promises.mjs"
+    "patterns.mjs",
+    "promises.mjs",
+    "timestamp-lock.mjs",
+    "unique-key.mjs"
   ],
   "packages": ["eslint"],
   "wiring": {
@@ -22,7 +28,17 @@
   "settings": [
     "submitHelpers: functions of the app that call form.handleSubmit() for a <form>, such as [\"submitForm\"].",
     "clockModules: the files that read the real clock, when they are not src/context/clock.ts, such as [\"src/lib/clock.ts\"].",
-    "configModules: the files outside src/config/ that read the environment, such as [\"src/lib/config.ts\"]."
+    "configModules: the files outside src/config/ that read the environment, such as [\"src/lib/config.ts\"].",
+    "requestMiddleware: the app's own request middleware, which src/start.ts registers, when it is not [\"requestErrorMiddleware\"].",
+    "errorMiddleware: the middleware that maps errors and runs first, when it is not \"errorMiddleware\".",
+    "ownerFields: the fields that hold an owner, which no input schema has, when they are not [\"ownerId\", \"organizationId\", \"tenantId\"].",
+    "roles: the role names of the permission matrix, such as [\"owner\", \"member\"]. Without them, standards/role-literal finds nothing.",
+    "duplicateModule: the file that knows PostgreSQL's code for a duplicate, when it is not \"src/db/duplicate.ts\".",
+    "transports: what reaches another system, as { \"context\": [\"mail\"], \"functions\": [\"sendMail\"], \"modules\": [\"nodemailer\"] }.",
+    "transportModules: the files that hold the real transports, such as [\"src/email/send-email.ts\"].",
+    "stateColumns: the columns that hold a state, when they are not [\"status\"].",
+    "randomModule: the file that draws random values, when it is not \"src/context/random.ts\".",
+    "pooler: true when the app connects through a transaction-mode pooler."
   ],
   "rules": [
     {
@@ -223,6 +239,28 @@
       "typed": true
     },
     {
+      "id": "standards/void-promise",
+      "section": "11",
+      "probe": "src/order/order.ts",
+      "typed": true
+    },
+    {
+      "id": "standards/switch-exhaustive",
+      "section": "8.2",
+      "probe": "src/order/order.ts",
+      "typed": true
+    },
+    {
+      "id": "standards/unused-caught-error",
+      "section": "5.2",
+      "probe": "src/order/order.ts"
+    },
+    {
+      "id": "standards/naming",
+      "section": "3",
+      "probe": "src/order/order.ts"
+    },
+    {
       "id": "standards/query-other-handle",
       "section": "7.2",
       "probe": "src/order/order.ts"
@@ -306,6 +344,294 @@
       "id": "standards/session-setting",
       "section": "7.5",
       "probe": "src/order/order-repo.ts"
+    },
+    {
+      "id": "standards/timestamp-lock-type",
+      "section": "7.3",
+      "probe": "src/order/order-repo.ts",
+      "typed": true
+    },
+    {
+      "id": "standards/writes-apart",
+      "section": "7.2",
+      "probe": "src/order/order-repo.ts",
+      "typed": true
+    },
+    {
+      "id": "standards/unique-key",
+      "section": "8",
+      "probe": "src/order/order.ts",
+      "typed": true
+    },
+    {
+      "id": "standards/script-sql-raw",
+      "section": "7.2",
+      "probe": "scripts/seed.ts"
+    },
+    {
+      "id": "standards/query-in-loop",
+      "section": "7.5",
+      "probe": "src/order/order-repo.ts"
+    },
+    {
+      "id": "standards/random-source",
+      "section": "8",
+      "probe": "src/context/random.ts"
+    },
+    {
+      "id": "standards/global-middleware",
+      "section": "9",
+      "probe": "src/start.ts"
+    },
+    {
+      "id": "standards/re-export",
+      "section": "6",
+      "probe": "src/order/order.ts"
+    },
+    {
+      "id": "standards/secret-marker",
+      "section": "6",
+      "probe": "src/mail/key.ts"
+    },
+    {
+      "id": "standards/session-insert",
+      "section": "11.1",
+      "probe": "src/test-support/sign-in.ts"
+    },
+    {
+      "id": "standards/columns-false",
+      "section": "7.5",
+      "probe": "src/order/order-repo.ts"
+    },
+    {
+      "id": "standards/owner-in-input",
+      "section": "8",
+      "probe": "src/order/order-validators.ts"
+    },
+    {
+      "id": "standards/role-literal",
+      "section": "8.1",
+      "probe": "src/order/order-card.tsx"
+    },
+    {
+      "id": "standards/access-control-home",
+      "section": "8.1",
+      "probe": "src/order/order.ts"
+    },
+    {
+      "id": "standards/transaction-result",
+      "section": "5.2",
+      "probe": "src/order/order.ts"
+    },
+    {
+      "id": "standards/version-in-where",
+      "section": "7.3",
+      "probe": "src/order/order-repo.ts"
+    },
+    {
+      "id": "standards/version-from-code",
+      "section": "7.3",
+      "probe": "src/order/order-repo.ts"
+    },
+    {
+      "id": "standards/call-in-transaction",
+      "section": "7.5",
+      "probe": "src/order/order.ts"
+    },
+    {
+      "id": "standards/state-in-update",
+      "section": "8.2",
+      "probe": "src/order/order-validators.ts"
+    },
+    {
+      "id": "standards/repo-connection",
+      "section": "7.2",
+      "probe": "src/order/order-repo.ts"
+    },
+    {
+      "id": "standards/duplicate-code",
+      "section": "7.2",
+      "probe": "src/order/order-repo.ts"
+    },
+    {
+      "id": "standards/cursor-precision",
+      "section": "7.5",
+      "probe": "src/order/order.ts"
+    },
+    {
+      "id": "standards/pool-limits",
+      "section": "7.5",
+      "probe": "src/db/index.ts"
+    },
+    {
+      "id": "standards/pool-options-off",
+      "section": "7.5",
+      "probe": "src/db/index.ts"
+    },
+    {
+      "id": "standards/pool-keepalive",
+      "section": "7.5",
+      "probe": "src/db/index.ts"
+    },
+    {
+      "id": "standards/catch-all-result",
+      "section": "5.2",
+      "probe": "src/order/order.ts"
+    },
+    {
+      "id": "standards/repo-argument-names",
+      "section": "7.2",
+      "probe": "src/order/order-repo.ts"
+    },
+    {
+      "id": "standards/transport-import",
+      "section": "8",
+      "probe": "src/order/order.ts"
+    },
+    {
+      "id": "standards/status-in-domain",
+      "section": "9",
+      "probe": "src/order/order.ts"
+    },
+    {
+      "id": "standards/app-error-class",
+      "section": "9",
+      "probe": "src/error/app-error.ts"
+    },
+    {
+      "id": "standards/error-middleware-first",
+      "section": "9",
+      "probe": "src/start.ts"
+    },
+    {
+      "id": "standards/position-in-form",
+      "section": "10",
+      "probe": "src/order/order-form.tsx"
+    },
+    {
+      "id": "standards/limit-on-join",
+      "section": "7.5",
+      "probe": "src/order/order-repo.ts"
+    },
+    {
+      "id": "standards/field-in-state",
+      "section": "2",
+      "probe": "src/order/order-form.tsx"
+    },
+    {
+      "id": "standards/hand-made-drag",
+      "section": "10",
+      "probe": "src/order/order-form.tsx"
+    },
+    {
+      "id": "standards/design-system-parts",
+      "section": "10.1",
+      "probe": "src/routes/design-system.tsx"
+    },
+    {
+      "id": "standards/hand-made-context",
+      "section": "11",
+      "probe": "src/order/order.test.ts"
+    },
+    {
+      "id": "standards/write-in-before-all",
+      "section": "11",
+      "probe": "src/order/order.test.ts"
+    },
+    {
+      "id": "standards/scenario-in-gherkin",
+      "section": "11.1",
+      "probe": "features/order.spec.ts"
+    },
+    {
+      "id": "standards/absence-only",
+      "section": "11.1",
+      "probe": "features/steps/order.steps.ts"
+    },
+    {
+      "id": "standards/late-wait",
+      "section": "11.1",
+      "probe": "features/steps/order.steps.ts"
+    },
+    {
+      "id": "standards/given-by-click",
+      "section": "11.1",
+      "probe": "features/steps/order.steps.ts"
+    },
+    {
+      "id": "standards/scenario-retries",
+      "section": "12.1",
+      "probe": "playwright.config.ts"
+    },
+    {
+      "id": "standards/feature-home",
+      "section": "11.1",
+      "probe": "playwright.config.ts"
+    },
+    {
+      "id": "standards/test-pool",
+      "section": "7.5",
+      "probe": "src/test/provision.ts"
+    },
+    {
+      "id": "standards/stylesheet-rerun",
+      "section": "10.2",
+      "probe": "vitest.config.ts"
+    },
+    {
+      "id": "standards/query-per-item",
+      "section": "7.5",
+      "probe": "src/order/order-repo.ts"
+    },
+    {
+      "id": "standards/one-statement-transaction",
+      "section": "7.5",
+      "probe": "src/order/order-repo.ts"
+    },
+    {
+      "id": "standards/guard-calls",
+      "section": "7.5",
+      "probe": "src/routes/_app.tsx"
+    },
+    {
+      "id": "standards/count-in-sql",
+      "section": "7.5",
+      "probe": "src/order/order-repo.ts"
+    },
+    {
+      "id": "standards/limit-without-order",
+      "section": "7.5",
+      "probe": "src/order/order-repo.ts"
+    },
+    {
+      "id": "standards/migrate-once",
+      "section": "11",
+      "probe": "src/test/setup.ts"
+    },
+    {
+      "id": "standards/second-result",
+      "section": "5.2",
+      "probe": "src/order/order.ts"
+    },
+    {
+      "id": "standards/positional-parameters-inside",
+      "section": "5.1",
+      "probe": "src/order/order.ts"
+    },
+    {
+      "id": "standards/schema-suffix",
+      "section": "8",
+      "probe": "src/order/order-validators.ts"
+    },
+    {
+      "id": "standards/cn-package",
+      "section": "0",
+      "probe": "src/lib/utils.ts"
+    },
+    {
+      "id": "standards/schema-home",
+      "section": "7.4",
+      "probe": "drizzle.config.ts"
     }
   ]
 }

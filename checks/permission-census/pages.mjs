@@ -144,7 +144,7 @@ export function pageReader({ ts, files, parse, tree, reader }) {
   }
 
   /** Every page with no guard. A page in two files, one of them lazy, counts once. */
-  return () => {
+  const unguarded = () => {
     const open = new Map()
     for (const { path, text } of files) {
       if (!/\bcreate\w*Route/.test(text)) continue
@@ -171,4 +171,5 @@ export function pageReader({ ts, files, parse, tree, reader }) {
       )
     return [...open.values()]
   }
+  return { unguarded, option, refuses, isRoot: (name) => ROOTS.includes(name) }
 }

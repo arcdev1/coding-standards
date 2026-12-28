@@ -195,7 +195,7 @@ with another, the step keeps its name and runs the combined command.
 
 ## 3. Naming
 
-- **Follow the language's naming conventions** for files, modules, types, and functions. [check: file-name; waiting]
+- **Follow the language's naming conventions** for files, modules, types, and functions. [check: file-name, naming; waiting]
   The stack rules below state them.
 - **The service has no layer tag: the slice name alone is the service.** [check: file-name; waiting] Every other
   layer has a suffix ([§4](#4-project-structure)). The module without one is therefore
@@ -226,7 +226,7 @@ give the layer names.
   keeping it there would cost a fast pure test or remove a deliberate boundary.
 - **Name a test after its module and put it beside the module.** [waiting] Where the toolchain
   expects a separate test tree, mirror the module's path instead.
-- **Put cross-cutting code that no slice owns in its fixed home.** [waiting; judgment: design] The stack rules below
+- **Put cross-cutting code that no slice owns in its fixed home.** [check: general-folder; waiting; judgment: design] The stack rules below
   list the homes. As soon as one slice owns such a module, move it out of the shared
   home.
 
@@ -245,7 +245,7 @@ understood, tested, and moved together, and each new import makes the group larg
 - **A module that wires slices together may import the slices it wires.** [check: shared-home-import, import-loop; waiting] This is the
   composition root, here the auth singleton. The slices it wires never import it back.
   The project's settings name each one.
-- **A slice enters another slice through its service, never through its data access.** [check: slice-repo-import; judgment: design]
+- **A slice enters another slice through its service, never through its data access.** [check: slice-repo-import, renamed-service-repo-import; judgment: design]
   A type may come from there.
   - A slice with only a data-access module has no service to call, so the logic of the
     others calls that module. A service that only passed the calls on would hide nothing
@@ -300,7 +300,7 @@ fixed in one copy stays in the other.
 
 ### 5.1 Function signatures
 
-**In the code you write, prefer one named-argument form over positional parameters.** [check: positional-parameters; waiting]
+**In the code you write, prefer one named-argument form over positional parameters.** [check: positional-parameters, positional-parameters-inside; waiting]
 Use the language's own form: an options object, keyword-only parameters, or named
 arguments. This applies to every function you write, on the server and in the client. A
 named argument is clear at the call site without counting. A new field does not reorder
@@ -338,7 +338,7 @@ is typed where it is handled. Use a `Result` for:
 - **A service call the caller recovers from** by falling back, by retrying with other
   input, or by recording the failure and moving on. [judgment]
 
-The project defines one `Result` shape: `ok` with a value, or a failure with a `code`. [waiting]
+The project defines one `Result` shape: `ok` with a value, or a failure with a `code`. [check: second-result]
 Each function declares its own union of failures, with the data the caller needs to act
 on. The stack rules below give the shape.
 
@@ -350,14 +350,14 @@ on. The stack rules below give the shape.
 - **A transport edge never returns a `Result`.** [waiting] A server function, RPC, or HTTP handler
   that receives a failed `Result` throws the app error for it. The client's cache, the
   router's error boundary, and the error mapping then all see a failure.
-- **Throw to abort a transaction.** [waiting] A transaction rolls back only when its callback
+- **Throw to abort a transaction.** [check: transaction-result] A transaction rolls back only when its callback
   throws. If work inside it returns a failed `Result`, whatever it already wrote is
   committed. Throw inside the transaction, and build the `Result` outside it when the
   caller needs one.
 - **A data-access function never returns a `Result`**
   ([§7.2](#72-data-access-modules-repositories)). [check: repo-result; waiting] The service classifies what a finder
   returned.
-- **Unexpected failures still throw.** [waiting] Let a dropped connection or a bug propagate as a
+- **Unexpected failures still throw.** [check: unused-caught-error, catch-all-result] Let a dropped connection or a bug propagate as a
   throw. Never wrap arbitrary code in a catch-all that turns every error into a
   `Result`.
 
@@ -553,7 +553,7 @@ driver, with no business rules. [check: query-outside-repo; judgment]
 
 - **Write one module per aggregate.** [check: query-outside-repo, query-other-handle; judgment: design] It exports plain functions that own the SQL.
   Callers (server functions, route loaders, handlers) never write queries by hand.
-- **Take one argument holding `context` and `query`, and no positional parameters.** [check: repo-one-argument; waiting]
+- **Take one argument holding `context` and `query`, and no positional parameters.** [check: repo-one-argument, repo-argument-names]
   Every exported function takes a single argument with up to two parts:
   - **`context`** carries cross-cutting concerns. [check: optional-scope; waiting]
     - Its only optional field is the transaction. The transaction is enlist-or-open: the
@@ -569,7 +569,7 @@ driver, with no business rules. [check: query-outside-repo; judgment]
   - **`query`** holds the call's own parameters: the lookup criteria (`{ email }`) or
     the write payload (`{ id, expectedVersion, input }`). [waiting]
 - **Make owner scope a required, closed value on `context`, so that a missing scope
-  fails closed.** [check: repo-permission, optional-scope; waiting] This applies when rows belong to owners and a caller may see only its
+  fails closed.** [check: repo-permission, optional-scope, missing-scope] This applies when rows belong to owners and a caller may see only its
   own.
   - Type the scope as a closed union with no unset state: `{ kind: 'owner'; ownerId } |
     { kind: 'all' }`. The `all` case is only for a caller the service has cleared to
@@ -598,7 +598,7 @@ driver, with no business rules. [check: query-outside-repo; judgment]
       error as the cause. A service that needs other wording catches the `CONFLICT` and
       throws its own. Why: only this layer then knows the database's error codes and
       constraint names.
-- **Write an aggregate in one transaction.** [waiting] On update, **replace the child collections
+- **Write an aggregate in one transaction.** [check: writes-apart] On update, **replace the child collections
   it owns completely**: delete the rows and insert them again with new ordinals. Do not
   reconcile them in place. Child rows have no identity worth keeping, and inserting them
   again avoids reordering in place under the unique `position`.
@@ -610,7 +610,7 @@ driver, with no business rules. [check: query-outside-repo; judgment]
 Guard full-record updates with a compare-and-swap on a lock column. [check: schema-version; waiting] The column is a
 non-null `integer` named `version`, default `0`.
 
-- **The update is a compare-and-swap.** [waiting] The caller passes the `version` it last read.
+- **The update is a compare-and-swap.** [check: version-in-where] The caller passes the `version` it last read.
   One statement checks it and increments it:
 
   ```sql
@@ -623,9 +623,9 @@ non-null `integer` named `version`, default `0`.
   If no row comes back, another writer changed the row first, or the row is gone. The
   error is `CONFLICT` (409) or `NOT_FOUND`.
 
-- **Increment in SQL, never in app code.** [check: version-increment; waiting] With a read-modify-write (`version: justRead +
+- **Increment in SQL, never in app code.** [check: version-increment, version-from-code; waiting] With a read-modify-write (`version: justRead +
   1`), two writers can again overwrite each other.
-- **Never use `updated_at`, or any timestamp, as the lock token.** [check: timestamp-lock; waiting] Postgres stores
+- **Never use `updated_at`, or any timestamp, as the lock token.** [check: timestamp-lock, timestamp-lock-type] Postgres stores
   microseconds, and a client date type may hold less (JavaScript's `Date` holds
   milliseconds). The comparison then matches zero rows, and every update conflicts.
 
@@ -633,7 +633,7 @@ non-null `integer` named `version`, default `0`.
 
 ### 7.4 Migrations
 
-**Generate migrations from the schema. Never write them by hand.** [check: migrations; waiting] Change the schema
+**Generate migrations from the schema. Never write them by hand.** [check: migrations, schema-hand-edited] Change the schema
 definition, then let the migration tool compare it and emit the SQL. Commit the
 generated migration and its metadata, but treat them as build output and do not edit
 them by hand. Why: the tool compares the schema with a snapshot. Editing the emitted
@@ -703,16 +703,16 @@ details are in the [reference files](#the-stack-these-standards-assume).
 
   Why: a read that starts after render first waits for the page, its script, and
   hydration. Only then does its own round trip begin.
-- **Never run a query in a loop.** [waiting] Load related rows in the same statement (a join, or
+- **Never run a query in a loop.** [check: query-per-item, query-in-loop] Load related rows in the same statement (a join, or
   the data-access library's eager load that compiles to one). Or load them in one
   batched query by key (`WHERE id = ANY($1)`) and map them in memory. Write many rows
   with one multi-row statement or a set-based update, never one statement per row. Why:
   with a statement per row, the request's cost grows with the data (N+1 queries).
-- **The database filters, sorts, counts, and pages. The app reads only what it shows.** [waiting]
+- **The database filters, sorts, counts, and pages. The app reads only what it shows.** [check: count-in-sql, columns-false, limit-on-join; waiting]
   Run a predicate, a sort, a count, or an existence check in SQL. Never fetch all rows
   and filter them in app code. A query selects the columns its caller uses. Why: rows
   that are fetched and discarded cost transfer, memory, and time on both ends.
-- **Page or cap a list that grows with use.** [check: list-limit, list-offset; waiting]
+- **Page or cap a list that grows with use.** [check: list-limit, list-offset, limit-without-order, cursor-precision; waiting]
   - A query over rows that users or the system keep adding carries a limit.
   - A list a person pages through uses keyset pagination on an indexed, unique ordering.
     Use an offset only for a list that stays short.
@@ -728,7 +728,7 @@ details are in the [reference files](#the-stack-these-standards-assume).
   foreign-key columns included. [check: schema-fk-index; judgment: outside] Check the plan on realistic data before a new query on a
   large or growing table merges. Why: a missing index does not show at a hundred rows,
   and it is a sequential scan at a million.
-- **Use one transaction per unit of work, not one per helper.** [check: session-setting; waiting; judgment]
+- **Use one transaction per unit of work, not one per helper.** [check: session-setting, one-statement-transaction; judgment]
   - The checks a request runs (the tenant check, spending from a rate limit) and the
     work they guard share the request's transaction when they must be consistent with
     it. They share it through the enlist-or-open `context.tx` of
@@ -740,7 +740,7 @@ details are in the [reference files](#the-stack-these-standards-assume).
 
   Why: each `BEGIN` and `COMMIT` is a round trip, and a chain of short transactions is
   not atomic where a single one would be.
-- **Never call another system inside a database transaction.** [waiting] Mail, HTTP calls,
+- **Never call another system inside a database transaction.** [check: call-in-transaction] Mail, HTTP calls,
   rendering on another service (a PDF service), object storage, and queue publishes run
   after the transaction commits, never between `BEGIN` and `COMMIT`. When a side effect
   must happen exactly when the write commits, record it as an outbox row inside the
@@ -768,7 +768,7 @@ details are in the [reference files](#the-stack-these-standards-assume).
     The sum stays below the server's connection limit minus its reserved slots. Keep the
     calculation in the repository's operations notes. Why: a scale-out that exceeds the
     limit makes new connections fail under load.
-  - **Set the pool's limits.** [check: pool-options, pool-config; waiting; judgment: outside] An idle connection outlives the time a person spends
+  - **Set the pool's limits.** [check: pool-options, pool-config, pool-limits, pool-options-off, pool-keepalive, test-pool; waiting; judgment: outside] An idle connection outlives the time a person spends
     thinking between actions. Acquiring a connection has a deadline. No session state
     outlives a transaction when a pooler sits in between. The reference file for the
     database gives the settings. Why: a new connection costs a handshake on the next
@@ -807,7 +807,7 @@ the data-access layer. [note] It owns the rules that neither of them can.
   which is their one home. The schema's check repeats some of this on purpose. That is
   safe **only because the operations are idempotent**, so never duplicate one that is
   not.
-- **Take the owner from `context`, never from the payload.** [check: owner-from-request; waiting; judgment] The input
+- **Take the owner from `context`, never from the payload.** [check: owner-from-request, owner-in-input; judgment] The input
   type carries no owner id. The service takes it from the session on `context`, so a client
   cannot assign ownership by editing its request.
   - The lint rule finds a value from the request that goes into the `context` of a call. It
@@ -821,11 +821,11 @@ the data-access layer. [note] It owns the rules that neither of them can.
     ([§5.3](#53-comments)). One without a reason is refused.
   - An input type looks the same with that check and without it. The reviewer finds the
     check for each account id that an input type holds, and looks that each such reason is
-    true.
-- **`input` is what the client sent. `context` is what the server supplies.** [check: owner-from-request; waiting] The
+    true. A test with the account of somebody else shows it ([§11](#11-testing)).
+- **`input` is what the client sent. `context` is what the server supplies.** [check: owner-from-request, unvalidated-input] The
   service validates `input` and never trusts it for identity or scope. Middleware at the
   edge fills `context` with two kinds of thing:
-  - **Who is acting:** [waiting] the user, the organization, the role. These are required and come
+  - **Who is acting:** [check: optional-actor] the user, the organization, the role. These are required and come
     from the session.
   - **What the service may use where production and a test differ:** [waiting] the transaction,
     the clock, a random source for tokens and codes a test must predict, and the outside
@@ -833,13 +833,13 @@ the data-access layer. [note] It owns the rules that neither of them can.
 
   One shared module supplies the real clock, random source, and transports as defaults,
   so existing call sites do not change.
-- **The production random source is cryptographic.** [check: service-random; waiting] A token or a code (a sign-in code,
+- **The production random source is cryptographic.** [check: service-random, random-source; waiting] A token or a code (a sign-in code,
   an invite token, a recovery code) is a security value. The real source draws from the
   platform's cryptographic generator (`crypto.getRandomValues`, or `node:crypto`'s
   `randomBytes` and `randomInt`), never `Math.random()`. It returns what those callers
   need: random bytes and a bounded integer, not a float in `[0, 1)`. Only a test swaps
   in a seeded source.
-- **A service takes the clock, random source, and transports from `context`.** [check: service-clock, service-random; waiting; judgment: design] It falls
+- **A service takes the clock, random source, and transports from `context`.** [check: service-clock, service-random, transport-import; waiting; judgment: design] It falls
   back to that shared module, and imports nothing else for them.
   - Lint enforces this in service code, exempting the shared module
     ([§11](#11-testing)): an import restriction on the named transport modules, and a
@@ -862,10 +862,10 @@ the data-access layer. [note] It owns the rules that neither of them can.
   reach other code through `context` or as an argument, never by a read inside a
   function.
 - **Enforce uniqueness with a service pre-check plus a database index, never an async
-  schema refine.** [check: async-refine; waiting] Between a check and the insert that follows it, another request can
+  schema refine.** [check: async-refine, unique-key] Between a check and the insert that follows it, another request can
   insert the same value. Only the unique index prevents duplicates. The pre-check exists
   to give a friendly error.
-- **Name a write type for the boundary it serves.** [waiting; judgment] The concept comes first, and a
+- **Name a write type for the boundary it serves.** [check: schema-suffix; judgment] The concept comes first, and a
   suffix says where the type belongs:
 
   **`*Payload` → `*Draft` → `*Write` / `*Insert` → `*Aggregate`** [judgment]
@@ -888,7 +888,7 @@ A rule across fields ("an order needs at least one line item") belongs in the se
 
 ### 8.1 Permissions and navigation
 
-**One permission matrix decides who may do what.** [waiting; judgment: design] It maps each stored role to the
+**One permission matrix decides who may do what.** [check: role-literal; judgment: design] It maps each stored role to the
 resources and actions that role may use.
 
 - The matrix is one module, free of secrets and safe on the client. Build it with the
@@ -905,10 +905,10 @@ shows the change. The menu cannot offer what the server refuses.
   middleware. The middleware refuses the call with `FORBIDDEN` before the handler runs.
   An edge that needs only a signed-in caller (the caller's own sign-in settings), or not
   even that (a public read), is listed by name with the reason.
-- **Every page has a guard on its own route or on a parent route.** [check: page-guard; waiting] A page with none is
+- **Every page has a guard on its own route or on a parent route.** [check: page-guard, browser-guard; waiting] A page with none is
   listed by name with its reason, as a public edge is. The guard runs on the server. Why:
   a page that checks the session only in the browser is sent to anyone.
-- **Use one signed-in shell for every role.** [waiting] Every signed-in page renders under one
+- **Use one signed-in shell for every role.** [check: second-shell, nav-permission] Every signed-in page renders under one
   layout route with one guard and one navigation, whatever the person's role. A role
   sees more or fewer entries, never a different app with its own root.
   - Each navigation entry declares the permission its page needs. The shell shows the
@@ -932,7 +932,7 @@ gets it wrong fails no check.
   refunded order goes back to draft". If you cannot name one, leave the code alone.
   Flags that vary independently are not state machines. Neither is a predicate computed
   from other state (`isOverdue(order)`).
-- **Replace an invalid combination with one tagged union.** [waiting; judgment: design] One field names the state.
+- **Replace an invalid combination with one tagged union.** [check: switch-exhaustive; waiting; judgment: design] One field names the state.
   Each state carries only the data that exists in it, so the invalid combination does
   not type-check. Code that branches on the state is exhaustive, so a new state fails
   the type check wherever it is not handled.
@@ -948,7 +948,7 @@ gets it wrong fails no check.
   `NOT_FOUND` when the row is gone. On a table with a `version`, the write increments it
   either way. Why: two requests can both read `placed` and both pass the transition
   function, and only the write can refuse the second.
-- **A general update never carries the state.** [waiting] Its payload has no status field. Each
+- **A general update never carries the state.** [check: state-in-update] Its payload has no status field. Each
   move is a service call of its own (`refundOrder`). Why: a form that saves the whole
   record would otherwise set any status it was sent.
 - **Use the state a library already tracks.** [waiting] A data-fetching, form, or routing library
@@ -993,10 +993,10 @@ gets it wrong fails no check.
 - **An app error is always 4xx.** [waiting] It means the server worked and is telling the caller
   what was wrong. A 5xx is only for any other throw (a real failure), which the mapping
   leaves untouched.
-- **Map codes to statuses in one place.** [check: status-setter; waiting] One global error handler at the edge turns an
+- **Map codes to statuses in one place.** [check: status-setter, status-in-domain; waiting] One global error handler at the edge turns an
   app error into its status. Domain code never names an HTTP status, and no handler maps
   errors by hand.
-- **Cross-cutting request concerns are global middleware.** [check: csrf; waiting] Register each one once, at
+- **Cross-cutting request concerns are global middleware.** [check: csrf, global-middleware; waiting] Register each one once, at
   the app entry point, and do not repeat it in each handler. These concerns are CSRF,
   request logging, tracing, and error mapping.
 
@@ -1089,10 +1089,10 @@ sets the direction.
 ### 10.2 Accessibility
 
 **Every page meets WCAG 2.2 Level AA in each theme the app ships, and the test suites
-check it.** [check: accessibility-check; waiting; judgment: people] "Every page" means each state of each page a user can reach, at every width
+check it.** [check: accessibility-check, accessibility-themes, accessibility-token-pairs, accessibility-browser-run; waiting; judgment: people] "Every page" means each state of each page a user can reach, at every width
 from 320px. Level AAA is not a target.
 
-- **Measure contrast on the design tokens.** [check: accessibility-check; waiting] A unit test reads the stylesheet the app
+- **Measure contrast on the design tokens.** [check: accessibility-check, accessibility-token-pairs, accessibility-token-test, stylesheet-rerun; waiting] A unit test reads the stylesheet the app
   ships. In each theme, it measures every token pair the app sets text or a control on.
   - Text needs 4.5:1. A control's boundary and its focus indicator need 3:1.
   - Measure a translucent token laid over the surface under it, as the browser paints
@@ -1101,7 +1101,7 @@ from 320px. Level AAA is not a target.
 
   Why: a token change that breaks contrast fails before any page opens. The browser
   check reports text over a translucent layer as undecided, not as failed.
-- **The browser suite checks every page it reaches.** [check: accessibility-check; waiting]
+- **The browser suite checks every page it reaches.** [check: accessibility-check, accessibility-browser-run, accessibility-themes, accessibility-axe, accessibility-opened-pages, accessibility-page-state, accessibility-no-script; waiting]
   - It checks after every outcome step (a `Then`, or an `And` or `But` under it) and
     after a scenario's last step.
   - It checks each open page against the WCAG 2.2 A and AA rules, in each theme, at the
@@ -1116,7 +1116,7 @@ from 320px. Level AAA is not a target.
 
   Why: the scenarios decide what is checked, so the scenario that specifies a new page
   also checks it, and each state costs one check.
-- **Keep exemptions in one file, each with its reason. The file only shrinks.** [waiting] It lists
+- **Keep exemptions in one file, each with its reason. The file only shrinks.** [check: accessibility-exemptions, loosening; waiting] It lists
   failing token pairs by theme and pair. It lists page findings by rule, narrowed by
   route, element, theme, or measured color. A listed token pair that passes fails the
   token test. The change that fixes a page finding deletes its entry.
@@ -1136,7 +1136,7 @@ from 320px. Level AAA is not a target.
 
 ## 11. Testing
 
-- **Test against a disposable, isolated database, never the development database.** [waiting]
+- **Test against a disposable, isolated database, never the development database.** [check: test-database-guard]
   Provision and migrate a throwaway database per test session, and per test-runner
   worker, so suites run in parallel without colliding. Add a guard that throws before
   any query if the resolved connection string points outside the test-database family
@@ -1144,11 +1144,24 @@ from 320px. Level AAA is not a target.
 - **Never mock the database or substitute an in-memory shim** (such as PGLite or
   SQLite). [check: db-mock; waiting] Run against the same engine you ship on (PostgreSQL), so tests exercise real
   constraints, types, and transactions.
+- **Each entry that takes the id of a record, an account or a person has a test with
+  somebody else's.** [check: other-record, other-account; judgment] The test signs in as one person, sends the id of a record of another,
+  and expects a refusal or "not found". Where the entry also takes an account, a second
+  test sends the account of another. Both run on the test database. Why: a query without
+  the owner's scope answers the right person correctly, so no other test fails.
+  - The record exists, and the owner gets an answer to the same call. A test with an id
+    that nobody has proves nothing about the scope.
+  - A test of the service counts, where the entry only passes the input on to it.
+  - Public data, data that all users share, an entry for the operator, and a token from an
+    email need no such test. The app names each such entry with its reason, and the owner
+    approves it ([§5.3](#53-comments)).
+  - The reviewer looks whether the record in the test belongs to somebody else, and whether
+    the test calls the entry that it names.
 - **A run that skips a test tier says so.** [waiting] When a tier skips because its database or
   service is not configured, the run's summary prints the tier and the missing setting.
   A green run that skipped the database tests then never looks like a full pass. CI
   configures every tier its lane runs and never runs in that mode.
-- **Tests never send a message beyond the test run.** [waiting] The test setup sets every outbound
+- **Tests never send a message beyond the test run.** [check: test-outside-host] The test setup sets every outbound
   transport (mail, text messages, webhooks) to its in-process capture or log driver. It
   does this after it loads any environment file, so a file copied from a developer's
   checkout or a deploy cannot route test mail through a relay. Tests read what was sent
@@ -1202,12 +1215,12 @@ from 320px. Level AAA is not a target.
     in order, every pending timer it passes. A repository whose code never waits keeps
     `now` alone.
   - **Build a service test's `context` with one shared helper**,
-    `testContext(overrides?)`, in the repository's test support folder. [waiting] It returns a
+    `testContext(overrides?)`, in the repository's test support folder. [check: hand-made-context] It returns a
     complete `context`: a test clock (`{ now(), advance(ms) }`), a seeded random source,
     and fake transports that capture what they were sent, on the real test database. A
     test then names only what it varies (`testContext({ clock: at('2026-01-01') })`).
   - **Register work that is started and not awaited** (a mail sent after the response,
-    an audit write). [check: floating-promise; waiting] It goes through one register a test can drain, so a check that
+    an audit write). [check: floating-promise, void-promise; waiting] It goes through one register a test can drain, so a check that
     nothing happened waits for everything that could have.
   - **Let a test hold a queue.** [judgment: design] Code that queues or batches has a way to hold and
     release its work. A test of ordering or of a bound holds the queue until every
@@ -1216,14 +1229,14 @@ from 320px. Level AAA is not a target.
     workers to imitate a slower machine, and remove one that exists. [waiting; judgment] CI and the
     development sandboxes are modest machines, so the normal run already shows a test
     that depends on speed. Fix such a test by the rules above.
-- **No test depends on the order tests run in.** [check: vitest-config; waiting] Each test builds the state it reads, or
+- **No test depends on the order tests run in.** [check: vitest-config, write-in-before-all; waiting] Each test builds the state it reads, or
   a `beforeEach` resets what tests change. A `beforeAll` holds only state that no test
   changes. The unit and integration runner shuffles test order on every run and prints
   the seed (Vitest `sequence.shuffle`, pytest-randomly, JUnit `MethodOrderer.Random`).
   The seed replays the order of the tests inside a file only. Files run in parallel, so
   which of them overlap can differ. Why: a suite that passes only in file order hides
   tests that read another test's writes.
-- **Isolate parallel work without hardcoding.** [check: literal-port; waiting] Derive the test-database name and the
+- **Isolate parallel work without hardcoding.** [check: literal-port, strict-port; waiting] Derive the test-database name and the
   port of each app server, dev or test, deterministically from the worktree's identity
   (for example, a hash of its path). Many worktrees or checkouts can then run at once.
   - Never write a port in a script, a test config or browser test code. A port that is
@@ -1236,7 +1249,7 @@ from 320px. Level AAA is not a target.
   - The [`test-harness` reference](CODING_STANDARDS.test-harness.md) covers a taken
     port, how a worktree records and keeps its port, and how the prune tells a finished
     worktree from a live one.
-- **Make test databases easy to delete, and limit their number.** [check: vitest-config, playwright-config; waiting] One documented scheme
+- **Make test databases easy to delete, and limit their number.** [check: vitest-config, playwright-config, drop-live-database, migrate-once; waiting] One documented scheme
   names every database a worktree or a worker creates, and a script can parse the name
   back to its owner. The app prefix, the worktree's identity, and the worker index are
   in fixed positions (for example `<app>_test[_e2e]_<worktree>[_w<N>]`). A one-off
@@ -1260,7 +1273,7 @@ flow, a validation message, an error or empty state, a permission denial, a redi
 email or file the app sends, a command's output and exit status. The rule "One scenario
 per distinct thing a user sees" below says which behaviors are distinct.
 
-- **Exercise a web UI in a real browser through playwright-bdd.** [check: bdd-config; waiting]
+- **Exercise a web UI in a real browser through playwright-bdd.** [check: bdd-config, scenario-in-gherkin; waiting]
 - **Exercise a command-line tool by running its built binary**, with the runner the
   stack rules name. [waiting]
 - **A component with no interface of its own** (an internal service, a worker, a
@@ -1304,25 +1317,25 @@ one scenario and ten faster tests.
   one mechanism: the error page, the sign-in redirect, the session-expiry handler, a
   rate limit. Specify it once per distinct surface that shows it, however many features
   reach it.
-- **A `Then` step must fail when the feature is removed.** [check: text-entries; waiting; judgment] A step that asserts only that
+- **A `Then` step must fail when the feature is removed.** [check: text-entries, absence-only; waiting; judgment] A step that asserts only that
   something is absent first asserts that the right page is on screen. A step may
   find and assert by the app's own text entry. Legal text is the exception: the step or
   the scenario quotes it word for word. No text entry is empty. Why: a changed label
   should break no scenario, and a changed legal text should break one.
 - **A step waits for the response its action causes, never for the network to go
-  quiet.** [check: fixed-wait; waiting] A step that must wait on the server does one of two things. It starts waiting
+  quiet.** [check: fixed-wait, late-wait; waiting] A step that must wait on the server does one of two things. It starts waiting
   for that response (by its path and method) before the action that causes it, or it
   waits for what the page shows once the response has landed. Never wait for network
   quiet or for a fixed pause. Why: a long-lived request makes the step time out, and a
   read that moves lets the step pass without testing anything.
 
-**`@smoke` marks the scenarios that run on every push.** [waiting; judgment] Tag the few scenarios that
+**`@smoke` marks the scenarios that run on every push.** [check: smoke-limit; waiting; judgment] Tag the few scenarios that
 prove each main journey works from start to finish: one per journey, on its successful
 path. The tagged set finishes in two minutes on one runner.
 
 **A scenario spends its time on the behavior it names.**
 
-- **A `Given` step puts state in place through the app's own services.** [waiting] A step helper
+- **A `Given` step puts state in place through the app's own services.** [check: given-by-click] A step helper
   or a test-only endpoint calls them. Never click through the interface to do it.
   Signing up, creating an account, or creating a record through the interface belongs in
   the `When` steps of the one feature that specifies that flow.
@@ -1331,7 +1344,7 @@ path. The tagged set finishes in two minutes on one runner.
 - **A `Then` step still asserts through the interface.** [check: step-database-import; waiting] Seeding changes how a scenario
   reaches its starting state. It does not change what the scenario must observe. Code in
   `features/` never imports the database client, the schema or a data-access file.
-- **A seeding endpoint is test-only and proves it.** [check: test-endpoint; waiting]
+- **A seeding endpoint is test-only and proves it.** [check: test-endpoint, test-endpoint-proof, test-endpoint-sign-in; waiting]
   - Each one is behind one shared guard. The guard requires both a flag that no deployed
     environment sets and a database whose name is in the test family.
   - It creates state by calling the app's own services, so audit records and tenant
@@ -1388,7 +1401,7 @@ describes.
 
 ## 12. Version control and workflow
 
-- **Use one package manager per language, everywhere.** [check: package-manager; waiting] The stack rules below name it.
+- **Use one package manager per language, everywhere.** [check: package-manager, dev-engines; waiting] The stack rules below name it.
   Do not mix in another. Its lockfile and install behavior would differ.
 - **Work on a feature branch. Only the production merge needs a human.** [check: host-rules-run; waiting]
   - An automated contributor may commit and push to its own feature branch without being
@@ -1403,11 +1416,11 @@ describes.
     in an app that runs only locally, or one that stays in a local checkout.
   - A request to merge that names no branch means a non-production target.
   - Never commit directly to the default branch or the production-aligned branch.
-- **Never bypass hooks** (`--no-verify`). [waiting]
-- **Never rewrite history that is already shared.** [check: host-rules-run; waiting] Do not amend, rebase, or force-push
+- **Never bypass hooks** (`--no-verify`). [check: agent-deny; waiting]
+- **Never rewrite history that is already shared.** [check: host-rules-run, agent-deny; waiting] Do not amend, rebase, or force-push
   on the default branch, the production-aligned branch, or a branch someone else is
   building on.
-- **Only the owner approves a loosened guard.** [check: loosening; waiting] A guard is loosened by more allowed
+- **Only the owner approves a loosened guard.** [check: loosening, agent-deny; waiting] A guard is loosened by more allowed
   violations, a check that is off or gone, a new exemption or setting, a new comment or
   list entry that hides a finding from a tool, a changed gate
   script, or a changed rule of the CI job. A change to the checks or references that a
@@ -1422,7 +1435,7 @@ describes.
 
 ### 12.1 Continuous integration and deploys
 
-CI checks a change before it merges. [check: ci-secret, ci-secret-detour; waiting] The deploy pipeline ships the branch that deploys.
+CI checks a change before it merges. [check: ci-secret, ci-secret-detour, ci-deploy-on-pull-request; waiting] The deploy pipeline ships the branch that deploys.
 Keep the two apart: a pull-request check never deploys and never reads a secret, and a
 deploy runs only from the branch that deploys it.
 
@@ -1444,20 +1457,20 @@ reorders a CI job, or touches a label, an area, a shard, or a cache. [note]
 
 ² Weekly where the repository records why; see "Size the scheduled runs" below. [note]
 
-- **Require one check.** [check: host-rules-run; waiting] One job reports the pull-request workflow's required check. It
+- **Require one check.** [check: host-rules-run, ci-last-job; waiting] One job reports the pull-request workflow's required check. It
   passes only when every check its run needed passed. Branch protection requires that
   check alone. You can then add, split, or shard jobs and leave the protection rules as
   they are. The lanes below depend on that protection, because without it a pull request
   can merge on its push run alone. A scheduled run asks the host whether the protection
   still holds.
-- **The push lane is one job by default.** [waiting] Each job repeats its setup and, on GitHub,
+- **The push lane is one job by default.** [check: ci-stopped-check; waiting] Each job repeats its setup and, on GitHub,
   bills a whole minute. Each check is a named step that an earlier failure does not
   stop.
   - **A repository may give the browser step a job of its own** on pull requests into
     the trunk. [waiting; judgment: outside] This is a trial. Record it in the repository's CI notes, and measure
     before and after. Go back to one job if the split saves less than about two minutes
     on a usual pull request.
-  - **Under the trial, a last job that always runs reports the required check.** [waiting] It
+  - **Under the trial, a last job that always runs reports the required check.** [check: ci-last-job; waiting] It
     fails when either job fails, is cancelled, or is skipped when the change needed it.
     A skipped job never carries the required check's name, because GitHub counts a
     skipped required job as passed. Where only the full run reports the required check
@@ -1512,12 +1525,12 @@ reorders a CI job, or touches a label, an area, a shard, or a cache. [note]
     coverage. A change to the pull-request CI's own configuration runs every lane, so it
     tests itself.
   - **Gates that need the whole suite's output run on the promotion pull request and the
-    scheduled full run, never on the push run.** [waiting]
+    scheduled full run, never on the push run.** [check: ci-coverage; waiting]
   - **Promote at regular intervals, and run the scheduled full run whenever the trunk
-    has new commits.** [waiting; judgment: people] A red promotion then points at the few merges since the last
+    has new commits.** [check: ci-schedule; waiting; judgment: people] A red promotion then points at the few merges since the last
     green run. A self-hosted pool that bills no minutes removes the cost reason for a
     weekly run.
-- **A label other than the mark starts nothing and cancels nothing.** [waiting] Its run skips
+- **A label other than the mark starts nothing and cancels nothing.** [check: ci-other-label; waiting] Its run skips
   every job and has a concurrency group of its own.
 - **Decide what runs inside the workflow, never with a trigger's path filter.** [check: ci-path-filter; waiting] If a
   path filter never starts the workflow of a required check, that check waits forever. A
@@ -1544,13 +1557,13 @@ reorders a CI job, or touches a label, an area, a shard, or a cache. [note]
     so a wrong list shows within a day, or within a week on a weekly schedule.
   - A service change never narrows to the scenarios thought to call it. That map is kept
     by hand and goes out of date without warning.
-- **A push that changes nothing the app ships does not deploy.** [waiting] The deploy trigger on a
+- **A push that changes nothing the app ships does not deploy.** [check: ci-deploy-paths] The deploy trigger on a
   deploying branch excludes the same documentation files, plus the pull-request CI's own
   configuration. A documentation change or a text-only standards sync then builds and
   deploys nothing. A path filter is right here, because no required check waits on a
   deploy trigger. A release tag always deploys. A push that also changes shipped code
   deploys as usual.
-- **Report-only work never runs on a pull request.** [waiting] A coverage report, or any other
+- **Report-only work never runs on a pull request.** [check: ci-report-only] A coverage report, or any other
   measurement that cannot fail the check, runs on the schedule.
 - **Meet the time budget with parallel jobs, never by dropping a check.** [check: ci-concurrency, ci-timeout; judgment: people] Shard
   `test:e2e` across runners when one runner overruns. Cancel a pull request's run in
@@ -1579,42 +1592,42 @@ reorders a CI job, or touches a label, an area, a shard, or a cache. [note]
   - Match the local gate to CI in what changes a result: the runtime version, where the
     database runs, and which environment variables are set. When CI finds a fault the
     local gate could not show, close that difference too.
-- **Pin what CI runs.** [check: ci-action-pin, ci-runner-version, ci-tool-version, ci-tool-range, ci-image-version, tool-versions; waiting] Pin a runner image to a version. Pin every action or task to its
+- **Pin what CI runs.** [check: ci-action-pin, ci-runner-version, ci-tool-version, ci-tool-range, ci-image-version, tool-versions, ci-setup-version; waiting] Pin a runner image to a version. Pin every action or task to its
   full commit SHA, the CI service's own included. Read tool versions from files in the
   repository (the package manager field, a version file) that CI and a developer machine
   both use.
-- **CI may retry a failed scenario once and report it as flaky.** [waiting] A local run fails on
+- **CI may retry a failed scenario once and report it as flaky.** [check: scenario-retries] A local run fails on
   the first failure, and a retry never skips a scenario
   ([§11.1](#111-end-to-end-coverage)).
 
-**CI holds no secrets.** [check: ci-secret, ci-secret-detour; waiting] A pull-request check runs the code of whatever branch opened
+**CI holds no secrets.** [check: ci-secret, ci-secret-detour, host-rules-run] A pull-request check runs the code of whatever branch opened
 it, so every branch can read any secret that check can read.
 
-- **Store no secret in the CI that runs pull-request checks, and pass it none.** [check: ci-secret, ci-secret-detour, ci-pull-request-target; waiting] Tests
+- **Store no secret in the CI that runs pull-request checks, and pass it none.** [check: ci-secret, ci-secret-detour, ci-pull-request-target, host-rules-run] Tests
   run on fake credentials written into the configuration and a throwaway database (a
   service container). A check that needs a real credential belongs in the deploy
   pipeline.
 - **Give the CI token read access only.** [check: ci-permissions, ci-job-permissions; judgment] A job that needs more asks for it in its own
   configuration.
-- **Scan every pull request's commits for secrets.** [check: ci-secret-scan; waiting] A finding fails the check. A known
+- **Scan every pull request's commits for secrets.** [check: ci-secret-scan, ci-ignore-reason; waiting] A finding fails the check. A known
   false positive goes in the scanner's ignore file with a comment saying why.
 
 **A deploy secret opens only for the branch that deploys.**
 
-- **Keep each deploy secret in a store that can carry a branch check:** [waiting] a variable
+- **Keep each deploy secret in a store that can carry a branch check:** [check: ci-workflow-audit; waiting] a variable
   group, a secure file, a service connection, or an environment. A plain pipeline
   variable cannot carry one, so it never holds a secret.
 - **Give each store a branch check naming the one ref allowed to read it**, the
-  production-aligned branch for a production secret. [waiting] Authorize the store for its own
+  production-aligned branch for a production secret. [check: ci-protected-store; waiting] Authorize the store for its own
   pipeline only. The check is on the store, so a branch that edits the pipeline file
   still cannot read it.
 - **Add a step that reads a protected store only to runs of the allowed branch, when the
   pipeline compiles.** [waiting] A runtime condition leaves the reference in place, and the check
   then fails every other run.
-- **Prefer short-lived credentials:** [waiting; judgment: outside] workload identity federation for a cloud deploy
+- **Prefer short-lived credentials:** [check: ci-long-lived-credential; judgment: outside] workload identity federation for a cloud deploy
   and an app installation token for repository access. Neither CI nor the deploy
   pipeline holds a personal access token.
-- **Map each secret into the one step that uses it.** [waiting]
+- **Map each secret into the one step that uses it.** [check: ci-secret-outside-step, ci-workflow-audit]
 - **Prove the boundary after any change to how secrets are wired.** [judgment: outside] A throwaway branch
   that references a protected store must be refused at its check.
 - **Rotate a secret that anything outside its boundary could have read,** even with no

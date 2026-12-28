@@ -1,6 +1,6 @@
 {
   "name": "import-loops",
-  "title": "No import loop between files, no import that points up the layers, and none of another slice's repository",
+  "title": "No import loop between files, no import that points up the layers, none of another slice's repository, no general folder, and no logic behind a test route",
   "required": true,
   "files": [
     "index.mjs",
@@ -47,6 +47,18 @@
     {
       "id": "standards/slice-repo-import",
       "section": "4"
+    },
+    {
+      "id": "standards/renamed-service-repo-import",
+      "section": "4"
+    },
+    {
+      "id": "standards/general-folder",
+      "section": "4"
+    },
+    {
+      "id": "standards/test-route-logic",
+      "section": "11.1"
     }
   ]
 }

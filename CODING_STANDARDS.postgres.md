@@ -131,30 +131,30 @@ Q&A [S1]).
 
 - **Supply the password as a function the driver calls per new connection.** [waiting] Cache the token until
   shortly before it expires, so a connect never waits on a token fetch it did not need.
-- **Keep connections warm (§5).** [check: pool-options; waiting] A token makes a cold connection cost more than a static password
+- **Keep connections warm (§5).** [check: pool-options, pool-limits; waiting] A token makes a cold connection cost more than a static password
   does.
-- **Where the pool offers a maximum connection lifetime, it can be long.** [waiting] Keep it under the token's
+- **Where the pool offers a maximum connection lifetime, it can be long.** [check: pool-options-off] Keep it under the token's
   lifetime only if something requires re-authentication (revoking a deleted user's access, which
   otherwise lasts until the token expires [11]).
 
 ## 5. Keeping connections warm
 
-- **Set a client pool's idle timeout to 5 to 10 minutes.** [check: pool-options; waiting] It is the time a person may read a screen
+- **Set a client pool's idle timeout to 5 to 10 minutes.** [check: pool-options, pool-limits; waiting] It is the time a person may read a screen
   before their next press has to wait for a new connection.
 - **If an operator sets the pooler's `client_idle_timeout`, keep the app pool's idle timeout below
   it.** [waiting] A pooler closes idle *client* connections only through that setting. It is off by default in
   PgBouncer, and "should be larger than the client-side connection lifetime settings" [5].
   (`server_idle_timeout` closes the pooler's own idle server connections, and does not touch the
   app's.)
-- **Turn on TCP keepalive on the client, with an interval under the network path's idle limit.** [waiting]
+- **Turn on TCP keepalive on the client, with an interval under the network path's idle limit.** [check: pool-keepalive]
   - Azure load balancers, public IP outbound paths, and NAT gateways drop an idle TCP flow after 4
     minutes by default. Microsoft recommends keepalives over longer timeouts [13] [14].
   - The server sends its own probes too. Azure Flexible Server defaults to `tcp_keepalives_idle`
     120 s, interval 30 s, count 9 [15]. Upstream leaves them at the OS default [2].
   - With the client side on as well, the client notices a dropped path before the next query.
-- **Keep a minimum number of warm connections** where the pool supports one. [waiting] The first press after a
+- **Keep a minimum number of warm connections** where the pool supports one. [check: pool-keepalive] The first press after a
   quiet period then still finds an open connection.
-- **Set a deadline of a few seconds for acquiring a connection**, after which the pool throws. [check: pool-options; waiting] Many
+- **Set a deadline of a few seconds for acquiring a connection**, after which the pool throws. [check: pool-options, pool-limits; waiting] Many
   pools wait forever by default (node-postgres does). An exhausted pool then hangs every request
   behind it instead of failing visibly.
 
@@ -182,7 +182,7 @@ Q&A [S1]).
   extended protocol [18]: "a 100-statement operation run on a server 300 ms round-trip-time away would
   take 30 seconds in network latency alone without pipelining; with pipelining it may spend as little
   as 0.3 s" [18].
-- **Use one statement instead of many:** [waiting]
+- **Use one statement instead of many:** [check: query-per-item, query-in-loop]
   - a join or `WHERE id = ANY($1)` instead of a lookup per id
   - a multi-row `INSERT … VALUES (…), (…)` or `INSERT … SELECT` instead of an insert per row
   - `INSERT … ON CONFLICT … DO UPDATE` instead of a select, then an insert or update
@@ -214,7 +214,7 @@ Q&A [S1]).
 
 ## 9. Pagination
 
-Page through a growing list with a keyset on a unique ordering, served by an index that matches it. [check: list-offset; waiting]
+Page through a growing list with a keyset on a unique ordering, served by an index that matches it. [check: list-offset, limit-without-order; waiting]
 An offset has two problems:
 
 - "The rows skipped by an OFFSET clause still have to be computed inside the server; therefore a large

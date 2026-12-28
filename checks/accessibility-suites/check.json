@@ -1,0 +1,33 @@
+{
+  "name": "accessibility-suites",
+  "title": "The token test and the browser check hold accessibility",
+  "files": [
+    "axe.mjs",
+    "browser-run.mjs",
+    "exemptions.mjs",
+    "home-files.mjs",
+    "index.mjs",
+    "no-script.mjs",
+    "opened-pages.mjs",
+    "page-state.mjs",
+    "suite-read.mjs",
+    "themes.mjs",
+    "token-pairs.mjs",
+    "token-test.mjs"
+  ],
+  "packages": ["typescript"],
+  "wiring": { "kind": "run" },
+  "settings": [],
+  "rules": [
+    { "id": "standards/accessibility-themes", "section": "10.2" },
+    { "id": "standards/accessibility-token-pairs", "section": "10.2" },
+    { "id": "standards/accessibility-browser-run", "section": "10.2" },
+    { "id": "standards/accessibility-exemptions", "section": "10.2" },
+    { "id": "standards/accessibility-files", "section": "10.2" },
+    { "id": "standards/accessibility-token-test", "section": "10.2" },
+    { "id": "standards/accessibility-axe", "section": "10.2" },
+    { "id": "standards/accessibility-opened-pages", "section": "10.2" },
+    { "id": "standards/accessibility-page-state", "section": "10.2" },
+    { "id": "standards/accessibility-no-script", "section": "10.2" }
+  ]
+}

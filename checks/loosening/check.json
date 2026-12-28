@@ -13,6 +13,7 @@
     "hook-changes.mjs",
     "hooks.mjs",
     "ignore-lists.mjs",
+    "imports.mjs",
     "index.mjs",
     "job.mjs",
     "release.mjs",

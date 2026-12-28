@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { examples } from './lint-examples.mjs'
+import { patternExamples } from './pattern-examples.mjs'
 import {
   ESLINTS,
   leftovers,
@@ -36,9 +37,10 @@ test('every shipped rule has an example it accepts and one it refuses', async ()
     manifest.rules.map((r) => r.id),
     names,
   )
+  const all = { ...examples, ...patternExamples }
   for (const name of Object.keys(rules)) {
-    assert.ok(examples[name]?.pass.length, `${name} accepts nothing`)
-    assert.ok(examples[name]?.fail.length, `${name} refuses nothing`)
+    assert.ok(all[name]?.pass.length, `${name} accepts nothing`)
+    assert.ok(all[name]?.fail.length, `${name} refuses nothing`)
   }
 })
 
@@ -48,6 +50,24 @@ const typed = (name, types) => ({
   [`node_modules/${name}/index.d.ts`]: types,
 })
 const libraries = {
+  // The tables and the finders of the `unique-key` examples.
+  'src/unique/keys.ts': `import { pgTable, text } from 'drizzle-orm/pg-core'
+export const plain = pgTable('plain', { email: text('email') })
+export const keyed = pgTable('keyed', { email: text('email').unique() })
+`,
+  'src/unique/taken-repo.ts': `import { eq } from 'drizzle-orm'
+import { db } from '../db/client'
+import { keyed, plain } from './keys'
+type Query = { query: { email: string } }
+export const findPlain = ({ query }: Query) =>
+  db.select().from(plain).where(eq(plain.email, query.email)).limit(1)
+export const insertPlain = ({ query }: Query) =>
+  db.insert(plain).values({ email: query.email })
+export const findKeyed = ({ query }: Query) =>
+  db.select().from(keyed).where(eq(keyed.email, query.email)).limit(1)
+export const insertKeyed = ({ query }: Query) =>
+  db.insert(keyed).values({ email: query.email })
+`,
   'src/promise/save.ts':
     'export async function save(): Promise<boolean> {\n  return true\n}\n',
   ...typed(
@@ -362,3 +382,16 @@ export const list = ({ input }) =>
     assert.deepEqual(lint(app), {})
   })
 }
+
+test('standards:check runs the wrapped rules that need no type', () => {
+  const app = synced({
+    files: {
+      'src/order/order.ts':
+        'export const order_total = 1\nexport function f(run: () => void) {\n  try {\n    run()\n  } catch (error) {\n    return false\n  }\n}\n',
+    },
+  })
+  const { out } = runner(app, ['--check'])
+  assert.match(out, /standards\/naming: src\/order\/order\.ts:1 `order_total`/)
+  assert.match(out, /standards\/unused-caught-error: src\/order\/order\.ts:5 /)
+  assert.doesNotMatch(out, /could not judge/)
+})

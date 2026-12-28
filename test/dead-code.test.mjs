@@ -337,6 +337,130 @@ export const queue = 1
     ],
   ))
 
+test('a hook that no test imports is unused, also where a test hands on the module', () =>
+  finds(
+    {
+      'src/lib/queue.ts': `/** @internal The tests wait for it. */
+export const drain = 1
+/** @internal The tests hold it. */
+export const dead = 1
+export const queue = 1
+`,
+      'src/lib/queue.test.ts': `import * as all from './queue'\nconst dead = 1\nspyOn(all, 'drain')\n`,
+      ...adding('src/lib/late.ts', `import { queue } from './queue'\nqueue\n`),
+    },
+    [`${EXPORT} src/lib/queue.ts#dead`],
+  ))
+
+test('a config names a file by an alias of tsconfig.json', () =>
+  finds(
+    {
+      'tsconfig.json': `{ "compilerOptions": { "paths": { "@/*": ["./src/*"] } } } // ours\n`,
+      'src/tool/a.ts': 'export const work = 1\n',
+      'src/tool/b.ts': 'export const work = 1\n',
+      'acme.config.js': `export default { run: '@/tool/a' }\n`,
+    },
+    [`${FILE} src/tool/b.ts`],
+  ))
+
+const dead = 'export const work = 1\n'
+
+test('a file that code, JSON or Terraform names is used, with what it imports', () =>
+  finds(
+    {
+      'tools/a.mjs': `import { deep } from '../src/lib/deep'\ndeep\n`,
+      'src/lib/deep.ts': 'export const deep = 1\n',
+      'tools/b.mjs': dead,
+      'tools/c.mjs': dead,
+      'settings.json': { hook: 'node "$DIR"/x', run: '${ROOT}/tools/a.mjs' },
+      'scripts/seed.ts': `import { seedOrders } from '../src/order/order.ts'
+seedOrders(new URL('../tools/b.mjs', import.meta.url))
+`,
+      'infra/main.tf': `source_file = "\${path.module}/../tools/c.mjs"
+source_dir = "\${path.module}/mail"
+`,
+      'infra/mail/index.mjs': dead,
+    },
+    [],
+  ))
+
+test('a comment, a page, a list, a dead file and the file itself name nothing', () =>
+  finds(
+    {
+      ...Object.fromEntries(
+        ['a', 'b', 'c', 'd', 'e', 'f'].map((name) => [
+          `tools/${name}.mjs`,
+          dead,
+        ]),
+      ),
+      'tools/self.mjs': `console.log('tools/self.mjs')\n`,
+      // Two dead files that name each other.
+      'tools/g.mjs': `console.log('tools/h.mjs')\n`,
+      'tools/h.mjs': `console.log('tools/g.mjs')\n`,
+      'README.md': '"tools/a.mjs"\n',
+      'docs/page.html': '<a href="tools/b.mjs">b</a>\n',
+      'eslint.config.js': `export default [{ files: ['tools/c.mjs'] }]\n`,
+      'infra/main.tf': `# source_file = "tools/d.mjs"\n`,
+      'settings.json': { run: 'tools/e' },
+      ...adding('src/lib/money.ts', `// 'tools/f.mjs'\n`),
+    },
+    ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'self'].map(
+      (name) => `${FILE} tools/${name}.mjs`,
+    ),
+  ))
+
+test('a common name counts only with its folder', () =>
+  finds(
+    {
+      'tools/a/index.mjs': dead,
+      'tools/b/index.mjs': dead,
+      'tools/a/run.mjs': dead,
+      'tools/b/run.mjs': dead,
+      'settings.json': { all: ['index.mjs', 'run.mjs', 'x/a/index.mjs'] },
+      'infra/main.tf': `file = "\${local.root}/b/run.mjs"\n`,
+    },
+    [`${FILE} tools/a/run.mjs`, `${FILE} tools/b/index.mjs`],
+  ))
+
+test('what only a test names is there for the tests', () =>
+  finds(
+    {
+      'src/tool/a.ts': dead,
+      'src/tool/a.test.ts': `spawn('node', ['src/tool/a.ts'])\n`,
+    },
+    [`${TEST_ONLY} src/tool/a.ts`],
+  ))
+
+test('main.js beside a mod.json is used, and no other', () =>
+  finds(
+    {
+      'herdr/one/main.js': dead,
+      'herdr/one/mod.json': { name: 'one' },
+      'herdr/one/other.js': dead,
+      'herdr/two/main.js': dead,
+    },
+    [`${FILE} herdr/one/other.js`, `${FILE} herdr/two/main.js`],
+  ))
+
+test('register is used in a file under "modules" of a hooks.json', () =>
+  finds(
+    {
+      'mod/hooks/hooks.json': { modules: ['./register.ts'] },
+      ...Object.fromEntries(
+        ['register', 'other'].map((name) => [
+          `mod/hooks/${name}.ts`,
+          'export const register = 1\nexport const old = 1\nexport const tested = 1\n',
+        ]),
+      ),
+      'mod/hooks/register.test.ts': `import { tested } from './register'\nimport { tested as b } from './other'\n;[tested, b]\n`,
+    },
+    [
+      `${EXPORT} mod/hooks/register.ts#old`,
+      `${EXPORT} mod/hooks/other.ts#old`,
+      `${EXPORT} mod/hooks/other.ts#register`,
+    ],
+  ))
+
 // knip judges no file that code outside its project list imports, and says nothing.
 test('what the test endpoints, a script or a server import is judged too', () =>
   finds(
@@ -419,7 +543,7 @@ console.log('src/tool/text.ts')
       'scripts/render.test.mjs': `await vite.ssrLoadModule('/src/tool/seen.ts')\n`,
     },
     [
-      ...['beside', 'late', 'lint', 'old', 'text'].map(
+      ...['beside', 'late', 'lint', 'old'].map(
         (name) => `${FILE} src/tool/${name}.ts`,
       ),
       `${TEST_ONLY} src/tool/fake.ts`,
@@ -1238,6 +1362,7 @@ each(
         ),
         'package.json': PACKAGE,
         'src/queue.ts': queue,
+        'src/queue.test.ts': `import { drain } from './queue'\n`,
       }
       return {
         files: Object.keys(files),

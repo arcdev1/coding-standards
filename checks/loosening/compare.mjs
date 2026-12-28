@@ -21,6 +21,7 @@ import { hookChanges } from './hook-changes.mjs'
 import { ignoreListChanges } from './ignore-lists.mjs'
 import { contentOf, given, kindOf, plain } from './text.mjs'
 import { toolConfigChanges } from './tool-configs.mjs'
+import { changesBetween, treeOf } from './tree.mjs'
 
 const GATE_SCRIPTS = ['check', 'lint', 'typecheck', 'test', 'standards:check']
 const RUNNER = 'scripts/standards-sync.mjs'
@@ -933,5 +934,29 @@ export async function compare({
     blocked: [...unique('lines'), ...exceptions.keys()],
     notes: unique('notes'),
     exceptions,
+  }
+}
+
+/**
+ * What the commit or tree `commit` loosens, compared with each of `starts`: every line that
+ * any of them shows. `env` is what git needs to read them.
+ */
+export async function compareWith({ dir, starts, commit, env, ...more }) {
+  const after = treeOf({ dir, commit, env })
+  const lists = []
+  for (const start of starts)
+    lists.push(
+      await compare({
+        before: treeOf({ dir, commit: start, env }),
+        after,
+        changes: changesBetween({ dir, before: start, after: commit, env }),
+        ...more,
+      }),
+    )
+  const all = (key) => [...new Set(lists.flatMap((list) => list[key]))]
+  return {
+    blocked: all('blocked'),
+    notes: all('notes'),
+    exceptions: new Map(lists.flatMap((list) => [...list.exceptions])),
   }
 }

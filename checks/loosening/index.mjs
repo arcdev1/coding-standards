@@ -4,13 +4,13 @@
 import { readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { APPROVAL_FILE, compare, exceptionsIn } from './compare.mjs'
+import { APPROVAL_FILE, compareWith, exceptionsIn } from './compare.mjs'
 import {
   ask,
-  baseOf,
-  changesBetween,
   git,
+  mergingIn,
   shortName,
+  startsOf,
   tipOf,
   treeOf,
   tryGit,
@@ -38,21 +38,19 @@ export async function run({ app, parseProfile, print = console.log }) {
   // Only a branch that is not here, or shares no commit with this one, is nothing to compare
   // with. A git that fails here stops the check.
   const head = tipOf(root, 'HEAD')
-  const merging = tipOf(root, 'MERGE_HEAD')
-  const base = head && baseOf({ dir: root, ref, commit: head, merging })
-  if (base === null) {
-    print(
-      `loosening: compared nothing, because ${trunk} or its history is not here. Fetch it (in CI: fetch-depth: 0) to see what this change loosens.`,
-    )
-    return { findings: [] }
-  }
+  const merging = mergingIn(root)
   await withWorkingTree(root, async ({ commit, env }) => {
-    const after = treeOf({ dir: root, commit, env })
-    const { blocked, notes } = await compare({
-      before: treeOf({ dir: root, commit: base }),
-      after,
-      changes: changesBetween({ dir: root, before: base, after: commit, env }),
-      parseProfile,
+    const starts = head
+      ? startsOf({ dir: root, ref, commit: head, merging, env })
+      : []
+    if (starts.length === 0) {
+      print(
+        `loosening: compared nothing, because ${trunk} or its history is not here. Fetch it (in CI: fetch-depth: 0) to see what this change loosens.`,
+      )
+      return
+    }
+    const { blocked, notes } = await compareWith({
+      ...{ dir: root, starts, commit, env, parseProfile },
     })
     if (blocked.length > 0) {
       const hasJob = treeOf({ dir: root, commit: ref }).files.some((file) =>

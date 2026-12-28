@@ -133,15 +133,66 @@ for (const [what, text] of Object.entries({
     await assert.rejects(printed(app), /git/)
   })
 
+/** Git before 2.44 knows MERGE_HEAD in `rev-parse` only, also in the middle of a merge. */
+const OLD_GIT = {
+  word: 'MERGE_HEAD',
+  act: `case "$*" in
+    *symbolic-ref*) echo 'fatal: No such ref: MERGE_HEAD' >&2; exit 128;;
+    *show-ref*) exit 1;;
+  esac`,
+}
+
 test('git before 2.44 stops on MERGE_HEAD when there is no merge', async () => {
   const app = appOnMain()
   write(app, allowing(450))
-  const word = 'symbolic-ref -q MERGE_HEAD'
-  const act = "echo 'fatal: No such ref: MERGE_HEAD' >&2; exit 128"
-  await whileGit({ word, act }, async () =>
+  await whileGit(OLD_GIT, async () =>
     assert.ok((await printed(app)).includes(MORE)),
   )
 })
+
+/** A branch that is merging main, which allows 300 since the two parted. */
+function whileMerging() {
+  const app = appOnMain()
+  git(app, 'checkout', '-q', '-b', 'change')
+  write(app, { 'change.md': 'new\n' })
+  commitAll(app)
+  git(app, 'checkout', '-q', 'main')
+  write(app, allowing(300))
+  commitAll(app)
+  git(app, 'update-ref', 'refs/remotes/origin/main', 'main')
+  git(app, 'checkout', '-q', 'change')
+  mergeIn(app, 'main', '--no-commit')
+  // What main tightened goes back to what it was, and only main's last commit shows that.
+  write(app, allowing(350))
+  return app
+}
+
+test('a merge that is not committed yet counts, also with git before 2.44', async () => {
+  const app = whileMerging()
+  assert.ok((await printed(app)).includes(MORE))
+  await whileGit(OLD_GIT, async () =>
+    assert.ok((await printed(app)).includes(MORE)),
+  )
+})
+
+test('a tag with the name MERGE_HEAD is no merge', async () => {
+  const app = whileMerging()
+  git(app, 'reset', '-q', '--hard')
+  write(app, allowing(350))
+  git(app, 'tag', 'MERGE_HEAD', 'main')
+  assert.deepEqual(await printed(app), [])
+})
+
+for (const [what, text] of Object.entries({
+  'is damaged': 'no commit\n',
+  'is empty after a crash': '',
+  'names a commit that is gone': `${'1'.repeat(40)}\n`,
+}))
+  test(`a merge that ${what} stops the check`, async () => {
+    const app = whileMerging()
+    write(app, { '.git/MERGE_HEAD': text })
+    await assert.rejects(printed(app), /git/)
+  })
 
 test('a tag with the name of the main branch hides nothing', async () => {
   const app = appOnMain()
@@ -160,22 +211,30 @@ test('a tag never stands in for a main branch that is not here', async () => {
   assert.match((await printed(app)).join(), /compared nothing/)
 })
 
-for (const isSideOlder of [true, false])
-  test(`a branch that met main in two commits is stopped until it has main, ${isSideOlder ? 'its own' : "main's"} the older`, async () => {
-    const app = appOnMain()
-    // Main allowed 450, and since the older commit 400. Git names the newer one.
-    write(app, allowing(450))
-    commitAll(app)
-    meetTwice(app, {
+/** `change` met main in two commits, and `main` on the origin has both. */
+function metTwice({ isSideOlder = true, ...files }) {
+  const app = appOnMain()
+  meetTwice(app, { isSideOlder, ...files })
+  git(app, 'update-ref', 'refs/remotes/origin/main', 'main')
+  const bases = git(app, 'merge-base', '--all', 'main', 'change').split('\n')
+  assert.equal(bases.length, 2)
+  return app
+}
+
+for (const isSideOlder of [true, false]) {
+  const which = isSideOlder ? 'its own' : "main's"
+  test(`a branch that met main in two commits is compared with both, ${which} the older`, async () => {
+    // Main allowed 400, and since the older commit 350. Git names the newer one.
+    const app = metTwice({
       isSideOlder,
-      older: allowing(400),
-      change: allowing(450),
+      older: allowing(350),
+      change: allowing(400),
     })
-    git(app, 'update-ref', 'refs/remotes/origin/main', 'main')
-    assert.match(git(app, 'show', `main:${BASELINE}`), /400/)
     const named = git(app, 'merge-base', 'main', 'HEAD')
-    assert.match(git(app, 'show', `${named}:${BASELINE}`), /450/)
-    await assert.rejects(printed(app), /Merge origin\/main into this branch/)
+    assert.match(git(app, 'show', `${named}:${BASELINE}`), /400/)
+    const before = git(app, 'count-objects')
+    assert.ok((await printed(app)).includes(MORE))
+    assert.equal(git(app, 'count-objects'), before)
 
     // A hook asks before the merge is committed.
     mergeIn(app, 'main', '--no-commit')
@@ -184,6 +243,49 @@ for (const isSideOlder of [true, false])
 
     mergeIn(app, 'main')
     assert.ok((await printed(app)).includes(MORE))
+  })
+
+  test(`what came to main by either of the two commits is not on the list, ${which} the older`, async () => {
+    // The older commit allowed 50 more, with a yes of its own.
+    const app = metTwice({
+      isSideOlder,
+      older: allowing(450),
+      change: { 'change.md': 'new\n' },
+    })
+    assert.deepEqual(await printed(app), [])
+  })
+}
+
+test('when the two commits conflict, the list holds what either of them shows', async () => {
+  const app = appOnMain()
+  git(app, 'checkout', '-q', '-b', 'side')
+  write(app, allowing(350))
+  commitAll(app)
+  git(app, 'checkout', '-q', 'main')
+  write(app, allowing(300))
+  commitAll(app)
+  const settle = (name, count) => {
+    const [own, other] = name === 'main' ? ['main', 'side'] : ['side', 'main~0']
+    git(app, 'checkout', '-q', '-B', name, own)
+    assert.throws(() => mergeIn(app, other))
+    write(app, allowing(count))
+    commitAll(app)
+  }
+  settle('change', 400)
+  settle('main', 300)
+  git(app, 'update-ref', 'refs/remotes/origin/main', 'main')
+  git(app, 'checkout', '-q', 'change')
+  const lines = await printed(app)
+  assert.ok(lines.includes(MORE), lines.join('\n'))
+  assert.ok(lines.includes('  - standards/old: src/a.ts, 100 more'))
+})
+
+for (const [how, act] of Object.entries(FAULTS))
+  test(`a git merge-tree that ${how} stops the check`, async () => {
+    const app = metTwice({ older: allowing(350), change: allowing(400) })
+    await whileGit({ word: 'merge-tree', act }, () =>
+      assert.rejects(printed(app), /git/),
+    )
   })
 
 test('a history that shares no commit with main is no fault of git', async () => {

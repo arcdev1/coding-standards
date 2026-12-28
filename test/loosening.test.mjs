@@ -4826,15 +4826,14 @@ describe('the job from end to end', () => {
         }),
     }
     const which = isSideOlder ? 'its own' : "that branch's"
-    test(`a change that met the default branch in two commits is red, ${which} the older`, async () => {
+    test(`a change that met the default branch in two commits is judged, ${which} the older`, async () => {
       const { code, out } = await host(again)
       assert.equal(code, 1, out)
-      assert.match(
-        out,
-        /could not judge this: .*Merge origin\/main into this branch/,
-      )
+      assert.match(out, /1 \[[0-9a-f]{12}\] loops: off\./)
+      const reviews = [approve(100, 11)]
+      assert.equal((await host({ ...again, reviews })).code, 0)
     })
-    test(`with the default branch in it, it is judged, and an approval from before does not count, ${which} the older`, async () => {
+    test(`an approval from before it took the default branch in still counts, ${which} the older`, async () => {
       const { code, out } = await host({
         ...again,
         reviews: [approve(100, 11)],
@@ -4845,9 +4844,8 @@ describe('the job from end to end', () => {
           return approved
         },
       })
-      assert.equal(code, 1, out)
-      assert.match(out, /1 \[[0-9a-f]{12}\] loops: off\./)
-      assert.match(out, /cannot be made again[\s\S]*needs a new review/)
+      assert.equal(code, 0, out)
+      assert.match(out, /approved each of these 1\.[\s\S]*loops: off\./)
     })
   }
   test('a tag with the name of the default branch hides nothing', async () => {

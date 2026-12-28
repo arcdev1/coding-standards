@@ -945,6 +945,78 @@ export const examples = {
       ],
     ],
   },
+  'void-promise': {
+    pass: [
+      [
+        'src/promise/v1.ts',
+        "import { save } from './save'\nexport async function f(show: () => void) {\n  await save()\n  void save().catch(show)\n}\n",
+      ],
+      // The browser runs a hook, and a module that takes one.
+      [
+        'src/promise/use-v2.ts',
+        "import { save } from './save'\nexport function useSave() {\n  void save()\n}\n",
+      ],
+      [
+        'src/promise/v3.ts',
+        "import { useEffect } from 'react'\nimport { save } from './save'\nexport const f = () => useEffect(() => {\n  void save()\n}, [])\n",
+      ],
+      // A promise with no `void` is floating-promise's.
+      [
+        'src/promise/v4.ts',
+        "import { save } from './save'\nexport function f() {\n  save()\n}\n",
+      ],
+    ],
+    fail: [
+      [
+        'src/promise/v5.ts',
+        "import { save } from './save'\nexport function f() {\n  void save()\n}\n",
+      ],
+    ],
+  },
+  'switch-exhaustive': {
+    pass: [
+      [
+        'src/promise/s1.ts',
+        "export function f(s: 'a' | 'b') {\n  switch (s) {\n    case 'a':\n      return 1\n    case 'b':\n      return 2\n  }\n}\n",
+      ],
+      [
+        'src/promise/s2.ts',
+        "export function f(s: string) {\n  switch (s) {\n    case 'a':\n      return 1\n    default:\n      return 2\n  }\n}\n",
+      ],
+    ],
+    fail: [
+      [
+        'src/promise/s3.ts',
+        "export function f(s: 'a' | 'b') {\n  switch (s) {\n    case 'a':\n      return 1\n    default:\n      return 2\n  }\n}\n",
+      ],
+    ],
+  },
+  'unused-caught-error': {
+    pass: [
+      [
+        'src/order/caught-a.ts',
+        "import { x } from './x'\nconst spare = 1\nexport function f(run: () => void) {\n  try {\n    run()\n  } catch (error) {\n    throw new Error('no', { cause: error })\n  }\n  try {\n    run()\n  } catch {\n    return false\n  }\n}\n",
+      ],
+    ],
+    fail: [
+      [
+        'src/order/caught-b.ts',
+        'export function f(run: () => void) {\n  try {\n    run()\n  } catch (error) {\n    return false\n  }\n}\n',
+      ],
+    ],
+  },
+  naming: {
+    pass: [
+      [
+        'src/order/names-a.ts',
+        "const __dirname = '.'\nexport const MAX_SIZE = 1\nexport type Row = { created_at: string; user_id: string }\nexport function f({ user_id }: Row, row: Row, _: number) {\n  const { created_at } = row\n  return [__dirname, user_id, created_at]\n}\n",
+      ],
+    ],
+    fail: [
+      ['src/order/names-b.ts', 'export const order_total = 1\n'],
+      ['src/order/names-c.ts', 'export type order_row = string\n'],
+    ],
+  },
   'query-other-handle': {
     pass: [
       // standards/query-outside-repo reports this one.

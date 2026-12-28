@@ -362,3 +362,16 @@ export const list = ({ input }) =>
     assert.deepEqual(lint(app), {})
   })
 }
+
+test('standards:check runs the wrapped rules that need no type', () => {
+  const app = synced({
+    files: {
+      'src/order/order.ts':
+        'export const order_total = 1\nexport function f(run: () => void) {\n  try {\n    run()\n  } catch (error) {\n    return false\n  }\n}\n',
+    },
+  })
+  const { out } = runner(app, ['--check'])
+  assert.match(out, /standards\/naming: src\/order\/order\.ts:1 `order_total`/)
+  assert.match(out, /standards\/unused-caught-error: src\/order\/order\.ts:5 /)
+  assert.doesNotMatch(out, /could not judge/)
+})

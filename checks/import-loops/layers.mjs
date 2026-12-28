@@ -84,7 +84,10 @@ const PATH_RULES = [
     breaks: ({ from, to, typeOnly }) => {
       const [route, prefix = ''] = from.match(TEST_ROUTE) ?? []
       if (!route || typeOnly || !to.startsWith(`${prefix}src/`)) return false
-      return !TEST.test(to) && !/^(routes|db)\//.test(to.slice(`${prefix}src/`.length))
+      return (
+        !TEST.test(to) &&
+        !/^(routes|db)\//.test(to.slice(`${prefix}src/`.length))
+      )
     },
     why: 'A test route only calls into src/test-support/. Move what it does with this module into a service there.',
   },
@@ -130,7 +133,9 @@ function renamedServices({ imports, place }) {
   const values = imports.filter(({ typeOnly }) => !typeOnly)
   const called = new Set(
     values
-      .filter(({ from }) => (EDGE.test(from) || ROUTE.test(from)) && place(from))
+      .filter(
+        ({ from }) => (EDGE.test(from) || ROUTE.test(from)) && place(from),
+      )
       .map(({ to }) => to),
   )
   const isLogic = (path) =>

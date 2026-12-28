@@ -21,7 +21,15 @@ import {
   variableOf,
 } from './nodes.mjs'
 import { optionalScopes, requestOwners, sessionSettings } from './owner.mjs'
-import { floatingPromises, misusedPromises, parser } from './promises.mjs'
+import {
+  floatingPromises,
+  misusedPromises,
+  namingConvention,
+  parser,
+  switchExhaustiveness,
+  unusedCaughtErrors,
+  voidPromises,
+} from './promises.mjs'
 
 // This file is <app>/standards/tanstack-lint/index.mjs.
 const APP = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -1069,6 +1077,19 @@ const rules = {
     'What calls this function ignores the promise it returns, so a failure is lost: catch the error in the function and show it, or call `mutate`, not `mutateAsync` (§2).',
     misusedPromises,
   ),
+  'void-promise': rule(
+    'On the server, `void` hides work that nobody registered, and its failure with it: `await` it, or give it to `afterResponse` with an `onFailure` (§11).',
+    voidPromises,
+  ),
+  'switch-exhaustive': rule(
+    'This switch leaves out a case of its union: name each case, and end in a `never` check, so that a new one fails the type check (§8.2).',
+    switchExhaustiveness,
+  ),
+  'unused-caught-error': rule(
+    'This `catch` takes the error and nothing reads it: an unexpected failure must not vanish. Rethrow it, or pass it on as the cause (§5.2).',
+    unusedCaughtErrors,
+  ),
+  naming: rule('Follow the naming of TypeScript (§3).', namingConvention),
   'query-other-handle': refuse(
     'CallExpression',
     "Move the query to the aggregate's `-repo.ts`, in a function that takes `{ context, query }`, and call that. The connection has another name here than `db` or `tx`, and is one all the same (§7.2).",
@@ -1538,6 +1559,23 @@ export default [
     ignores: ['**/*.d.ts'],
     generatedUi: true,
     names: ['floating-promise', 'misused-promise'],
+  }),
+  block({
+    // What the server runs: a component shows its own failure.
+    files: ['src/**/*.ts'],
+    ignores: [
+      ...TEST_CODE,
+      '**/*.d.ts',
+      'src/{components,hooks}/**',
+      'src/routes/!(api)/**',
+      'src/routes/*.ts',
+    ],
+    names: ['void-promise'],
+  }),
+  block({
+    files: [SOURCE],
+    ignores: [...TEST_CODE, '**/*.d.ts'],
+    names: ['switch-exhaustive', 'unused-caught-error', 'naming'],
   }),
   block({
     files: [SOURCE],

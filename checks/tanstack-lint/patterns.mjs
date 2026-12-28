@@ -311,7 +311,7 @@ const PATTERNS = [
     name: 'position-in-form',
     ...APP,
     message:
-      'Leave the position out of form state: the order of the array is the order (§8).',
+      'Leave the position out of form state: the order of the array is the order (§10).',
     selectors: () => [
       'Property[key.name="defaultValues"] Property[key.name=/^(position|sortOrder|sortIndex)$/]',
     ],

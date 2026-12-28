@@ -552,7 +552,7 @@ Do this in one pull request. An app that still has 5.1 does the steps of
 4. Commit `standards-baseline.json` with the sync.
 
 **Then bring each file under the limit,** in the same pull request or in one of its own. An app whose
-files are all under it does only step 3:
+files are all under it does only the third of the steps below:
 
 1. Keep what every task needs. Move the rest to pages, one for each kind of work. Text that belongs to
    certain files can go in a rule in `.claude/rules/` with `paths`.

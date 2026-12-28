@@ -46,7 +46,7 @@ Put a new rule where it applies:
   that profile into this file.
 - **A rule every project needs** goes upstream, as a change to the canonical standard.
 
-In both places, a check holds the rule, or the rule is a judgment with its reason
+In both places, a check holds the rule, or the rule is a judgment that no tool can make
 ([§5.4](#54-agent-instructions)).
 
 Conventions and code comments describe the current state. Edit them in place, and never
@@ -625,19 +625,23 @@ of date when the code changes.
   standard and for each rule of the project's own, wherever it is written.
   1. **A check,** when a tool can decide the rule reliably. "Reliably" means that the
      check is seldom wrong on ordinary code. "It rarely happens" and "it is too much
-     work" are no reasons to leave the check out. Do not wait until review finds the same
-     defect twice.
-  2. **A judgment,** only when no tool can decide the rule. The rule says what the
-     reviewer looks at and what evidence they give. State it briefly, with the reason, so
-     that a reader can apply it to a case it does not name.
+     work" are no reasons to leave the check out. When review finds a defect that a tool
+     can find, add the check then, also for a rule that waits. Do not wait for a second
+     finding.
+  2. **A judgment,** only when no tool can decide the rule reliably. The rule says what
+     the reviewer looks at and what evidence they give, and the pull request says why no
+     tool can decide it. State the rule briefly, with the reason for it, so that a reader
+     can apply it to a case it does not name.
   3. **Deleted,** with the owner's yes, when a tool could decide the rule and it is not
-     worth a check.
+     worth a check. The pull request links the owner's decision.
 
   When a tool can decide a part of the rule, that part gets a check. The rest stays a
   judgment. Why: a check reads every change, and a sentence works only when somebody
   remembers it.
-- **A new rule complies from its first day.** An existing rule without a check waits on a
-  list, and that list only gets shorter.
+- **A new rule complies from its first day.** An existing rule without a check waits,
+  and no rule joins those that wait. A project keeps no list of them. A change that
+  moves a waiting rule, or rewords it with the same meaning, leaves it waiting. A change
+  to what it asks makes it a new rule.
 - **Choose the tool by where the evidence of a violation is:**
 
   | The evidence is in | Use |
@@ -646,7 +650,7 @@ of date when the code changes.
   | one code file | a lint rule |
   | several files, or the configuration | `standards:check`; for a project's own rule, a test that reads the files |
   | how the app behaves | a test or a browser scenario |
-  | the migrated database | a test on its catalogue |
+  | the migrated database | a test on its catalog |
   | the change compared with the base branch | `standards:check` on the pull request; for a project's own rule, a script that the gate runs there |
   | the settings of the Git host | a rule on the host, and a check that it is on |
   | what an agent did, which the code does not show | a hook in the agent's own tooling |
@@ -656,8 +660,9 @@ of date when the code changes.
   that, take the one that finds the violation earliest. The check always runs on the pull
   request too, because a local step can be skipped.
 - **Show that the check fails on a violation.** When the rule stands in an instruction
-  file, delete its prose there in the same pull request, and keep the reason in the
-  check's failure message.
+  file, delete there the prose that the check now holds, in the same pull request, and
+  keep the reason in the check's failure message. The part that stays a judgment keeps
+  its prose.
 - **State each rule in one place.** An instruction file links to this standard, a
   convention, or an ADR, and never copies from it.
 - **`AGENTS.md` and `CLAUDE.md` load at most 5,000 characters at the start of a
@@ -672,7 +677,8 @@ of date when the code changes.
   - Finished work adds to those pages or to the developer guide, never to this file. Why:
     every session pays for this file, and it would grow with each ticket.
 - **Existing files change when they are edited.** A change that edits an instruction
-  applies these rules to that instruction.
+  applies these rules to that instruction. A rule in it that waits is new only when the
+  change alters what it asks.
 
 ---
 
@@ -2145,10 +2151,13 @@ rules that no check holds.
     ([§5](#5-module-organization)). A comment says only what the code cannot
     ([§5.3](#53-comments)). An instruction file restates nothing
     ([§5.4](#54-agent-instructions)).
-12. **A new rule?** For each rule that the diff adds, in a local profile or in any of the
-    project's docs, ask what holds it. It is a check, or it is a judgment with its reason:
-    the rule says what the reviewer looks at, and the pull request says why no tool can
-    decide it ([§5.4](#54-agent-instructions)).
+12. **A rule added, changed or removed?** For each rule that the diff adds, or whose
+    meaning it changes, wherever the rule is written, ask what holds it. It is a check,
+    or it is a judgment: the rule says what the reviewer looks at and what evidence they
+    give, and the pull request says why no tool can decide it. A waiting rule that the diff
+    only moves or rewords still waits. A rule that the diff removes has a check that now
+    holds it, or the owner's yes, linked from the pull request
+    ([§5.4](#54-agent-instructions)).
 13. **Would each new test fail?** Break the behavior in your mind, or in the code. A test
     that still passes proves nothing. Each one tests through the exported API, repeats no
     other, and gives the same result on a slow machine ([§11](#11-testing)).

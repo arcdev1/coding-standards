@@ -146,7 +146,7 @@ to `standards/<name>/`. You import it, and never edit it.
 | ------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
 | `tanstack-lint`     | ESLint rules for a TanStack Start app, on ESLint 9 or 10                                     | `eslint`                                                |
 | `postgres-schema`   | A test that reads a migrated PostgreSQL 15+ database's catalog                               | `pg`, `vitest`                                          |
-| `import-loops`      | Refuses a loop of imports between files, an import that points up the layers, and one of another slice's repository | `dependency-cruiser` 18, `typescript`, a `tsconfig.json` |
+| `import-loops`      | Refuses a loop of imports between files or slices, an import that points up the layers, and one of another slice's repository | `dependency-cruiser` 18, `typescript`, a `tsconfig.json` |
 | `dead-code`         | Refuses a file, an export, a type or a package that nothing uses, and an export that only tests use | `knip` 6                                                |
 | `copied-code`       | Refuses a new copy of a piece of code, of 100 tokens or more                                 | `jscpd` 5                                               |
 | `ci-workflows`      | Rules for GitHub and Gitea workflow files                                                    | `yaml` 2                                                |

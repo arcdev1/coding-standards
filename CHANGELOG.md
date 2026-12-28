@@ -17,10 +17,19 @@ code is held to the check. `standards:check` still fails between the sync and th
 
 Repairs of the checks that 6.6.0 brought, after a trial on real apps.
 
+**New rule:**
+
+- **`slice-loop`** (§4), in `import-loops`: a loop between slices that no single file closes, and a slice that
+  imports back a composition root. Shared homes and `sharedHomes` are no slice. The baseline takes the old ones.
+
 **Repaired:**
 
 - **`schema-hand-edited`** compares an app whose index calls an extension's function by its schema, and one with
   a column of an extension's type, such as `citext`. Both stopped the check.
+- **`other-record`** follows an id inside a nested object behind `.pick()`, and no longer reports one whose parent
+  `.omit()` takes away.
+- **`guard-test`** counts a test of an edge only for the guards that this edge has, itself or inside another
+  guard. Before, it counted for every guard of the same level. **An app can get new findings.**
 - **`dead-code`** still proves that knip looked when a config file names all of `src/`, as an alias does. Before,
   it could pass although knip had judged nothing.
 - **`ci-deploy-on-pull-request`** also finds a deploy in a workflow that both a push and a pull request start. It

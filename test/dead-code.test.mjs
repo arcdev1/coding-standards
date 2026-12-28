@@ -493,10 +493,14 @@ test('git ignores the generated tree, and the check reads it all the same', asyn
   const routes = Array.from({ length: 12 }, (_, i) => `r${i}`)
   const app = shopWith({
     '.gitignore':
-      'node_modules\nsrc/routeTree.gen.ts\nout/\nold/\n[[]old].js\nsrc/try/\n',
-    'scripts/out/[old].js': `import { deep } from '../../src/lib/deep.ts'\ndeep\n`,
+      'node_modules\nsrc/routeTree.gen.ts\nout/\nscripts/[[]s]eed.ts\nsrc/try/\n',
+    'scripts/out/old.js': `import { deep } from '../../src/lib/deep.ts'\ndeep\n`,
     'src/lib/deep.ts': 'export const deep = 1\n',
     'src/lib/deep.test.ts': `import { deep } from './deep'\ndeep\n`,
+    // Its name, read as a pattern, is also that of scripts/seed.ts, which git tracks.
+    'scripts/[s]eed.ts': `import { wide } from '../src/lib/wide.ts'\nwide\n`,
+    'src/lib/wide.ts': 'export const wide = 1\n',
+    'src/lib/wide.test.ts': `import { wide } from './wide'\nwide\n`,
     'src/routeTree.gen.ts':
       SHOP['src/routeTree.gen.ts'] +
       routes
@@ -532,6 +536,7 @@ test('git ignores the generated tree, and the check reads it all the same', asyn
     [
       `${TEST_ONLY} src/lib/deep.ts`,
       `${TEST_ONLY} src/lib/kept.ts`,
+      `${TEST_ONLY} src/lib/wide.ts`,
       ...routes.map((name) => `${EXPORT} src/lib/${name}.ts#old`),
     ].sort(),
   )
@@ -768,10 +773,10 @@ test('in a workspace, each package that the settings name is judged', async () =
 test('a JSDoc import in a .js file uses the package and the file', () =>
   finds(
     {
-      ...listing('dependencies', ['@internal/kit']),
+      ...listing('dependencies', ['@internal/kit', '@beta/kit']),
       'src/order/shape.ts': 'export type Shape = 1\n',
       // The scope of the package is no tag for the export below.
-      'src/order/plain.js': `/** @type {import('@internal/kit').K} */
+      'src/order/plain.js': `/** @type {import('@beta/kit').K} */
 export const plain = 1
 export const used = 1
 `,
@@ -958,9 +963,16 @@ test('a program under "bin", and the file under "main", start by their names', a
     },
     [`${FILE} src/order/old.ts`],
   )
+  // With "exports", knip judges what a file exports that it starts from.
   await finds(
     {
-      'package.json': { ...PACKAGE, bin: './src/bin/one.ts' },
+      'package.json': {
+        ...PACKAGE,
+        main: './src/lib/entry.ts',
+        bin: './src/bin/one.ts',
+        exports: { './money': './src/lib/money.ts' },
+      },
+      'src/lib/entry.ts': 'export const entry = 1\n',
       'src/bin/one.ts': 'export const run = 1\n',
     },
     [],

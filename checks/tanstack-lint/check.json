@@ -225,6 +225,28 @@
       "typed": true
     },
     {
+      "id": "standards/void-promise",
+      "section": "11",
+      "probe": "src/order/order.ts",
+      "typed": true
+    },
+    {
+      "id": "standards/switch-exhaustive",
+      "section": "8.2",
+      "probe": "src/order/order.ts",
+      "typed": true
+    },
+    {
+      "id": "standards/unused-caught-error",
+      "section": "5.2",
+      "probe": "src/order/order.ts"
+    },
+    {
+      "id": "standards/naming",
+      "section": "3",
+      "probe": "src/order/order.ts"
+    },
+    {
       "id": "standards/query-other-handle",
       "section": "7.2",
       "probe": "src/order/order.ts"

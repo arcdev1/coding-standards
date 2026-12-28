@@ -13,6 +13,25 @@ app records what it already has with `--baseline`, so none of its existing code 
 code is held to the check. `standards:check` still fails between the sync and that first
 `--baseline`, so both go in one pull request.
 
+## 6.8.0 — 2026-12-28
+
+An app may begin its migrations again, once, before it has data to keep.
+
+**What an app does:** sync. Nothing else changes for an app that does not use the new setting.
+
+**New: the setting `restart` of `migrations`.** An app that replaced all of its migrations with a new first one had to
+keep an exemption for each old file. It now names the merge that brought the new first migration, by its full hash:
+
+```json
+"migrations": { "restart": "<the full hash of the merge on the base branch>" }
+```
+
+- The migrations before that merge may go. Those of that merge, and each one after it, are frozen as before.
+- The check refuses a hash that is not a commit of the base branch's own line, a merge that has no migration, and
+  a merge that kept a migration from before it. Its message prints the command that lists the merges.
+- The owner approves the setting, and each change of it. `loosening` lists both. Taking it out needs nobody.
+- Delete the exemptions of the old files in the same pull request.
+
 ## 6.7.0 — 2026-12-28
 
 Fewer wrong findings, after a trial of 6.6.0 on real apps, and three things more that a check finds.

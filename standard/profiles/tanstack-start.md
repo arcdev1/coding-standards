@@ -377,7 +377,8 @@ The schema is in `src/db/`, and Drizzle Kit is the migration tool. [check: migra
 - **`db:generate`** writes the timestamped migration together with its snapshot and journal entry. [check: migration-drift, migration-snapshot, migration-journal]
   Commit all three.
 - **Never edit or remove a migration that has reached the trunk.** [check: migration-changed] A database that ran it never runs
-  it again.
+  it again. An app that replaced all of its migrations with a new first one, before it had data to keep, names that merge in the
+  setting `restart` of the check, and the owner approves it.
 - **`db:migrate`** applies the pending files. [note]
 - **For SQL the schema DSL can't express**, generate an empty, tracked migration with
   `pnpm db:generate --custom`. [check: migration-journal, migration-snapshot]

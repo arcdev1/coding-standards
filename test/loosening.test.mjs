@@ -3231,6 +3231,69 @@ describe('ways round the list', () => {
     )
     await passes(change({ accounts: ['companyId', 'teamId'] }))
   })
+  describe('the merge where the migrations of an app began again', () => {
+    const [ONE, TWO] = ['1', '2'].map((digit) => digit.repeat(40))
+    const FILE = 'standards/migrations/check.json'
+    const now = JSON.parse(
+      readFileSync(join(ROOT, 'checks/migrations/check.json')),
+    )
+    const use = (settings) => standards({ migrations: settings })
+    const change = (was, is, manifestOf = now) => ({
+      before: {
+        '.standards-version': {
+          ...BASE['.standards-version'],
+          checks: { migrations: {} },
+        },
+        [FILE]: manifestOf,
+        ...use(was),
+      },
+      after: { [FILE]: now, ...use(is) },
+    })
+    const added = `migrations: setting restart, added "${ONE}"`
+
+    test('a new one and another one need the owner, and one that goes does not', async () => {
+      await blocks(change({}, { restart: ONE }), added)
+      await blocks(
+        change({ restart: ONE }, { restart: TWO }),
+        `migrations: setting restart, added "${TWO}", removed "${ONE}"`,
+      )
+      await passes(change({ restart: ONE }, {}))
+    })
+    test('one that comes with the release of the setting needs the owner too', () => {
+      const { exceptions, tightens, ...rest } = now
+      const settings = now.settings.filter((text) => !/^restart/.test(text))
+      return blocks(change({}, { restart: ONE }, { ...rest, settings }), added)
+    })
+    test('an approval counts, and for that merge only', async () => {
+      const dir = repository(change({}, { restart: ONE }))
+      const approved = git(dir, 'rev-parse', 'change')
+      const judge = (reviews) =>
+        decide({
+          pull: {
+            number: 5,
+            head: { sha: git(dir, 'rev-parse', 'change') },
+            base: { ref: 'main', repo: { default_branch: 'main' } },
+            body: '',
+            labels: [],
+            user: { id: 7 },
+            html_url: 'https://host/o/r/pull/5',
+          },
+          ...{ reviews, owner: 100, repository: 'o/r' },
+          listOf: (commit) => between(dir, 'main', commit),
+        })
+      const yes = {
+        user: { id: 100 },
+        state: 'APPROVED',
+        commit_id: approved,
+        submitted_at: '2026-12-27T10:10:00Z',
+      }
+      assert.equal((await judge([])).passes, false)
+      assert.equal((await judge([yes])).passes, true)
+      write(dir, use({ restart: TWO }))
+      commitAll(dir)
+      assert.equal((await judge([yes])).passes, false)
+    })
+  })
   test('a new exemption with next to no reason shows it', () =>
     blocks(
       {

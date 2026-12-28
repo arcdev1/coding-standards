@@ -15,29 +15,29 @@ times returns one metaphor three times. The sources are in [`docs/sources/visual
 
 ## 1. How to use the menu
 
-In the entries, "ground" means the page background, and "face" means a typeface.
+In the entries, "ground" means the page background, and "face" means a typeface. [note]
 
-- **Use an entry as a starting point.** The app's domain and users supply the specific
+- **Use an entry as a starting point.** [judgment: people] The app's domain and users supply the specific
   hues, faces, imagery, and copy. Two apps that start from the same entry should end with
   two systems that no one would confuse.
-- **Pick entries that are far apart.** Two directions taken from similar entries (Swiss
+- **Pick entries that are far apart.** [judgment: people] Two directions taken from similar entries (Swiss
   grid and the ledger, for example) give the owner one choice in two variants. Aim for
   directions that differ in three ways: the ground (light, mid, or dark), the class of
   display type, and how much of the screen the color takes.
-- **Follow "Fits".** An entry marked _public pages only_ is a look for a site. On a screen
+- **Follow "Fits".** [judgment: design] An entry marked _public pages only_ is a look for a site. On a screen
   that someone operates all day it costs speed and attention. A tool may still use one
   element of it (a cinematic sign-in page, a grain texture on an empty state) while the
   working screens follow another entry.
-- **Name the color posture**, which is how the color is spread over the screen. Each entry
+- **Name the color posture**, which is how the color is spread over the screen. [judgment: people] Each entry
   gives one of four:
   - _restrained_: an accent on under about 5% of a screen
   - _committed_: one color covers 30 to 60% of the surface
   - _full_: three or four named colors share the surface
   - _drenched_: the ground itself is the color
-- **Do not default to the overused faces.** §18 lists the faces that models choose whatever the brief.
+- **Do not default to the overused faces.** [judgment: people] §18 lists the faces that models choose whatever the brief.
   Each entry suggests a type class and a few open faces as examples. Choose from the class.
   Prefer a face from the subject's world to one of the examples.
-- **Meet §10.1 with every entry.** That means contrast at WCAG AA in both themes, a visible
+- **Meet §10.1 with every entry.** [check: accessibility-check, color-literal; judgment: people] That means contrast at WCAG AA in both themes, a visible
   focus ring, semantic tokens, and motion that stops under `prefers-reduced-motion`. An
   entry's texture or motion never excuses a failure on any of them. The "Fails" line names
   where each entry tends to break them.
@@ -65,7 +65,7 @@ In the entries, "ground" means the page background, and "face" means a typeface.
 ## 2. Swiss grid
 
 Information set on a strict modular grid, where alignment and scale do the work that
-decoration does elsewhere.
+decoration does elsewhere. [note]
 
 - **Type.** One heavy grotesk, flush left and ragged right, at a wide range of sizes:
   very large for page titles, small and dense for everything else (Archivo, Schibsted
@@ -87,7 +87,7 @@ decoration does elsewhere.
 ## 3. Blueprint
 
 A technical drawing: white linework on a deep blue ground, with dimensions and
-annotations as interface elements.
+annotations as interface elements. [note]
 
 - **Type.** A condensed technical sans for labels and headings (Barlow Condensed,
   Saira Condensed), a mono for measured values only (Martian Mono, Azeret Mono).
@@ -108,7 +108,7 @@ annotations as interface elements.
 
 ## 4. Ledger
 
-Ruled paper that holds figures, built for reading numbers down a column.
+Ruled paper that holds figures, built for reading numbers down a column. [note]
 
 - **Type.** A sans with true tabular figures for everything (Source Sans 3, Chivo,
   Public Sans), with weight and size to separate levels.
@@ -129,7 +129,7 @@ Ruled paper that holds figures, built for reading numbers down a column.
 ## 5. Wayfinding
 
 The signage system of a transit network or a hospital: each section has a color, a
-pictogram, and a short name, and the reader always knows where they are.
+pictogram, and a short name, and the reader always knows where they are. [note]
 
 - **Type.** A high-legibility signage sans with open apertures (Atkinson
   Hyperlegible, Overpass, Lexend).
@@ -150,7 +150,7 @@ pictogram, and a short name, and the reader always knows where they are.
 ## 6. Industrial utility
 
 The look of a factory floor: raw concrete grey, safety orange, stencil labels, and controls
-that look usable with a gloved hand.
+that look usable with a gloved hand. [note]
 
 - **Type.** A condensed industrial sans for headings (Big Shoulders Display, Archivo
   Narrow), a plain sans for body.
@@ -170,7 +170,7 @@ that look usable with a gloved hand.
 ## 7. Color field
 
 One saturated color is the ground of the whole app, and every surface is a tint or
-shade of it.
+shade of it. [note]
 
 - **Type.** A heavy grotesk with character (Bricolage Grotesque, Familjen Grotesk),
   set large on the color.
@@ -189,7 +189,7 @@ shade of it.
 ## 8. Risograph
 
 Two or three fluorescent inks printed slightly out of register on rough stock, with
-halftone images.
+halftone images. [note]
 
 - **Type.** A heavy grotesk or a quirky display face (Rubik, Archivo Black), body in a
   plain sans.
@@ -208,7 +208,7 @@ halftone images.
 ## 9. Raw web
 
 The page as a document with its structure exposed: system faces, default-looking
-links, visible borders, and no decoration that the browser did not supply.
+links, visible borders, and no decoration that the browser did not supply. [note]
 
 - **Type.** System stacks (`system-ui`, `ui-monospace`, `ui-serif`) at a small set of
   sizes.
@@ -228,7 +228,7 @@ links, visible borders, and no decoration that the browser did not supply.
 
 ## 10. Deco geometry
 
-Symmetry, stepped geometric ornament, and metallic accents on a deep jewel ground.
+Symmetry, stepped geometric ornament, and metallic accents on a deep jewel ground. [note]
 
 - **Type.** A geometric display face with high stroke contrast or inline detail
   (Poiret One, Limelight), a geometric sans for body (Josefin Sans, Jost).
@@ -247,7 +247,7 @@ Symmetry, stepped geometric ornament, and metallic accents on a deep jewel groun
 ## 11. Cut paper
 
 Layers of bright cut paper and soft clay shapes with real, offset shadows: tactile,
-friendly, and a little toy-like.
+friendly, and a little toy-like. [note]
 
 - **Type.** A rounded heavy sans (Baloo 2, Fredoka, Nunito).
 - **Color.** Full primary and secondary inks on a light ground, each layer one flat
@@ -267,7 +267,7 @@ friendly, and a little toy-like.
 ## 12. Illustrated world
 
 A commissioned or drawn set of illustrations gives the app its identity: characters, spot
-drawings, and hand-lettered headings that make the app feel made by people.
+drawings, and hand-lettered headings that make the app feel made by people. [note]
 
 - **Type.** A lettered or brush display face for headings (from the illustrator, or
   Caveat Brush and Patrick Hand as stand-ins), a friendly sans for body.
@@ -289,7 +289,7 @@ drawings, and hand-lettered headings that make the app feel made by people.
 ## 13. Open canvas
 
 The content sits on a large plane that the user pans and zooms, arranged by meaning
-or by the user, instead of a stack of pages.
+or by the user, instead of a stack of pages. [note]
 
 - **Type.** One quiet sans for everything (Figtree, Albert Sans); the arrangement
   gives the app its character.
@@ -308,7 +308,7 @@ or by the user, instead of a stack of pages.
 ## 14. Kinetic type
 
 _Public pages only._ Type at the size of the viewport fills the page, and it moves:
-words stretch, shift weight, or assemble as the reader scrolls.
+words stretch, shift weight, or assemble as the reader scrolls. [note]
 
 - **Type.** A variable display face with weight or width axes (Anybody, Roboto Flex,
   Big Shoulders Display) for statements; a plain sans for anything a visitor reads.
@@ -328,7 +328,7 @@ words stretch, shift weight, or assemble as the reader scrolls.
 ## 15. Grain and glow
 
 _Public pages only._ Glowing, saturated shapes on a dark, noisy ground, with
-chromatic fringes and negative-color effects: polished light against a raw texture.
+chromatic fringes and negative-color effects: polished light against a raw texture. [note]
 
 - **Type.** A wide or extended display face (Unbounded, Krona One), body in a neutral
   sans.
@@ -347,7 +347,7 @@ chromatic fringes and negative-color effects: polished light against a raw textu
 ## 16. Cinematic chapters
 
 _Public pages only._ Full-bleed photography or video with large, simple type, and a
-page that unfolds in chapters, some of them scrolling sideways.
+page that unfolds in chapters, some of them scrolling sideways. [note]
 
 - **Type.** A condensed or fine wide sans at large size over images (Antonio, Tenor
   Sans), a plain sans for body.
@@ -367,7 +367,7 @@ page that unfolds in chapters, some of them scrolling sideways.
 ## 17. Object in space
 
 _Public product pages only._ A 3D model of the product, or an abstract form, that the
-visitor turns, tilts, or explores with the pointer and scroll.
+visitor turns, tilts, or explores with the pointer and scroll. [note]
 
 - **Type.** A clean geometric sans (Sora, Lexend) that stays out of the object's way.
 - **Color.** Restrained: the object carries the color and material; the ground is
@@ -384,25 +384,25 @@ visitor turns, tilts, or explores with the pointer and scroll.
 
 ## 18. Do not propose
 
-Never propose one of these looks as one of the two or three directions. A model produces them by
+Never propose one of these looks as one of the two or three directions. [judgment: people] A model produces them by
 default, so a direction that matches one gives the owner no choice. An owner who asks for one by
 name gets it.
 
-- **Warm paper and serif.** An off-white or cream ground near `#F4F1EA`, near-black
+- **Warm paper and serif.** [judgment: people] An off-white or cream ground near `#F4F1EA`, near-black
   ink, a serif display (Newsreader, Fraunces, Instrument Serif, Playfair Display,
   Cormorant), one terracotta or clay accent, hairline rules, A to Z letter gutters
   or index columns down the margin, small tracked capitals above headings, and mono
   metadata joined by middle dots. Its broadsheet variant adds dense newspaper
   columns and zero radius.
-- **The shadcn default.** Slate or zinc neutrals, one indigo or violet accent, Geist
+- **The shadcn default.** [judgment: people] Slate or zinc neutrals, one indigo or violet accent, Geist
   or Inter, `rounded-lg` cards each with the same soft grey shadow, and every
   section cut into identical cards with a gradient wash behind the hero.
-- **Near-black and one neon.** A `#0B0B0B` ground with one acid-green, cyan, or
+- **Near-black and one neon.** [judgment: people] A `#0B0B0B` ground with one acid-green, cyan, or
   vermilion accent and glowing edges.
-- **Neo-brutalist kit.** Flat saturated fields, black boxes, hard offset shadows, and
+- **Neo-brutalist kit.** [judgment: people] Flat saturated fields, black boxes, hard offset shadows, and
   heavy condensed display type.
 
 Use these faces in a direction only with a reason specific to the app, because models choose them
-whatever the brief: Fraunces, Playfair Display, Cormorant, Lora,
+whatever the brief: [waiting] Fraunces, Playfair Display, Cormorant, Lora,
 Newsreader, Instrument Serif, Syne, Space Grotesk, Space Mono, IBM Plex, Inter as a
 display face, Geist, DM Sans, DM Serif, Outfit, and Plus Jakarta Sans.

@@ -54,12 +54,13 @@
 //   --check    Network-free: recompute the local body hash (and each reference's, each
 //              check file's and each local profile's hash) and compare them to
 //              .standards-version; fail if a vendored file was hand-edited, a local
-//              profile changed without a re-sync, or a check of the app's profiles is
-//              missing. Fail too if a check is not wired in, or the baseline grew. Run
-//              the lint rules with their own config, where no comment or block of the app
-//              can hide a violation. A rule that needs types is left to the app's lint
-//              script, and --check looks that nothing switches it off. ESLint needs the
-//              app's packages installed.
+//              profile changed without a re-sync, a check of the app's profiles is
+//              missing, or a label names a check that the app does not have. Fail too if
+//              a check is not wired in, or the baseline grew. Run the lint rules with
+//              their own config, where no comment or block of the app can hide a
+//              violation. A rule that needs types is left to the app's lint script, and
+//              --check looks that nothing switches it off. ESLint needs the app's
+//              packages installed.
 //   --init     Print what this app still has to do to adopt the standard, with the
 //              exact commands and lines. Syncs first when no check is vendored yet, and
 //              edits no file of the app's own.
@@ -169,6 +170,48 @@ export function assemble({ core, profiles, references = [] }) {
   return assembled
     .replace(/^<!-- references -->$/m, () => referenceList(references))
     .replace(/^<!-- contents -->$/m, () => contentsFor(assembled))
+}
+
+const labelNames = ({ name, rules }) => [
+  name,
+  ...rules.map(({ id }) => id.replace(/^standards\//, '')),
+]
+
+const CHECK_LABEL = /\[check: ([\w:, -]+)((?:; [\w: ]+)*)\](?!\()/g
+
+/** Every name that a label may give to one of these checks. */
+const namesHere = (checks) =>
+  new Set(['standards:check', ...checks.flatMap(labelNames)])
+
+/**
+ * The text with its labels as they hold in one app. `checks` are the manifests of the
+ * checks that the app has. One that it lacks holds nothing there, so its name gives way to
+ * `waiting`. One of `partial` reads only a part of the code that the text is about, so its
+ * label says `waiting` too.
+ */
+export function labelsFor({ text, checks, partial = [] }) {
+  const here = namesHere(checks)
+  const inPart = new Set(partial.flatMap(labelNames))
+  return text.replace(CHECK_LABEL, (label, names, rest) => {
+    const named = names.split(', ')
+    const held = named.filter((name) => here.has(name))
+    if (held.length === named.length && !held.some((n) => inPart.has(n)))
+      return label
+    const others = rest.split('; ').filter((p) => p && p !== 'waiting')
+    const check = held.length > 0 ? [`check: ${held.join(', ')}`] : []
+    return `[${[...check, 'waiting', ...others].join('; ')}]`
+  })
+}
+
+/**
+ * The checks that hold only a part of an app: those that one of its profiles brings and
+ * another does not. `profiles` are the stacks of the app and its other scoped parts.
+ */
+export function partialChecks({ profiles, checks }) {
+  return checks.filter(({ name }) => {
+    const bring = profiles.filter((profile) => profile.checks.includes(name))
+    return bring.length > 0 && bring.length < profiles.length
+  })
 }
 
 /** The file a reference is vendored to, beside the standard. */
@@ -700,7 +743,8 @@ async function runCheck(dest) {
   }
   const { local } = readConfig(dest)
   const recorded = meta.localHashes ?? {}
-  for (const { entry, hash } of readLocalProfiles({ dest, local })) {
+  const locals = readLocalProfiles({ dest, local })
+  for (const { entry, hash } of locals) {
     if (recorded[entry.path] !== hash) {
       console.error(
         `standards:check FAILED — local profile ${entry.path} changed since the last sync.\n` +
@@ -714,6 +758,7 @@ async function runCheck(dest) {
   // Wiring and baseline are read through the vendored manifests, so they say nothing
   // until those are intact.
   if (problems.length === 0) {
+    problems.push(...labelProblems({ dest, meta, checks, locals }))
     for (const check of checks) {
       const unwired = await wiringProblems({ dest, check })
       problems.push(...unwired)
@@ -742,6 +787,32 @@ async function runCheck(dest) {
     console.log(
       `Not run here, because ${typed.length > 1 ? 'they need' : 'it needs'} types: ${typed.join(', ')}. The app's own \`lint\` script runs ${typed.length > 1 ? 'them' : 'it'}.`,
     )
+}
+
+/**
+ * The labels that name a check this app does not have. A runner from before the labels
+ * copies them as they are written for an app with every check. A local profile's lines
+ * are the app's own, and so are the checks that they name.
+ */
+function labelProblems({ dest, meta, checks, locals }) {
+  const here = namesHere(checks)
+  const own = new Set(locals.flatMap(({ text }) => lf(text).split('\n')))
+  return [STANDARD_PATH, ...Object.keys(meta.referenceHashes ?? {})].flatMap(
+    (file) => {
+      const lines = lf(readFileSync(join(dest, file), 'utf8')).split('\n')
+      const missing = lines
+        .filter((line) => !own.has(line))
+        .flatMap((line) => [...line.matchAll(CHECK_LABEL)])
+        .flatMap(([, names]) => names.split(', '))
+        .filter((name) => !here.has(name))
+      const names = [...new Set(missing)]
+      if (names.length === 0) return []
+      const more = names.length > 3 ? ` and ${names.length - 3} more` : ''
+      return [
+        `${file} says that ${names.slice(0, 3).join(', ')}${more} hold${names.length > 1 ? '' : 's'} a rule, and this app has no such check. Copy the current scripts/standards-sync.mjs and re-run \`pnpm standards:sync\`.`,
+      ]
+    },
+  )
 }
 
 // ---- checks: vendored files, wiring, baseline ----
@@ -1650,16 +1721,43 @@ async function runSync({ dest, source }) {
       ),
     ]),
   )
-  const references = referenceTexts.map((text) => parseReference({ text }))
-  const profiles = [
+  // A local profile keeps its labels: the checks they name are the app's own.
+  const manifests = checks.map(({ manifest }) => manifest)
+  // A local profile without a scope adds rules to the whole app, and is no part of it.
+  const parts = [
     ...config.profiles.map((p, i) =>
       parseProfile({ text: profileTexts[i], scope: p.scope }),
+    ),
+    ...localParsed
+      .map((p, i) => ({ ...p, scope: locals[i].entry.scope }))
+      .filter(({ scope }) => scope),
+  ]
+  /** `readers` are the profiles that the text is for. */
+  const labelled = (text, readers) =>
+    labelsFor({
+      text,
+      checks: manifests,
+      partial: partialChecks({ profiles: readers, checks: manifests }),
+    })
+  const references = referenceTexts.map((text) => {
+    const { name } = parseReference({ text })
+    const readers = parts.filter((p) => p.references.includes(name))
+    return parseReference({
+      text: labelled(text, readers.length > 0 ? readers : parts),
+    })
+  })
+  const profiles = [
+    ...config.profiles.map((p, i) =>
+      parseProfile({
+        text: labelled(profileTexts[i], [parts[i]]),
+        scope: p.scope,
+      }),
     ),
     ...locals.map(({ entry, text }) =>
       parseProfile({ text, scope: entry.scope }),
     ),
   ]
-  const body = assemble({ core, profiles, references })
+  const body = assemble({ core: labelled(core, parts), profiles, references })
   const expectedBodyHash = `sha256:${sha256(body)}`
   const referenceHashes = Object.fromEntries(
     references.map((r) => [referenceFile(r.name), `sha256:${sha256(r.body)}`]),

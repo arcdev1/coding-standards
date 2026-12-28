@@ -13,7 +13,12 @@
 //                                    assemble against the core, a profile names a
 //                                    reference or a check that does not exist, or a
 //                                    check's manifest does not match its folder
+//
+// Both fail when a rule has no label (scripts/labels.mjs), and when more rules wait for a
+// check than in the last commit or, on a pull request, than on the base branch. A label
+// that only gained `waiting` may raise the number, because it corrects a wrong label.
 
+import { execFileSync } from 'node:child_process'
 import {
   existsSync,
   readFileSync,
@@ -24,6 +29,7 @@ import {
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { judgeLabels, readLabels, relabelled } from './labels.mjs'
 import {
   assemble,
   parseCheck,
@@ -160,12 +166,92 @@ for (const file of readdirSync(referenceDir).filter((f) => f.endsWith('.md')))
   loadReference(file.replace(/\.md$/, ''))
 
 // Every check is sound, and no two rules share an ID.
-const ruleIds = readdirSync(checkDir)
-  .map(loadCheck)
-  .flatMap((check) => check.rules.map((rule) => rule.id))
+const checks = readdirSync(checkDir).map(loadCheck)
+const ruleIds = checks.flatMap((check) => check.rules.map((rule) => rule.id))
 const repeated = ruleIds.filter((id, i) => ruleIds.indexOf(id) !== i)
 if (repeated.length > 0)
   throw new Error(`two checks define ${repeated.join(', ')}`)
+
+// Every rule says what holds it, and the number that waits for a check only falls.
+const markdownIn = (dir) =>
+  readdirSync(join(ROOT, dir))
+    .filter((f) => f.endsWith('.md'))
+    .map((f) => ({
+      file: `${dir}/${f}`,
+      text: readFileSync(join(ROOT, dir, f), 'utf8'),
+    }))
+const { problems, labels } = judgeLabels({
+  texts: [
+    { file: 'standard/core.md', text: core },
+    ...markdownIn('standard/profiles').map(({ file, text }) => ({
+      file,
+      text,
+      checks: parseProfile({ text }).checks,
+    })),
+    ...markdownIn('standard/references').map((reference) => ({
+      ...reference,
+      isReference: true,
+    })),
+  ],
+  checks,
+})
+const countWaiting = (list) => list.filter((label) => label.waiting).length
+const waiting = countWaiting(labels)
+const before = labelsBefore()
+if (before) {
+  const { corrected, weaker } = relabelled({ before, after: labels })
+  if (waiting > countWaiting(before) + corrected)
+    problems.push(
+      `${waiting} rules wait for a check, and ${countWaiting(before)} did before.${corrected > 0 ? ` ${corrected} more may, because their words are the same and only their label was corrected.` : ''} A new rule has a check or is a judgment in the pull request that adds it (§5.4).`,
+    )
+  for (const { before: old, after } of weaker)
+    console.log(
+      `For the reviewer: ${after.file}:${after.line} has the same words and lost ${lostBy(old, after)}: "${after.words.slice(0, 60)}"`,
+    )
+}
+if (problems.length > 0) {
+  console.error(problems.join('\n'))
+  process.exit(1)
+}
+
+/** What a label said and does not say any more. */
+function lostBy(old, now) {
+  const names = old.checks.filter((name) => !now.checks.includes(name))
+  return [...names, ...(old.waiting && !now.waiting ? ['waiting'] : [])].join(
+    ', ',
+  )
+}
+
+/**
+ * The labels of the last commit or, on a pull request, of the base branch. There CI checks
+ * out a merge, whose first parent is the base that it was made from. The branch itself may
+ * have moved on since. Null when nothing there can set a limit.
+ */
+function labelsBefore() {
+  const git = (...args) =>
+    execFileSync('git', ['-C', ROOT, ...args], { encoding: 'utf8' })
+  const { GITHUB_BASE_REF: branch, GITHUB_REF: ref = '' } = process.env
+  if (!branch && !existsSync(join(ROOT, '.git'))) {
+    console.log(
+      'There is no git here, so the number of rules that wait for a check has no limit.',
+    )
+    return null
+  }
+  let commit = 'HEAD'
+  if (branch) {
+    const [, parent] = /^refs\/pull\/\d+\/merge$/.test(ref)
+      ? (git('cat-file', 'commit', 'HEAD').match(/^parent (\w+)$/m) ?? [])
+      : []
+    git('fetch', '--quiet', '--depth=1', 'origin', parent ?? branch)
+    commit = 'FETCH_HEAD'
+  }
+  const labels = git('ls-tree', '-r', '--name-only', commit, 'standard')
+    .split('\n')
+    .filter((file) => file.endsWith('.md'))
+    .flatMap((file) => readLabels(git('show', `${commit}:${file}`)).labels)
+  // A commit from before the labels sets no limit.
+  return labels.length === 0 ? null : labels
+}
 
 const profiles = [loadProfile('tanstack-start')]
 const references = referencesFor(profiles)
@@ -202,7 +288,7 @@ if (process.argv.includes('--check')) {
     process.exit(1)
   }
   console.log(
-    `build:check OK — ${[...outputs.keys()].join(', ')} match standard/, every profile assembles, and every check is sound.`,
+    `build:check OK — ${[...outputs.keys()].join(', ')} match standard/, every profile assembles, every check is sound, and every rule has a label. ${waiting} wait for a check.`,
   )
 } else {
   for (const [file, text] of outputs) writeFileSync(join(ROOT, file), text)

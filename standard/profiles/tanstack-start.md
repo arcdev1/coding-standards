@@ -19,7 +19,7 @@ checks: tanstack-lint, postgres-schema, import-loops, ci-workflows, migrations, 
 <!-- /slot -->
 
 <!-- slot: 0 -->
-Use this framework primitive for each concern:
+Use this framework primitive for each concern: [check: second-library, form-submit; waiting]
 
 | Concern               | Use                                                                                                | Not                                                                     |
 | --------------------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
@@ -33,7 +33,7 @@ Use this framework primitive for each concern:
 | Dates and times       | date-fns, with `@date-fns/utc` or `@date-fns/tz` for calendar arithmetic, in `src/lib/datetime.ts` | `toLocaleDateString`, `Intl.DateTimeFormat`, arithmetic on milliseconds |
 | Counts and sizes      | `Intl.NumberFormat`, `pretty-bytes`, in `src/lib/numbers.ts`                                       | `toLocaleString`, `toFixed`, a hand-written byte formatter              |
 
-**The date and number wrappers** (`src/lib/datetime.ts`, `src/lib/numbers.ts`):
+**The date and number wrappers** (`src/lib/datetime.ts`, `src/lib/numbers.ts`): [check: date-import, display-format; waiting]
 
 - Each takes an optional locale and falls back to the app's default, never the runtime's. The
   server render and the browser then agree.
@@ -44,45 +44,45 @@ Use this framework primitive for each concern:
 
 **shadcn components:**
 
-- **Install shadcn components with the generator** (`pnpm dlx shadcn@latest add <name>`). Do not write
+- **Install shadcn components with the generator** (`pnpm dlx shadcn@latest add <name>`). [waiting] Do not write
   by hand what it generates. Take a newer version with `add --overwrite`.
-- **Never hand-edit a file in `components/ui/`.** The folder holds the generator's output and
+- **Never hand-edit a file in `components/ui/`.** [check: ui-app-code; waiting] The folder holds the generator's output and
   nothing else. Put a component the app writes (a theme toggle) elsewhere in `components/`.
-- **Change a primitive in one of three ways:** wrap it, use its variants and `className`, or
+- **Change a primitive in one of three ways:** [judgment: design] wrap it, use its variants and `className`, or
   change the tokens in the entry CSS.
-- **Commit `components.json`.** The generator requires it. It sets the `new-york` style, TSX without
+- **Commit `components.json`.** [check: components-json; judgment] The generator requires it. It sets the `new-york` style, TSX without
   RSC, `lucide` icons, CSS variables, an empty `tailwind.config` (Tailwind v4 has no JS config), and
-  every alias on the `#/` path, with `utils` as `#/lib/utils`. `standards/components-json` prints the
-  key to correct. In review, check that `tailwind.baseColor` is the base that matches the app's token
-  hue (`neutral` for achromatic), even for a hand-tuned palette.
-- **Never run a fresh `shadcn init` on an app that already has `components/ui/`.** `init`
+  every alias on the `#/` path, with `utils` as `#/lib/utils`. In review, check that
+  `tailwind.baseColor` is the base that matches the app's token hue (`neutral` for achromatic), even
+  for a hand-tuned palette.
+- **Never run a fresh `shadcn init` on an app that already has `components/ui/`.** [waiting] `init`
   regenerates the base primitives and rewrites the Tailwind entry CSS, which destroys hand-tuned
   tokens and any brand layer. Write `components.json` by hand instead, then use `add` only.
-- **Run `add` from the directory that contains `src/`:** the repo root for a flat app, the app
+- **Run `add` from the directory that contains `src/`:** [waiting] the repo root for a flat app, the app
   subfolder (e.g. `app/`) for a nested one.
-- **Use one primitive foundation per app.** The shadcn set is built on Radix (the unified
+- **Use one primitive foundation per app.** [check: foundation-import, second-library; waiting] The shadcn set is built on Radix (the unified
   `radix-ui` package) plus `cmdk`. Where `add` pulls in Base UI
   (`@base-ui/react`), as `combobox` does, compose the component from Radix and `cmdk` instead.
-- **Take `cn` from the `cn` package.** On a project that predates it, run
+- **Take `cn` from the `cn` package.** [waiting] On a project that predates it, run
   `pnpm dlx shadcn@latest migrate cn` once. `lib/utils` then re-exports the package's `cn`, and
   `add` output shares it.
 <!-- /slot -->
 
 <!-- slot: 1 -->
-- **Import through the `#/` alias.** Map `#/*` to `./src/*` in both the `package.json` `imports`
+- **Import through the `#/` alias.** [check: import-alias; waiting] Map `#/*` to `./src/*` in both the `package.json` `imports`
   field and `tsconfig.json` `paths`.
-- **Export named entry points from logic modules.** Avoid a default export except in a file where
+- **Export named entry points from logic modules.** [check: named-export; waiting] Avoid a default export except in a file where
   a framework convention requires one (some route or config files).
 <!-- /slot -->
 
 <!-- slot: 2 -->
-**Prettier** sets `{ semi: false, singleQuote: true, trailingComma: 'all' }`.
+**Prettier** sets `{ semi: false, singleQuote: true, trailingComma: 'all' }`. [check: prettier-config]
 
 **TypeScript** compiles with `strict`, `noUnusedLocals`, `noUnusedParameters`,
-`noFallthroughCasesInSwitch`, `noUncheckedSideEffectImports`, and `verbatimModuleSyntax`.
+`noFallthroughCasesInSwitch`, `noUncheckedSideEffectImports`, and `verbatimModuleSyntax`. [check: typescript-flags]
 
 **ESLint** starts from the framework's shared config (for this stack,
-`@tanstack/eslint-config`). A rule that the framework's config turns on stays on. `.standards.json`
+`@tanstack/eslint-config`). [check: framework-rule, stated-value, lint-warnings, floating-promise, misused-promise; waiting; judgment] A rule that the framework's config turns on stays on. `.standards.json`
 lists each one that the app lowers, with the reason. Four style rules are off for every app, because
 they found no fault: `import/order`, `sort-imports`, `@typescript-eslint/array-type` and
 `@typescript-eslint/require-await`. `lint` runs with `--max-warnings 0`. Handle the failure
@@ -90,48 +90,37 @@ of every promise. `void` handles nothing: write it only before a call that canno
 (or set `{ functions: false }` if you enable it), so lint allows the module order in
 [§5](#5-module-organization).
 
-The sync copies these checks into `standards/`, beside this file:
+The sync copies these checks into `standards/`, beside this file: [note]
 
-- **`tanstack-lint`** holds the lint rules this standard needs. They cover forms, the date and
-  number wrappers, page waits, sleeps in tests, database imports in steps, suppressions with no
-  reason, `TODO` comments, exports and imports, the shape of the data-access module, lists with no
-  limit, positional parameters, lost promises, clock and environment reads in services, lost error
-  causes, mocked databases, session reads, and literal colors.
-- **`postgres-schema`** is a test that reads the migrated database. It checks the rules of
-  [§7.1](#71-schema-and-data-modeling), [§7.3](#73-optimistic-locking) and
-  [§7.5](#75-round-trips-and-connections).
-- **`import-loops`** reads every import, and refuses a loop between files and an import up the layers
-  ([§4](#4-project-structure)).
-- **`ci-workflows`** reads the GitHub and Gitea workflow files
-  ([§12.1](#121-continuous-integration-and-deploys)).
+- **`tanstack-lint`** holds the lint rules this standard needs.
+- **`postgres-schema`** is a test that reads the migrated database.
+- **`import-loops`** reads every import, and refuses a loop between files and an import up the layers.
+- **`ci-workflows`** reads the GitHub and Gitea workflow files.
 - **`migrations`** compares the Drizzle migrations with their journal, their snapshots, the schema,
-  and the base branch, and refuses `drizzle-kit push` ([§7.4](#74-migrations)).
+  and the base branch, and refuses `drizzle-kit push`.
 - **`permission-census`** finds every server function, route handler, page and test endpoint, and the
-  guard each one names ([§8.1](#81-permissions-and-navigation)).
+  guard each one names.
 - **`app-config`** reads the configuration files, the package scripts, and the file names. It runs no
   config except ESLint's, which ESLint resolves. A value that only a run could tell is stated in
   `.standards.json` with its reason.
 - **`text-entries`** reads the app's own texts and the step code. Legal text is quoted in the step, no
-  text is empty, and every legal text is listed in `.standards.json`
-  ([§11.1](#111-end-to-end-coverage)).
+  text is empty, and every legal text is listed in `.standards.json`.
 - **`statement-counts`** ships a counter that a test calls, and refuses a listed request that no test
-  counts ([§7.5](#75-round-trips-and-connections)).
-- **`bdd-coverage`** refuses a page that no scenario that runs, and no step, names
-  ([§11.1](#111-end-to-end-coverage)).
+  counts.
+- **`bdd-coverage`** refuses a page that no scenario that runs, and no step, names.
 - **`host-rules`** makes a scheduled workflow ask the Git host for its branch rules, and fails when one
-  is gone ([§12.1](#121-continuous-integration-and-deploys)).
+  is gone.
 - **`client-canary`** builds the app in CI with a marker in each server variable, and looks for the
-  markers in the client files ([§6](#6-server--client-boundary)).
+  markers in the client files.
 - **`agent-files`** counts the characters of `AGENTS.md`, `CLAUDE.md` and the rules that an agent
-  loads ([§5.4](#54-agent-instructions)).
-- **`loosening`** lists what a change loosens in these guards, for the owner's approval
-  ([§12](#12-version-control-and-workflow)).
+  loads.
+- **`loosening`** lists what a change loosens in these guards, for the owner's approval.
 
-You wire in the first two. `standards:check` runs the others itself. Every app runs `import-loops`,
+You wire in the first two. `standards:check` runs the others itself. [check: standards:check] Every app runs `import-loops`,
 `agent-files` and `loosening`, and never switches one of them off. An app records its old loops, and
 how far its agent files are over the limit, in the baseline.
 
-Spread the lint rules last in the config, after the app's own blocks:
+Spread the lint rules last in the config, after the app's own blocks: [waiting]
 
 ```js
 // eslint.config.js
@@ -144,38 +133,38 @@ export default [
 ]
 ```
 
-- **`node scripts/standards-sync.mjs --init` prints what is still to wire in.**
-- **`standards:check` fails while a check is not wired in or a rule is turned off.** Each
+- **`node scripts/standards-sync.mjs --init` prints what is still to wire in.** [note]
+- **`standards:check` fails while a check is not wired in or a rule is turned off.** [check: standards:check] Each
   rule has an ID, such as `standards/form-submit`. `standards/<check>/check.json` lists the rules
   with their sections.
-- **`standards-baseline.json` is an exemption file under [§5.3](#53-comments).** It holds the
+- **`standards-baseline.json` is an exemption file under [§5.3](#53-comments).** [check: standards:check] It holds the
   violations an app had when it adopted a rule.
-- **Put an app's own bans for a file in one config block.** When two blocks set
+- **Put an app's own bans for a file in one config block.** [waiting] When two blocks set
   `no-restricted-syntax` for one file, the later block replaces the options of the earlier one. The
   same is true of `no-restricted-imports`. The shipped rules have names of their own, so an app's
   block never switches them off.
-- **In review, check that no field value is in `useState`.** `standards/form-submit` checks only the
-  submit path. A server error (a taken email) may be there until the field is next edited.
+- **Keep no field value in `useState`.** [waiting] A server error (a taken email) may be there until the
+  field is next edited.
 
 The five steps are package scripts: `check` runs `prettier --check .`, `lint` runs `eslint`,
 `typecheck` runs `tsc --noEmit`, `test` runs `vitest`, and `test:e2e` runs
-`bddgen && playwright test`.
+`bddgen && playwright test`. [check: gate-script]
 <!-- /slot -->
 
 <!-- slot: 3 -->
 **Use a dash inside a module's name, and a dot only where a tool reads it.**
 
-- **A dash (kebab-case) names a module.** The whole name is one concept: `app-error.ts`,
+- **A dash (kebab-case) names a module.** [check: file-name; waiting] The whole name is one concept: `app-error.ts`,
   `auth-client.ts`, `order-repo.ts`.
-- **A dot marks a delimiter a tool or the framework acts on:** a route segment
+- **A dot marks a delimiter a tool or the framework acts on:** [check: file-suffix; waiting] a route segment
   (`posts.$postId.tsx` → `/posts/$postId`), a generated file (`*.gen.ts`), or a suffix a tool globs
   (`.test`, `.config`, `.d`).
-- **Never mark a layer with a dot** (`*.service.ts`, `*.middleware.ts`). No tool globs those
+- **Never mark a layer with a dot** (`*.service.ts`, `*.middleware.ts`). [check: file-suffix; waiting] No tool globs those
   suffixes, and inside a file-based routes folder a dot already means a route segment.
 <!-- /slot -->
 
 <!-- slot: 4 -->
-Slices are under `src/`, one folder each. Inside a slice, the filename suffix names the layer:
+Slices are under `src/`, one folder each. [check: file-name; waiting] Inside a slice, the filename suffix names the layer:
 
 | File                    | Layer                                                                                            |
 | ----------------------- | ------------------------------------------------------------------------------------------------ |
@@ -185,29 +174,28 @@ Slices are under `src/`, one folder each. Inside a slice, the filename suffix na
 | `<slice>-fns.ts`        | The transport edge: server functions over the service ([§6](#6-server--client-boundary))         |
 | `<slice>-queries.ts`    | TanStack Query options over the server functions ([§0](#0-first-principle-idiomatic-stack-first)) |
 
-- **Call `createServerFn` only in a `-fns.ts` file.** Every server function is then in a file that names
+- **Call `createServerFn` only in a `-fns.ts` file.** [check: server-fn-file] Every server function is then in a file that names
   the layer.
-- **Put no `index.ts` in a slice folder.** Import the specific module instead. A barrel (an `index.ts`
+- **Put no `index.ts` in a slice folder.** [check: slice-barrel; waiting] Import the specific module instead. A barrel (an `index.ts`
   that re-exports the slice's modules) pulls its server-only ones into any client importer
   ([§6](#6-server--client-boundary)).
-- **Give each aggregate one client-safe module, the `-validators.ts`.** It is what the browser may
+- **Give each aggregate one client-safe module, the `-validators.ts`.** [waiting] It is what the browser may
   import from the slice. List the client-safe modules in a manifest the boundary test reads, so
   the test enforces the split.
 
-**No file imports itself back, directly or through other files.** In this stack the rule against
+**No file imports itself back, directly or through other files.** [check: import-loop] In this stack the rule against
 loops covers files as well as slices, inside one folder and across folders.
-`standards/import-loop` checks it.
 
-- **What counts:** `import`, `import type`, `import()`, and `export … from`, in tests and scripts
+- **What counts:** [note] `import`, `import type`, `import()`, and `export … from`, in tests and scripts
   too. A type-only import in a generated `*.gen.ts` file does not count, because the router's tree
   names the router's type and nobody edits that file.
-- **An old loop stays in `standards-baseline.json`, import by import.** A file outside the loop may
+- **An old loop stays in `standards-baseline.json`, import by import.** [check: import-loop] A file outside the loop may
   still import a file in it. After you rename a file in an old loop, change its name in the baseline
   by hand.
 - **The check follows `import.meta.glob` and an `import()` with a built path,** or refuses one that it
-  cannot follow. It also refuses an import that points up the layers.
+  cannot follow. [check: import-loops]
 
-Cross-cutting code has these fixed homes:
+Cross-cutting code has these fixed homes: [check: shared-home-import, test-support-import, ui-app-code; waiting]
 
 | Folder            | Holds                                                                                                                        |
 | ----------------- | ---------------------------------------------------------------------------------------------------------------------------- |
@@ -221,22 +209,22 @@ Cross-cutting code has these fixed homes:
 <!-- /slot -->
 
 <!-- slot: 5 -->
-TypeScript hoists `function` declarations, so they may be defined in any order.
+TypeScript hoists `function` declarations, so they may be defined in any order. [note]
 
 - **Write a helper that sits below its first caller as a `function` declaration**, never as a
-  `const` arrow.
+  `const` arrow. [waiting]
 - **Read a `const` table from inside a function body**, or place it above any top-level code that
-  reads it. Reading a `const` before its definition runs throws (the temporal dead zone).
+  reads it. [waiting] Reading a `const` before its definition runs throws (the temporal dead zone).
 <!-- /slot -->
 
 <!-- slot: 5.1 -->
 The named-argument form is **a single options object**: `reconcile({ order, dryRun: true
-})`, never `reconcile(order, true, false)`.
+})`, never `reconcile(order, true, false)`. [check: positional-parameters; waiting]
 
-The framework owns these signatures on this stack:
+The framework owns these signatures on this stack: [note]
 
 - **TanStack server functions** take input through `.validator(schema)`, and hand the handler the
-  framework's `{ data, context }` object. Use it as given, and translate it to your service's
+  framework's `{ data, context }` object. [judgment] Use it as given, and translate it to your service's
   shape inside the body.
 
   ```ts
@@ -247,11 +235,11 @@ The framework owns these signatures on this stack:
     )
   ```
 - **React components take props; a hook keeps its ordered arguments**
-  (`useThing(id, options)`).
+  (`useThing(id, options)`). [note]
 <!-- /slot -->
 
 <!-- slot: 5.2 -->
-The `Result` follows the shape of Zod's `safeParse`. Define the type once, client-safe, in
+The `Result` follows the shape of Zod's `safeParse`. [waiting] Define the type once, client-safe, in
 `src/lib/result.ts`:
 
 ```ts
@@ -260,7 +248,7 @@ export type Result<T, E extends { code: string }> =
   | { ok: false; error: E }
 ```
 
-Declare the return type and return plain literals. The compiler checks each literal against the
+Declare the return type and return plain literals. [check: foundation-import; waiting] The compiler checks each literal against the
 declared type, so no `ok()` or `err()` constructors are needed. Add no Result library (neverthrow,
 Effect).
 
@@ -278,36 +266,36 @@ if (!match.ok) {
 }
 ```
 
-Follow the core's rules on when to throw. TanStack Query caches `{ ok: false }` as a success, and
+Follow the core's rules on when to throw. [judgment] TanStack Query caches `{ ok: false }` as a success, and
 the router's `errorComponent` never sees it. Drizzle rolls back only when the `inTransaction`
 callback throws.
 <!-- /slot -->
 
 <!-- slot: 6 -->
-The build strips only **server-function handler bodies** from the client bundle. It does **not**
+The build strips only **server-function handler bodies** from the client bundle. [note] It does **not**
 strip a top-level singleton like `export const auth = betterAuth(…)`. If any client component
 imports anything from that file, the whole module ships to the browser, database credentials and
 auth secrets included.
 
-- **Keep server and browser code in separate files.** Put the server auth instance in one file and
+- **Keep server and browser code in separate files.** [check: client-canary, server-only-marker; judgment] Put the server auth instance in one file and
   the browser auth client in another. Keep a store that runs on both sides separate from the
   server functions that read cookies.
-- **Add no barrel.** One that re-exports both sides brings the leak back.
-- **Mark the leaf modules that hold secrets with Start's `server-only` marker.** A leaf module is the
+- **Add no barrel.** [check: slice-barrel; waiting] One that re-exports both sides brings the leak back.
+- **Mark the leaf modules that hold secrets with Start's `server-only` marker.** [check: server-only-marker; waiting] A leaf module is the
   one that creates the client or instance other modules import. Give the database client
   and the auth instance a first-line side-effect import of
   `@tanstack/react-start/server-only`. Start's import protection then fails `vite build` when a
   client file reaches the module, and prints the import chain. In dev it only warns, so the build
   is the step that catches a leak.
 - **Build in CI through `standards/client-canary/build.mjs`**, which fails when a server value is in a
-  client file. Never deploy that build.
-- **Do not use `*.server.*` file names**, which break the [§4](#4-project-structure) names.
-- **Do not use a guard on `import.meta.env.SSR`.** The client build passes with that guard in place
+  client file. [check: client-canary; waiting] Never deploy that build.
+- **Do not use `*.server.*` file names**, which break the [§4](#4-project-structure) names. [check: file-suffix; waiting]
+- **Do not use a guard on `import.meta.env.SSR`.** [check: server-only-marker; waiting] The client build passes with that guard in place
   and ships the secrets.
 <!-- /slot -->
 
 <!-- slot: 7.1 -->
-In Drizzle:
+In Drizzle: [check: schema-state-values, schema-position, schema-nulls-distinct, schema-event-time; waiting]
 
 - A status is a `pgEnum`.
 - The ordinal is `position: smallint('position').notNull()` plus `unique(parentId, position)`.
@@ -320,11 +308,13 @@ check('order_refunded_at_ck', sql`${t.refundedAt} IS NULL OR ${t.status} = 'refu
 <!-- /slot -->
 
 <!-- slot: 7.2 -->
-- **Get the connection from one of two shared helpers.** Use `conn(context)`, which returns
+- **Get the connection from one of two shared helpers.** [waiting] Use `conn(context)`, which returns
   `context?.tx ?? db`, for reads and single writes. Use `inTransaction(context, work)` for
   writers.
-- **Look up by id with `findMany`, not `findFirst`.**
-- **Recognize a duplicate value by PostgreSQL's code `23505`.** Drizzle wraps the driver's error, so
+- **Look up by id with `findMany`, not `findFirst`.** [check: repo-find-first]
+- **Give `sql.raw()` only text written in the code.** [check: sql-raw; waiting] Pass a value as a parameter, and a
+  name through `sql.identifier()`.
+- **Recognize a duplicate value by PostgreSQL's code `23505`.** [waiting] Drizzle wraps the driver's error, so
   read the code and the `constraint` name from the error's `cause`.
 
 ```ts
@@ -347,34 +337,33 @@ export function insertOrder(opts: {
 <!-- /slot -->
 
 <!-- slot: 7.3 -->
-In Drizzle, the lock column is `version: integer('version').default(0).notNull()`. The
+In Drizzle, the lock column is `version: integer('version').default(0).notNull()`. [check: schema-version, version-increment; waiting] The
 compare-and-swap is in [`CODING_STANDARDS.drizzle.md`](CODING_STANDARDS.drizzle.md) §3. No row back
 is `CONFLICT` or `NOT_FOUND`.
 <!-- /slot -->
 
 <!-- slot: 7.4 -->
-The schema is in `src/db/`, and Drizzle Kit is the migration tool.
+The schema is in `src/db/`, and Drizzle Kit is the migration tool. [check: migration-drift; waiting]
 
-- **`db:generate`** writes the timestamped migration together with its snapshot and journal entry.
-  Commit all three. `standards/migration-*` checks that they agree with each other and with the
-  schema.
-- **Never edit or remove a migration that has reached the trunk.** A database that ran it never runs
-  it again. `standards/migration-changed` compares it with the trunk.
-- **`db:migrate`** applies the pending files.
+- **`db:generate`** writes the timestamped migration together with its snapshot and journal entry. [check: migration-drift, migration-snapshot, migration-journal]
+  Commit all three.
+- **Never edit or remove a migration that has reached the trunk.** [check: migration-changed] A database that ran it never runs
+  it again.
+- **`db:migrate`** applies the pending files. [note]
 - **For SQL the schema DSL can't express**, generate an empty, tracked migration with
-  `pnpm db:generate --custom`.
+  `pnpm db:generate --custom`. [check: migration-journal, migration-snapshot]
 - **Use the package scripts** (`db:generate`, `db:migrate`, `db:studio`, …), never the bare CLI,
-  `pnpm exec`, or `pnpm dlx`. No script runs `drizzle-kit push`: `db:migrate` builds a test database,
+  `pnpm exec`, or `pnpm dlx`. [check: migration-push; waiting] No script runs `drizzle-kit push`: `db:migrate` builds a test database,
   so the tests run the migrations.
 <!-- /slot -->
 
 <!-- slot: 7.5 -->
-The mechanics are in two references. [`CODING_STANDARDS.drizzle.md`](CODING_STANDARDS.drizzle.md)
+The mechanics are in two references. [note] [`CODING_STANDARDS.drizzle.md`](CODING_STANDARDS.drizzle.md)
 covers the pool module, queries, transactions, and the statement-counting test.
 [`CODING_STANDARDS.postgres.md`](CODING_STANDARDS.postgres.md) covers the connection budget and the
 pooler.
 
-- **Make at most one server call in a layout's `beforeLoad`.** The router runs each matched
+- **Make at most one server call in a layout's `beforeLoad`.** [waiting] The router runs each matched
   `beforeLoad` in turn, parent first, on every navigation, then runs every `loader` in parallel.
   - The one call is a guard function. It returns every fact the guard needs: session, second factor,
     account state, terms owed, role.
@@ -385,29 +374,28 @@ pooler.
   - Pass the answer down through route context, so no component calls `authClient.useSession()`.
   - Do not re-check on the client a fact every server function checks. The call fails and the auth
     interrupt redirects.
-- **Prefetch in a route's loader everything its component reads.** Use `Promise.all` over
+- **Prefetch in a route's loader everything its component reads.** [check: ensure-query-data; waiting] Use `Promise.all` over
   `queryClient.query` with `staleTime: 'static'`, and read with `useSuspenseQuery`. Move a query
   that needs another's result into the server function that produces the first.
-- **Each server function call is one HTTP request.** When several reads each repeat the same
+- **Each server function call is one HTTP request.** [judgment: design] When several reads each repeat the same
   per-call overhead (a tenant-check transaction, a rate-limit spend, an audit row), merge them into one
   server function that returns the screen's data together and pays the overhead once.
-- **The after-response register is `afterResponse(work, { onFailure })`** (in `src/lib/`).
+- **The after-response register is `afterResponse(work, { onFailure })`** (in `src/lib/`). [waiting]
   - `onFailure` is required. The failure is also logged with the request's id.
   - A test drains the register ([§11](#11-testing)).
   - The register runs in the server process, so a deploy or a scale-in loses its work. Send what
     must not be lost through an outbox row.
-- **Log each request's shape in global middleware**, in `src/start.ts`:
+- **Log each request's shape in global middleware**, in `src/start.ts`: [waiting]
   - a request middleware records each request's duration
   - a function middleware names the server function
   - the Drizzle logger counts statements into an `AsyncLocalStorage` store the middleware opens
 <!-- /slot -->
 
 <!-- slot: 8 -->
-`standards/service-clock` and `standards/service-random` fail a direct read of the clock or of
-`Math.random()` in service code. The clock module is `src/context/clock.ts`, or the one the
-`clockModules` setting names.
+Service code never reads the clock or `Math.random()` directly. [check: service-clock, service-random] The
+clock module is `src/context/clock.ts`, or the one the `clockModules` setting names.
 
-The shared schema is Zod, with **no `.transform()`**. The one schema then works in both the
+The shared schema is Zod, with **no `.transform()`**. [check: validator-transform; waiting] The one schema then works in both the
 server-function validator and the form's `validators`:
 
 ```ts
@@ -422,7 +410,7 @@ const email = z
 <!-- /slot -->
 
 <!-- slot: 8.1 -->
-The permission matrix is `src/authorization/permissions.ts`. Build it with Better Auth's
+The permission matrix is `src/authorization/permissions.ts`. [waiting] Build it with Better Auth's
 `createAccessControl` (`better-auth/plugins/access`), whether or not its `admin` or `organization`
 plugin is loaded. Both plugins check permissions with that code. The module imports nothing secret,
 so the middleware, the services, the route guards, and the navigation all import it.
@@ -447,12 +435,12 @@ export function roleAuthorizes(role: string | null, request: Permissions): boole
 ```
 
 - **`requirePermission(request)` makes a function middleware**
-  (`createMiddleware({ type: 'function' })`). The middleware runs the session middleware, reads the
+  (`createMiddleware({ type: 'function' })`). [check: edge-guard, edge-permission; waiting] The middleware runs the session middleware, reads the
   caller's role, and throws `AppError('FORBIDDEN')` unless `roleAuthorizes` grants the request. A
   server function lists it alone: `.middleware([requirePermission({ order: ['refund'] })])`.
-- **`permission-census` checks every edge, page and test endpoint.** It proves that a guard is there.
+- **`permission-census` checks every edge, page and test endpoint.** [check: permission-census; waiting] It proves that a guard is there.
   The guard's own test proves that it refuses.
-- **Write the navigation as data.** One module lists the entries (label, route, icon, and
+- **Write the navigation as data.** [waiting] One module lists the entries (label, route, icon, and
   `requires`, the permission its page needs). `navFor(role)` keeps the entries `roleAuthorizes`
   grants.
   - The signed-in layout's guard returns the viewer's role in route context
@@ -461,7 +449,7 @@ export function roleAuthorizes(role: string | null, request: Permissions): boole
 <!-- /slot -->
 
 <!-- slot: 8.2 -->
-Take a stored status's type from the `pgEnum`. Write its legal moves as one table that the
+Take a stored status's type from the `pgEnum`. [waiting] Write its legal moves as one table that the
 transition function reads:
 
 ```ts
@@ -483,9 +471,9 @@ export function nextStatus(opts: { from: OrderStatus; event: OrderEvent }): Orde
 ```
 
 The service reads the order, calls `nextStatus`, and passes both `from` and `to` to the writer in
-the data-access module. The writer matches `from` in its `WHERE`.
+the data-access module. [waiting] The writer matches `from` in its `WHERE`.
 
-Write state in a component as a discriminated union. Hold it in `useReducer` when its moves need
+Write state in a component as a discriminated union. [judgment: design] Hold it in `useReducer` when its moves need
 guarding:
 
 ```ts
@@ -501,69 +489,71 @@ type Upload =
 ```
 
 - **End a `switch` on `status` in a `never` check**, or have lint run
-  `@typescript-eslint/switch-exhaustiveness-check`. An unhandled state then fails the gate.
-- **Most screens need no union.** Query's `status`, the form's `state`, and the router's pending and
+  `@typescript-eslint/switch-exhaustiveness-check`. [waiting] An unhandled state then fails the gate.
+- **Most screens need no union.** [judgment: design] Query's `status`, the form's `state`, and the router's pending and
   error components already hold loading, failure, and submission.
-- **Propose XState as the library**, for the cases the core rule names.
+- **Propose XState as the library**, for the cases the core rule names. [judgment: design]
 <!-- /slot -->
 
 <!-- slot: 9 -->
-The app error is `AppError`, in `src/error/app-error.ts`. It is a subclass of `Error` with a
+The app error is `AppError`, in `src/error/app-error.ts`. [check: error-codes, error-cause; waiting] It is a subclass of `Error` with a
 `readonly code: ErrorCode`, the union of the codes above. Throw
 `new AppError(code, message?, { cause })`. The message defaults to the code.
 
-- **Use request middleware for concerns that cover all requests:** CSRF, request logging, tracing.
+- **Use request middleware for concerns that cover all requests:** [check: csrf; waiting] CSRF, request logging, tracing.
   It runs on every server request (routes, SSR, server functions).
-- **Use function middleware when you must catch or shape what a server function does.** It wraps
+- **Use function middleware when you must catch or shape what a server function does.** [judgment: design] It wraps
   only server-function handlers. Mapping a thrown `AppError` to a status is function middleware: the
   framework catches and serializes a server-function throw before request middleware sees it.
-- **Put the error-mapping middleware first in the function chain.** Order is outer-to-inner, so it
+- **Put the error-mapping middleware first in the function chain.** [waiting] Order is outer-to-inner, so it
   then wraps everything after it.
-- **Add CSRF protection back in your own `src/start.ts`.** Having that file turns off the protection
+- **Add CSRF protection back in your own `src/start.ts`.** [check: csrf; waiting] Having that file turns off the protection
   the framework installs. Use `createCsrfMiddleware`, scoped to server-function calls. Page
   navigations and OAuth callbacks (legitimately cross-site) are then left alone.
-- **Set an app-wide `errorComponent` and `notFoundComponent` on the root route.** Any route may
+- **Set an app-wide `errorComponent` and `notFoundComponent` on the root route.** [check: root-boundary] Any route may
   override either for a local boundary.
 <!-- /slot -->
 
 <!-- slot: 10 -->
 ### List reordering
 
-- **Array order is the source of truth.** Form state holds the array with no `position` on its items.
+- **Array order is the source of truth.** [waiting] Form state holds the array with no `position` on its items.
   Derive `position` from the index at write time, and read it back with `orderBy(position)`. A
   reorder then needs no wire change.
-- **Move elements with the form's `moveValue(from, to)`.** One move then updates the order shown and
+- **Move elements with the form's `moveValue(from, to)`.** [waiting] One move then updates the order shown and
   the order submitted.
 - **Use a maintained, accessible sortable library** (`@dnd-kit/core` + `@dnd-kit/sortable` on this
-  stack). Do not write your own drag state.
-- **Give each sortable group its own drag context**, so a drag only reorders within one group.
+  stack). [waiting] Do not write your own drag state.
+- **Give each sortable group its own drag context**, so a drag only reorders within one group. [judgment: design]
 <!-- /slot -->
 
 <!-- slot: 10.1 -->
-- **Tokens are shadcn's semantic variables.** The entry CSS defines each value once per theme, on
+- **Tokens are shadcn's semantic variables.** [check: color-literal; waiting] The entry CSS defines each value once per theme, on
   `:root` and on `.dark`, under shadcn's names. An `@theme inline` block maps each to a
   Tailwind token (`--color-primary: var(--primary)`), so components write `bg-primary`. A token the
   app adds (`--success`) gets the same three lines. A token that no component uses as a utility class
   needs no mapping.
-- **Never use these in a component:** an arbitrary value (`bg-[#1f6feb]`), a palette step
+- **Never use these in a component:** [check: color-literal; waiting] an arbitrary value (`bg-[#1f6feb]`), a palette step
   (`text-stone-500`), or an inline `style` color.
-- **Derive a presentational value that can be derived** (a stable accent from a hash of a name). Do
+- **Derive a presentational value that can be derived** (a stable accent from a hash of a name). [judgment: design] Do
   not store it.
-- **Resolve the theme on the server, from a cookie.** There is then no flash on load.
+- **Resolve the theme on the server, from a cookie.** [waiting] There is then no flash on load.
   - Read the light/dark/system choice from a first-party cookie plus the client's color-scheme hint.
   - Render the resolved theme on the server.
   - Add a pre-paint script as the fallback for `system`.
-- **Make `/design-system` a file route.** It renders the real components from `components/ui/` and
+- **Make `/design-system` a file route.** [check: design-system-page; waiting] It renders the real components from `components/ui/` and
   reads token values from the CSS variables at run time, so the page always matches the code.
   - Its `beforeLoad` reads the server-only flag through a server function, and throws `notFound()`
     when the flag is absent. Production then renders the root `notFoundComponent` with a 404 status.
   - A Vitest test requests the route from a server started without the flag and asserts the 404.
-- **Check the four views with Playwright**: viewports of 1440×900 and 390×844, each with
+- **Check the four views with Playwright**: [waiting; judgment: people] viewports of 1440×900 and 390×844, each with
   `colorScheme: 'light'` and `'dark'`.
-- **Lint the design file** with `pnpx @google/design.md lint DESIGN.md`.
+- **Lint the design file** with `pnpx @google/design.md lint DESIGN.md`. [waiting]
 <!-- /slot -->
 
 <!-- slot: 10.2 -->
+These files hold the checks: [check: accessibility-check; waiting]
+
 | File                                | Holds                                                                     |
 | ----------------------------------- | ------------------------------------------------------------------------- |
 | `src/lib/contrast.ts`               | Color parsing (hex, `oklch`), compositing a translucent color, WCAG ratio |
@@ -572,40 +562,40 @@ The app error is `AppError`, in `src/error/app-error.ts`. It is a subclass of `E
 | `a11y-exemptions.json`              | `tokens` and `pages`, each entry with a `reason`                          |
 
 The mechanics of both checks are in
-[`CODING_STANDARDS.tanstack-testing.md`](CODING_STANDARDS.tanstack-testing.md).
+[`CODING_STANDARDS.tanstack-testing.md`](CODING_STANDARDS.tanstack-testing.md). [note]
 <!-- /slot -->
 
 <!-- slot: 11 -->
-- **Set the worker cap** as Vitest's `maxWorkers` and Playwright's `workers`. How the worker
+- **Set the worker cap** as Vitest's `maxWorkers` and Playwright's `workers`. [check: vitest-config, playwright-config] How the worker
   databases are migrated once:
   [`CODING_STANDARDS.tanstack-testing.md`](CODING_STANDARDS.tanstack-testing.md).
-- **The default test environment is `node`.** A test file that needs a DOM declares
+- **The default test environment is `node`.** [check: vitest-config] A test file that needs a DOM declares
   `// @vitest-environment jsdom` on its first line. One that lacks the line fails on its first run.
-- **Pin the transports in the setup file after it loads the environment.** The file calls the env
+- **Pin the transports in the setup file after it loads the environment.** [waiting] The file calls the env
   loader, then replaces the mail module's transport with the recording one. A `SMTP_HOST` in
   `.env.local` then never reaches a test.
 - **Pin each app server's mail the same way in the Playwright config**, in the `webServer.env` it
-  passes. That overrides what `.env.local` put in the runner's environment.
+  passes. [waiting] That overrides what `.env.local` put in the runner's environment.
 <!-- /slot -->
 
 <!-- slot: 11.1 -->
-playwright-bdd compiles the feature files into Playwright specs with `bddgen`.
+playwright-bdd compiles the feature files into Playwright specs with `bddgen`. [note]
 
-**Every page has a scenario that runs.** The check `bdd-coverage` finds a page by its address or by the
-tag `@route:/clips/$id`.
+**Every page has a scenario that runs.** [check: bdd-coverage] The check finds a page by its address or by the tag
+`@route:/clips/$id`.
 
-- **Exclude `@pending` at generation** (`tags: 'not @pending'`), and keep the default `missingSteps`.
-- **Give each Playwright worker its own database and app server.** One shared server with
+- **Exclude `@pending` at generation** (`tags: 'not @pending'`), and keep the default `missingSteps`. [check: bdd-config]
+- **Give each Playwright worker its own database and app server.** [waiting] One shared server with
   `workers: 1` is acceptable only while the full suite takes under five minutes. The mechanics are
   in [`CODING_STANDARDS.tanstack-testing.md`](CODING_STANDARDS.tanstack-testing.md).
-- **Run against a build by default and in CI.** `vite dev` compiles each page on first request, which
+- **Run against a build by default and in CI.** [check: built-server] `vite dev` compiles each page on first request, which
   slows the suite on every page. A variable may switch one local run to the dev server.
 - **Set `reducedMotion: 'reduce'` in the Playwright `use` block**, under `contextOptions`, or directly
-  in a Playwright version that has the option.
-- **Create a seeded session with the auth library's own sign-in.** Call it from a test-only route
+  in a Playwright version that has the option. [check: playwright-config]
+- **Create a seeded session with the auth library's own sign-in.** [check: test-endpoint; waiting] Call it from a test-only route
   under `/api/test/`, which returns the cookies the pages would set. A route there is behind the
   guard that `testGuards` in `.standards.json` names.
-- **Start waiting for the response before the action:**
+- **Start waiting for the response before the action:** [waiting]
 
   ```ts
   const saved = page.waitForResponse(
@@ -616,8 +606,10 @@ tag `@route:/clips/$id`.
   ```
 
   Or assert on what the page shows, which Playwright's `expect` retries.
-- **Put no logic in the route files under `src/routes/api/test/`.** They only call into `src/test-support/`
+- **Put no logic in the route files under `src/routes/api/test/`.** [waiting] They only call into `src/test-support/`
   ([§4](#4-project-structure)).
+
+The suite's files have these fixed homes: [waiting]
 
 | Path                            | Holds                                                  |
 | ------------------------------- | ------------------------------------------------------ |
@@ -634,27 +626,25 @@ tag `@route:/clips/$id`.
 <!-- /slot -->
 
 <!-- slot: 12 -->
-- **The package manager is pnpm** (`pnpx`, not `npx`). Never mix in npm or yarn.
+- **The package manager is pnpm** (`pnpx`, not `npx`). [check: package-manager; waiting] Never mix in npm or yarn.
 <!-- /slot -->
 
 <!-- slot: 12.1 -->
-- **`ci-workflows` checks what a workflow file can prove:** pinned actions and runners, tool versions
-  read from files, the token's access, secrets, path filters, the cancelled run, a time limit on every
-  job, the gate steps, the secret scan, the smoke check, the ready mark, and images. In review, look
-  at what it cannot read: a script the workflow calls, and the pipeline file of any other CI service.
-- **Run CI's database as a PostgreSQL service container** at production's major version. Name it
+- **In review, look at what `ci-workflows` cannot read:** [judgment] a script the workflow calls, and the
+  pipeline file of any other CI service.
+- **Run CI's database as a PostgreSQL service container** at production's major version. [check: ci-image-version; waiting] Name it
   inside the test-database family, so the guard in [§11](#11-testing) accepts it.
   - CI migrates it with `db:migrate` before `test` and `test:e2e`.
   - Each `test:e2e` shard gets a container of its own.
-- **Keep tool versions in the repository:** Node in `.nvmrc`, and pnpm in `package.json`'s
+- **Keep tool versions in the repository:** [check: ci-tool-version, tool-versions] Node in `.nvmrc`, and pnpm in `package.json`'s
   `packageManager`. CI reads both files and repeats neither version.
-- **Test the production build when the suite needs nothing that build omits.** A suite that needs
+- **Test the production build when the suite needs nothing that build omits.** [waiting] A suite that needs
   test-only code (fault injection, a demo mode, a stub scanner) uses a test build. The test build can
   never ship as the production image, because it:
   - writes to its own output directory
   - is listed in `.dockerignore`
   - fails the deploy's health check
-- **Start with two Playwright workers per CI runner** on a two-core runner. Billed minutes are
+- **Start with two Playwright workers per CI runner** on a two-core runner. [judgment: outside] Billed minutes are
   wall-clock minutes per runner, so a second worker cuts the bill only if the runner keeps up. Confirm
   it on the first runs.
 <!-- /slot -->

@@ -76,6 +76,32 @@ export function makeSource() {
   return dir
 }
 
+/**
+ * A checkout of what scripts/build.mjs reads, and `build(...args)`, which runs it there:
+ * { code, out }. It is no pull request, also when these tests run in one, unless `env`
+ * says so.
+ */
+export function makeBuild() {
+  const dir = tempDir('build')
+  for (const path of ['standard', 'checks', 'scripts'])
+    cpSync(join(ROOT, path), join(dir, path), { recursive: true })
+  git(dir, ['init', '-q'])
+  commitAll(dir)
+  symlinkSync(join(ROOT, 'node_modules'), join(dir, 'node_modules'))
+  const build = (args = [], env = {}) => {
+    const { status, stdout, stderr } = spawnSync(
+      process.execPath,
+      [join(dir, 'scripts/build.mjs'), ...args],
+      {
+        encoding: 'utf8',
+        env: { ...process.env, GITHUB_BASE_REF: '', ...env },
+      },
+    )
+    return { code: status, out: stdout + stderr }
+  }
+  return { dir, build }
+}
+
 /** The checks a profile names, from its front matter. */
 export function profileChecks(profile) {
   const file = join(ROOT, 'standard/profiles', `${profile}.md`)

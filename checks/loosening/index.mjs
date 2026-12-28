@@ -3,23 +3,40 @@
 // asks for the owner's yes.
 import { APPROVAL_FILE, compare } from './compare.mjs'
 import {
+  ask,
+  baseOf,
   changesBetween,
-  git,
+  shortName,
+  tipOf,
   treeOf,
   tryGit,
   withWorkingTree,
 } from './tree.mjs'
 
-export async function run({ app, parseProfile, print = console.log }) {
-  const root = tryGit(app, ['rev-parse', '--show-toplevel'])
-  if (root === null)
+function rootOf(app) {
+  try {
+    return ask(app, ['rev-parse', '--show-toplevel'])
+  } catch (cause) {
     throw new Error(
       `git gives no answer in ${app}, so nobody can say what this change loosens`,
+      { cause },
     )
-  const head = tryGit(root, ['symbolic-ref', '-q', 'refs/remotes/origin/HEAD'])
-  const trunk = head?.replace('refs/remotes/', '') ?? 'origin/main'
-  const base = tryGit(root, ['merge-base', trunk, 'HEAD'])
-  if (!base) {
+  }
+}
+
+export async function run({ app, parseProfile, print = console.log }) {
+  const root = rootOf(app)
+  // The name in full: a tag may be called origin/main, and git takes the tag first.
+  const ref =
+    tryGit(root, ['symbolic-ref', '-q', 'refs/remotes/origin/HEAD']) ??
+    'refs/remotes/origin/main'
+  const trunk = shortName(ref)
+  // Only a branch that is not here, or shares no commit with this one, is nothing to compare
+  // with. A git that fails here stops the check.
+  const head = tipOf(root, 'HEAD')
+  const merging = tipOf(root, 'MERGE_HEAD')
+  const base = head && baseOf({ dir: root, ref, commit: head, merging })
+  if (base === null) {
     print(
       `loosening: compared nothing, because ${trunk} or its history is not here. Fetch it (in CI: fetch-depth: 0) to see what this change loosens.`,
     )
@@ -34,10 +51,9 @@ export async function run({ app, parseProfile, print = console.log }) {
       parseProfile,
     })
     if (blocked.length > 0) {
-      const hasJob = treeOf({
-        dir: root,
-        commit: git(root, ['rev-parse', trunk]).trim(),
-      }).files.some((file) => APPROVAL_FILE.test(file))
+      const hasJob = treeOf({ dir: root, commit: ref }).files.some((file) =>
+        APPROVAL_FILE.test(file),
+      )
       print(
         `loosening: compared with ${trunk}, this change loosens the coding standard's guards. Only the owner approves that.`,
       )

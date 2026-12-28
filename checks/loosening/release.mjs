@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import * as runner from '../../scripts/standards-sync.mjs'
-import { git, treeOf, tryGit } from './tree.mjs'
+import { commitOf, git, treeOf, tryGit } from './tree.mjs'
 
 const STANDARD = 'https://github.com/arcdev1/coding-standards.git'
 const DEFAULT_PROFILES = ['tanstack-start']
@@ -28,18 +28,14 @@ export function readRelease({ dir, main, version, sha }) {
   })
   if (!/^\d+\.\d+\.\d+$/.test(version) || !/^[0-9a-f]{40}$/.test(sha))
     return problem('that is no version and commit')
-  const tag = tryGit(dir, [
-    'rev-parse',
-    '-q',
-    '--verify',
-    `v${version}^{commit}`,
-  ])
+  const tag = commitOf(dir, `v${version}`)
   if (!tag) return problem(`the standard has no tag v${version}`)
   const holds = (older, newer) =>
-    tryGit(dir, ['merge-base', '--is-ancestor', older, newer]) !== null
+    tryGit(dir, ['merge-base', older, newer]) === older
   if (!holds(tag, main))
     return problem(`the tag v${version} is not on the standard's main`)
-  if (!holds(sha, tag)) return problem('that commit is not in the release')
+  if (commitOf(dir, sha) === null || !holds(sha, tag))
+    return problem('that commit is not in the release')
   const { read } = treeOf({ dir, commit: tag })
   if (read('VERSION')?.trim() !== version)
     return problem(
@@ -158,7 +154,7 @@ export async function withStandard(use, url = STANDARD) {
     return await use(({ version, sha }) => {
       if (!cloned) git(temp, ['clone', '-q', '--bare', url, dir])
       cloned = true
-      return readRelease({ dir, main: 'main', version, sha })
+      return readRelease({ dir, main: 'refs/heads/main', version, sha })
     })
   } finally {
     rmSync(temp, { recursive: true, force: true })

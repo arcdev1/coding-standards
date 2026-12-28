@@ -13,6 +13,28 @@ app records what it already has with `--baseline`, so none of its existing code 
 code is held to the check. `standards:check` still fails between the sync and that first
 `--baseline`, so both go in one pull request.
 
+## 6.4.2 — 2026-12-28
+
+`loosening` no longer says that there is nothing to approve when it compared the wrong commits or could not
+look. This closes two ways past the approval job.
+
+**What an app does:** sync, and merge it soon. The approval job runs from the default branch, so it is
+closed from that merge on. No rule changes, and no code of the app has to change.
+
+**A new stop:** when a branch and the default branch last met in more than one commit, the job and
+`standards:check` stop, because no single commit shows all that the merge brings in. Merge the default
+branch into your branch, and push. An approval from before that merge may have to be given again.
+
+Fixed:
+
+- The job and `standards:check` compare with the default branch itself, and with nothing else that has its
+  name.
+- They no longer pick one of several commits to compare with.
+- `standards:check` lists an edit of the same length that was made in the same second as the last commit.
+- `standards:check` stops with an error when git fails, is killed or prints nothing, or when the main branch
+  is damaged. Before, it could pass. It still says "compared nothing" when the main branch is not here or
+  shares no commit with this one.
+
 ## 6.4.1 — 2026-12-28
 
 Two rules are deleted, with the owner's yes (core §5.4). A tool could decide each of them, and neither is

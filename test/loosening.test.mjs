@@ -22,10 +22,14 @@ import { readRelease } from '../checks/loosening/release.mjs'
 import { changesBetween, treeOf } from '../checks/loosening/tree.mjs'
 import { parseProfile } from '../scripts/standards-sync.mjs'
 import {
+  brokenGit,
   commitAll,
   describe,
+  FAULTS,
   HEADER_EDITS,
   makeSource,
+  meetTwice,
+  mergeIn,
   profileChecks,
   ROOT,
   runner,
@@ -2812,8 +2816,19 @@ describe('the approval', () => {
 
 describe('the job from end to end', () => {
   // A host with one pull request. The job gets its files by git and the rest by its API.
-  const host = async ({ before = {}, after, author = 7, reviews = [] }) => {
+  // `path` is a folder with programs that the job finds first.
+  const host = async ({
+    before = {},
+    after,
+    author = 7,
+    reviews = [],
+    path,
+    tag,
+    arrange,
+  }) => {
     const origin = repository({ before, after })
+    // It may give the commit that the reviews are for.
+    const seen = arrange?.(origin)
     const head = git(origin, 'rev-parse', 'change')
     git(origin, 'update-ref', 'refs/pull/5/head', head)
     git(origin, 'checkout', '-q', 'main')
@@ -2827,6 +2842,11 @@ describe('the job from end to end', () => {
       origin,
       clone,
     ])
+    if (tag) {
+      git(origin, 'tag', tag, head)
+      // The checkout of the workflow takes each tag along.
+      git(clone, 'fetch', '-q', '--tags', 'origin')
+    }
     const pull = {
       number: 5,
       head: { sha: head },
@@ -2842,7 +2862,9 @@ describe('the job from end to end', () => {
       asked.push(`${request.method} ${url.pathname}`)
       const page = Number(url.searchParams.get('page') ?? 1)
       const answer = url.pathname.endsWith('/reviews')
-        ? reviews.map((r) => ({ ...r, commit_id: head })).slice(page - 1, page)
+        ? reviews
+            .map((r) => ({ ...r, commit_id: seen ?? head }))
+            .slice(page - 1, page)
         : pull
       response.setHeader('content-type', 'application/json')
       response.end(JSON.stringify(answer))
@@ -2860,6 +2882,7 @@ describe('the job from end to end', () => {
         cwd: clone,
         env: {
           ...process.env,
+          PATH: [path, process.env.PATH].filter(Boolean).join(':'),
           GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`,
           GITHUB_EVENT_PATH: event,
           GITHUB_REPOSITORY: 'o/r',
@@ -2920,6 +2943,60 @@ describe('the job from end to end', () => {
       out,
       /1 \[[0-9a-f]{12}\] local profile docs\/own\.md: for the whole app, it now lists the checks ci-workflows\n/,
     )
+  })
+  for (const [how, act] of Object.entries(FAULTS))
+    test(`a git that ${how} turns it red, whatever the owner approved`, async () => {
+      for (const word of ['rev-parse', 'merge-base']) {
+        const { code, out } = await host({
+          after,
+          reviews: [approve(7, 10), approve(100, 11)],
+          path: brokenGit({ word, act }),
+        })
+        assert.equal(code, 1, `${word}: ${out}`)
+        assert.match(out, /could not judge this: .*git/, word)
+      }
+    })
+  for (const isSideOlder of [true, false]) {
+    // The default branch switched loops off, and then on again in the older commit.
+    const again = {
+      before: after,
+      after,
+      arrange: (dir) =>
+        meetTwice(dir, {
+          isSideOlder,
+          older: standards({ census: CENSUS }),
+          change: after,
+        }),
+    }
+    const which = isSideOlder ? 'its own' : "that branch's"
+    test(`a change that met the default branch in two commits is red, ${which} the older`, async () => {
+      const { code, out } = await host(again)
+      assert.equal(code, 1, out)
+      assert.match(
+        out,
+        /could not judge this: .*Merge origin\/main into this branch/,
+      )
+    })
+    test(`with the default branch in it, it is judged, and an approval from before does not count, ${which} the older`, async () => {
+      const { code, out } = await host({
+        ...again,
+        reviews: [approve(100, 11)],
+        arrange: (dir) => {
+          again.arrange(dir)
+          const approved = git(dir, 'rev-parse', 'change')
+          mergeIn(dir, 'main')
+          return approved
+        },
+      })
+      assert.equal(code, 1, out)
+      assert.match(out, /1 \[[0-9a-f]{12}\] loops: off\./)
+      assert.match(out, /cannot be made again[\s\S]*needs a new review/)
+    })
+  }
+  test('a tag with the name of the default branch hides nothing', async () => {
+    const { code, out } = await host({ after, tag: 'origin/main' })
+    assert.equal(code, 1, out)
+    assert.match(out, /1 \[[0-9a-f]{12}\] loops: off\./)
   })
   test("it is green after the owner's review, also on the second page", async () => {
     const { code, out } = await host({

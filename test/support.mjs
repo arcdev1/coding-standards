@@ -2,6 +2,7 @@
 // this repo, so the tests read the files where an app has them.
 import { execFileSync, spawnSync } from 'node:child_process'
 import {
+  chmodSync,
   cpSync,
   mkdirSync,
   mkdtempSync,
@@ -56,6 +57,28 @@ export function write(dir, files) {
   }
 }
 
+/** What a git does that gives no answer, in the words of the shell. */
+export const FAULTS = {
+  fails: 'echo "fatal: out of memory" >&2; exit 128',
+  'is killed': 'kill -9 $$',
+  'prints nothing': 'exit 0',
+}
+
+/** A folder for PATH with a git that does `act` for each command with `word` in it. */
+export function brokenGit({ word, act }) {
+  const bin = tempDir('bin')
+  const real = execFileSync('sh', ['-c', 'command -v git'], {
+    encoding: 'utf8',
+  }).trim()
+  const file = join(bin, 'git')
+  writeFileSync(
+    file,
+    `#!/bin/sh\ncase " $* " in *" ${word} "*) ${act};; esac\nexec "${real}" "$@"\n`,
+  )
+  chmodSync(file, 0o755)
+  return bin
+}
+
 // Each commit is a minute after the last: git records whole seconds, and the runner
 // pins the newest.
 let clock = Date.parse('2026-01-01T00:00:00Z')
@@ -69,17 +92,37 @@ const git = (dir, args) => {
   return execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', env })
 }
 
+const NAMED = ['-c', 'user.name=test', '-c', 'user.email=test@example.com']
+
 export function commitAll(dir) {
   git(dir, ['add', '-A'])
-  git(dir, [
-    '-c',
-    'user.name=test',
-    '-c',
-    'user.email=test@example.com',
-    'commit',
-    '-qm',
-    'state',
-  ])
+  git(dir, [...NAMED, 'commit', '-qm', 'state'])
+}
+
+export const mergeIn = (dir, branch, ...more) =>
+  git(dir, [...NAMED, 'merge', '-q', '--no-ff', '-m', 'merge', ...more, branch])
+
+/**
+ * The branches `main` and `change` with two commits where they last met, as merged pull
+ * requests leave them: a pull request `side`, and a commit of main's own. The older of the two
+ * has the files `older`, and git names the newer one. `change` has both commits, and then the
+ * files `change`. It starts from the last commit of main.
+ */
+export function meetTwice(dir, { isSideOlder, older, change }) {
+  git(dir, ['branch', '-f', 'side', 'main'])
+  const branches = isSideOlder ? ['side', 'main'] : ['main', 'side']
+  for (const [i, branch] of branches.entries()) {
+    git(dir, ['checkout', '-q', branch])
+    write(dir, { ...(i === 0 && older), [`${branch}.md`]: 'new\n' })
+    commitAll(dir)
+  }
+  git(dir, ['checkout', '-q', '-B', 'change', 'side'])
+  mergeIn(dir, 'main')
+  write(dir, change)
+  commitAll(dir)
+  git(dir, ['checkout', '-q', 'main'])
+  mergeIn(dir, 'side')
+  git(dir, ['checkout', '-q', 'change'])
 }
 
 /** A copy of this repo's published files, as a git checkout `--source` can read. */

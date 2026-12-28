@@ -9,7 +9,14 @@ import { parseProfile } from '../../scripts/standards-sync.mjs'
 import { appFolders, compare } from './compare.mjs'
 import { withStandard } from './release.mjs'
 import { plain } from './text.mjs'
-import { changesBetween, git, treeOf, tryGit } from './tree.mjs'
+import {
+  baseOf,
+  changesBetween,
+  commitOf,
+  git,
+  shortName,
+  treeOf,
+} from './tree.mjs'
 
 export const LABEL = 'loosening-approved'
 
@@ -89,7 +96,7 @@ export async function decide({ pull, reviews, owner, repository, listOf }) {
         const seen = new Set((await listOf(commit)).blocked)
         covered = (line) => seen.has(line)
       } catch {
-        basis += ` The list for ${commit.slice(0, 7)} cannot be made again, because this host no longer gives that commit or it cannot be read. It needs a new review.`
+        basis += ` The list for ${commit.slice(0, 7)} cannot be made again, because this host no longer gives that commit, or it cannot be compared. It needs a new review.`
       }
     }
   }
@@ -193,14 +200,18 @@ async function main() {
   const reviews = await host.all(`${path}/reviews`)
 
   const dir = process.cwd()
-  const trunk = `origin/${pull.base.repo.default_branch}`
-  const has = (commit) =>
-    tryGit(dir, ['cat-file', '-e', `${commit}^{commit}`]) !== null
+  // The name in full: a tag may be called origin/main, and git takes the tag first.
+  const trunk = `refs/remotes/origin/${pull.base.repo.default_branch}`
   git(dir, ['fetch', '-q', 'origin', `refs/pull/${number}/head`])
   await withStandard(async (standard) => {
     const listOf = async (commit) => {
-      if (!has(commit)) git(dir, ['fetch', '-q', 'origin', commit])
-      const base = git(dir, ['merge-base', trunk, commit]).trim()
+      if (commitOf(dir, commit) === null)
+        git(dir, ['fetch', '-q', 'origin', commit])
+      const base = baseOf({ dir, ref: trunk, commit })
+      if (base === null)
+        throw new Error(
+          `${commit.slice(0, 7)} shares no commit with ${shortName(trunk)}`,
+        )
       return compare({
         before: treeOf({ dir, commit: base }),
         after: treeOf({ dir, commit }),

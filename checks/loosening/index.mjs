@@ -34,7 +34,8 @@ export async function run({ app, parseProfile, print = console.log }) {
   // Only a branch that is not here, or shares no commit with this one, is nothing to compare
   // with. A git that fails here stops the check.
   const head = tipOf(root, 'HEAD')
-  const base = head && baseOf({ dir: root, ref, commit: head })
+  const merging = tipOf(root, 'MERGE_HEAD')
+  const base = head && baseOf({ dir: root, ref, commit: head, merging })
   if (base === null) {
     print(
       `loosening: compared nothing, because ${trunk} or its history is not here. Fetch it (in CI: fetch-depth: 0) to see what this change loosens.`,

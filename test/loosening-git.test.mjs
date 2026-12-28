@@ -167,6 +167,11 @@ for (const isSideOlder of [true, false])
     assert.match(git(app, 'show', `${named}:${BASELINE}`), /450/)
     await assert.rejects(printed(app), /Merge origin\/main into this branch/)
 
+    // A hook asks before the merge is committed.
+    git(app, 'merge', '-q', '--no-ff', '--no-commit', 'main')
+    assert.ok((await printed(app)).includes(MORE))
+    git(app, 'merge', '--abort')
+
     mergeIn(app, 'main')
     assert.ok((await printed(app)).includes(MORE))
   })

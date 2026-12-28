@@ -71,10 +71,12 @@ export const shortName = (ref) => ref.replace('refs/remotes/', '')
  * The commit to compare `commit` with: the one where it last met the branch `ref`. Null when
  * they never met. They can also have last met in two commits, each with guards of its own. A
  * comparison with one of them can miss what the merge brings in, so that is an error.
+ * `merging` is a commit that is being merged into `commit`, and counts as merged.
  */
-export function baseOf({ dir, ref, commit }) {
+export function baseOf({ dir, ref, commit, merging }) {
   const tip = tipOf(dir, ref)
-  const bases = tip && tryGit(dir, ['merge-base', '--all', tip, commit])
+  const commits = [tip, commit, merging].filter(Boolean)
+  const bases = tip && tryGit(dir, ['merge-base', '--all', ...commits])
   if (bases?.includes('\n'))
     throw new Error(
       `${commit.slice(0, 7)} and ${shortName(ref)} last met in more than one commit, so nobody can say what this change loosens. Merge ${shortName(ref)} into this branch`,

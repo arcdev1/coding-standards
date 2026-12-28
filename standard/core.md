@@ -29,6 +29,9 @@ Put a new rule where it applies:
   that profile into this file.
 - **A rule every project needs** goes upstream, as a change to the canonical standard.
 
+In both places, a check holds the rule, or the rule is a judgment that no tool can make
+([§5.4](#54-agent-instructions)).
+
 Conventions and code comments describe the current state. Edit them in place, and never
 write "used to" or "previously". Git and the ADRs hold the history.
 
@@ -80,7 +83,7 @@ beside it. Open one when your change touches its subject:
   | a CI job, step, label, area, shard, or cache            | §12.1 + the `ci` reference     |
   | a deploy pipeline or a secret                           | §12, §12.1                     |
   | a comment, a suppression, or an exemption               | §5.3                           |
-  | an agent instruction file                               | §5.4                           |
+  | an agent instruction file, or a rule anywhere           | §5.4                           |
   | anything                                                | §0, §2, §12, §14               |
 
 - **Reviewing code:** check the diff against the [review
@@ -355,16 +358,48 @@ of date when the code changes.
 
 - **Delete a line that restates code.** An agent can read a file list, a type's fields,
   or a script's flags from the source. Name the file to open when it is hard to find.
-- **Turn a rule that a tool can check into a check.** Use the first that fits:
-  1. a type that makes the mistake impossible
-  2. a lint rule
-  3. a test
+- **Every rule is a check, a judgment, or deleted.** This holds for each rule of this
+  standard and for each rule of the project's own, wherever it is written.
+  1. **A check,** when a tool can decide the rule reliably. "Reliably" means that the
+     check is seldom wrong on ordinary code. "It rarely happens" and "it is too much
+     work" are no reasons to leave the check out. When review finds a defect that a tool
+     can find, add the check then, also for a rule that waits. Do not wait for a second
+     finding.
+  2. **A judgment,** only when no tool can decide the rule reliably. The rule says what
+     the reviewer looks at and what evidence they give, and the pull request says why no
+     tool can decide it. State the rule briefly, with the reason for it, so that a reader
+     can apply it to a case it does not name.
+  3. **Deleted,** with the owner's yes, when a tool could decide the rule and it is not
+     worth a check. The pull request links the owner's decision.
 
-  Show that the check fails on a violation, then delete the prose in the same pull
-  request. Keep the reason in the check's failure message. When review finds the same
-  mechanical defect in code twice, add a check for it the same way.
-- **Keep a rule that needs judgment, and state it briefly.** Include the reason, so a
-  reader can apply it to a case it does not name.
+  When a tool can decide a part of the rule, that part gets a check. The rest stays a
+  judgment. Why: a check reads every change, and a sentence works only when somebody
+  remembers it.
+- **A new rule complies from its first day.** An existing rule without a check waits,
+  and no rule joins those that wait. A project keeps no list of them. A change that
+  moves a waiting rule, or rewords it with the same meaning, leaves it waiting. A change
+  to what it asks makes it a new rule.
+- **Choose the tool by where the evidence of a violation is:**
+
+  | The evidence is in | Use |
+  | --- | --- |
+  | a value or a state that should not exist | a type or a database constraint |
+  | one code file | a lint rule |
+  | several files, or the configuration | `standards:check`; for a project's own rule, a test that reads the files |
+  | how the app behaves | a test or a browser scenario |
+  | the migrated database | a test on its catalog |
+  | the change compared with the base branch | `standards:check` on the pull request; for a project's own rule, a script that the gate runs there |
+  | the settings of the Git host | a rule on the host, and a check that it is on |
+  | what an agent did, which the code does not show | a hook in the agent's own tooling |
+  | someone's opinion | a judgment, with its evidence |
+
+  When several fit, take what the language, the framework or a tool already has. After
+  that, take the one that finds the violation earliest. The check always runs on the pull
+  request too, because a local step can be skipped.
+- **Show that the check fails on a violation.** When the rule stands in an instruction
+  file, delete there the prose that the check now holds, in the same pull request, and
+  keep the reason in the check's failure message. The part that stays a judgment keeps
+  its prose.
 - **State each rule in one place.** An instruction file links to this standard, a
   convention, or an ADR, and never copies from it.
 - **`AGENTS.md` and `CLAUDE.md` load at most 5,000 characters at the start of a
@@ -379,7 +414,8 @@ of date when the code changes.
   - Finished work adds to those pages or to the developer guide, never to this file. Why:
     every session pays for this file, and it would grow with each ticket.
 - **Existing files change when they are edited.** A change that edits an instruction
-  applies these rules to that instruction.
+  applies these rules to that instruction. A rule in it that waits is new only when the
+  change alters what it asks.
 
 ---
 
@@ -1513,7 +1549,7 @@ never a violation, and any rule in this file wins over it.
 
 ## 14. Review checklist
 
-The gate checks what a tool can check. This list is what it does not see. Spend your
+The gate holds the rules that have a check. This list is what it does not see. Spend your
 attention here. On a stack whose profile names few checks, also read the diff against the
 rules that no check holds.
 
@@ -1552,20 +1588,27 @@ rules that no check holds.
     ([§5](#5-module-organization)). A comment says only what the code cannot
     ([§5.3](#53-comments)). An instruction file restates nothing
     ([§5.4](#54-agent-instructions)).
-12. **Would each new test fail?** Break the behavior in your mind, or in the code. A test
+12. **A rule added, changed or removed?** For each rule that the diff adds, or whose
+    meaning it changes, wherever the rule is written, ask what holds it. It is a check,
+    or it is a judgment: the rule says what the reviewer looks at and what evidence they
+    give, and the pull request says why no tool can decide it. A waiting rule that the diff
+    only moves or rewords still waits. A rule that the diff removes has a check that now
+    holds it, or the owner's yes, linked from the pull request
+    ([§5.4](#54-agent-instructions)).
+13. **Would each new test fail?** Break the behavior in your mind, or in the code. A test
     that still passes proves nothing. Each one tests through the exported API, repeats no
     other, and gives the same result on a slow machine ([§11](#11-testing)).
-13. **Behavior covered end to end?** A check sees that a scenario opens a page. You see
+14. **Behavior covered end to end?** A check sees that a scenario opens a page. You see
     whether a scenario shows each distinct behavior that the diff adds, changes, fixes, or
     removes, and whether its `Then` steps fail with the feature removed. None repeats
     another or a faster test, and only unbuilt behavior is `@pending`
     ([§11.1](#111-end-to-end-coverage)).
-14. **Looked at?** The author checked four views and went through the page with the
+15. **Looked at?** The author checked four views and went through the page with the
     keyboard. `DESIGN.md` and `/design-system` show what is new, and the owner picked a
     new direction ([§10.1](#101-visual-design), [§10.2](#102-accessibility)).
-15. **CI still proves it?** No lane lost a check. A push lane split in two is a recorded
+16. **CI still proves it?** No lane lost a check. A push lane split in two is a recorded
     trial, and its last job fails closed
     ([§12.1](#121-continuous-integration-and-deploys)).
 <!-- profile: 14 -->
-16. **Code smells?** Go through [§13](#13-code-smell-baseline) and flag findings as
+17. **Code smells?** Go through [§13](#13-code-smell-baseline) and flag findings as
     judgment calls, not hard violations.

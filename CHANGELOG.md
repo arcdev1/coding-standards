@@ -13,6 +13,50 @@ app records what it already has with `--baseline`, so none of its existing code 
 code is held to the check. `standards:check` still fails between the sync and that first
 `--baseline`, so both go in one pull request.
 
+## 6.2.0 — 2026-12-28
+
+Every rule is a check, a judgment that no tool can make, or deleted. This holds for the standard and
+for each app's own rules.
+
+**An app has nothing to do when it takes this version, beyond the sync.** Its old rules wait, also when a
+change moves one or rewords it with the same meaning, and it keeps no list of them. A rule that it adds,
+or whose meaning it changes, follows the new text. An app that still has 6.0 follows "Take 6.1 in an app
+that has 6.0" in the README.
+
+**No program checks this rule yet.** The reviewer asks about each rule that a change adds, changes or
+removes. The next version puts a label on every rule of the standard, which says what holds it, and the
+build then refuses a rule without one. How an app lists its own rules comes after that.
+
+Added:
+
+- Core §5.4: a rule that a tool can decide reliably gets a check. "It rarely happens" and "it is too
+  much work" are no reasons to leave it out. When a tool can decide only a part, that part gets a check
+  and the rest stays a judgment.
+- Core §5.4: a judgment says what the reviewer looks at and what evidence they give, and the pull request
+  says why no tool can decide it. A rule goes only with the owner's yes, and the pull request links it.
+- Core §5.4: a new rule complies from its first day. An existing rule without a check waits, and no rule
+  joins those that wait. A change to what a waiting rule asks makes it a new rule.
+- Core §5.4: a table that says which tool fits, by where the evidence of a violation is. It replaces the
+  order "type, lint rule, test".
+- Core §14: the reviewer asks what holds each rule that the diff adds or changes, wherever it is written,
+  and looks for the check or the owner's yes behind each rule that it removes.
+
+Rules whose meaning changes:
+
+- Core §5.4: when review finds a defect that a tool can find, the check is added then. Before, the text
+  asked for one when review had found the same defect twice.
+- Core §5.4: an edit that changes what a rule asks makes it a new rule, which gets its check or its reason
+  then. One that moves it, or rewords it with the same meaning, does not. The text of 6.1 could be read
+  to ask for the check at any edit of an instruction.
+- README, "Changing the standard": step 1 points to §5.4. Before, it asked only for a sentence on why a
+  rule needs prose.
+
+Fixed:
+
+- README, "Take 6.1 in an app that has 6.0": an app under the limit needs `--baseline` too, and of the
+  steps after it only the third. The README also says which database `--baseline` uses, and that the sync
+  takes the newest `main` and not the tag.
+
 ## 6.1.0 — 2026-12-28
 
 The files that an agent loads at the start of every session have a size limit, and `standards:check`

@@ -112,7 +112,8 @@ and you can run it again to see what is left.
   missing, or a local profile changed. The banner carries the version and short
   SHA but **no timestamp**, so identical inputs produce identical bytes and re-syncs
   never create false diffs. The volatile `syncedAt` lives only in
-  `.standards-version`.
+  `.standards-version`. The sync takes the newest `main` and not a tag, so the commit it
+  records can differ from the one that the version's tag names.
 - **`standards:check`** (network-free, for CI) recomputes the hash of the vendored
   body, of each reference and check file, and of each local profile, and fails if a
   vendored file was hand-edited or is missing, or a local profile changed without a
@@ -203,7 +204,9 @@ the sync alone is red.
 1. Run `node scripts/standards-sync.mjs --init` and do each step it prints. Write the settings in
    `.standards.json` before step 2, because the first run of a rule fixes its total.
 2. With the test database running, run `node scripts/standards-sync.mjs --baseline`. It
-   writes `standards-baseline.json`, the violations your app already has. Commit it.
+   writes `standards-baseline.json`, the violations your app already has. Commit it. The schema test
+   gets the variables of your shell, so set `DATABASE_URL`, or the variable that your tests read, to
+   the test database first.
 
 Two tools need a line of their own if your app uses them:
 
@@ -542,10 +545,14 @@ Do this in one pull request. An app that still has 5.1 does the steps of
    it leave alone the files that `node scripts/standards-sync.mjs --init` lists. In an app without a
    `package.json`, the step for that file does not apply, and `--init` keeps printing it as "to do".
 3. Run `node scripts/standards-sync.mjs --baseline`, with the test database running if the app has
-   `postgres-schema`. It records how many characters each folder's files are over the limit.
+   `postgres-schema`. It records how many characters each folder's files are over the limit. The schema
+   test gets the variables of your shell, so set `DATABASE_URL`, or the variable that your tests read, to
+   the test database first. An app under the limit needs this step too: it adds a line with 0, and
+   `standards:check` stays red without it.
 4. Commit `standards-baseline.json` with the sync.
 
-**Then bring each file under the limit,** in the same pull request or in one of its own:
+**Then bring each file under the limit,** in the same pull request or in one of its own. An app whose
+files are all under it does only the third of the steps below:
 
 1. Keep what every task needs. Move the rest to pages, one for each kind of work. Text that belongs to
    certain files can go in a rule in `.claude/rules/` with `paths`.
@@ -608,9 +615,14 @@ after the adoption".
 
 ## Changing the standard
 
-1. Decide whether a tool can enforce the rule. If it can, put the check in the profile
-   that names the tool, and keep only the rule and its reason in the core. If it cannot,
-   say in the pull request why it needs prose.
+1. Decide what holds the rule. [§5.4 of the core](standard/core.md#54-agent-instructions)
+   gives the three outcomes, and the table that says which tool fits. A new rule complies in
+   the pull request that adds it.
+   - **A check:** put it in the profile that names the tool, and keep only the rule and its
+     reason in the core. When it decides only a part, the rest is a judgment.
+   - **A judgment:** write in the rule what the reviewer looks at and what evidence they
+     give. Say in the pull request why no tool can decide it.
+   - **Deleted:** only the owner decides that a rule goes.
 2. On a branch, edit [`standard/core.md`](standard/core.md) for a rule every stack
    follows, a file in [`standard/profiles/`](standard/profiles) for one stack, or a
    file in [`standard/references/`](standard/references) for one shared technology.

@@ -16,13 +16,20 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, posix, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gitIgnored } from './git-ignored.mjs'
-import { entriesOf, isJudged, packagesOf, PLANTED } from './knip.mjs'
+import {
+  entriesOf,
+  isJudged,
+  packagesOf,
+  PLANTED,
+  routesStart,
+} from './knip.mjs'
 
 const CONFIG = join(dirname(fileURLToPath(import.meta.url)), 'knip.mjs')
 const FILE = 'standards/unused-file'
@@ -155,16 +162,40 @@ const NOT_JUDGED = [
   /^src\/(index|cli|main|router|start|client|server)\.\w+$/,
 ]
 
-/** The paths under src/ that a tool's config or the package.json in `dir` names. */
+const withoutExtension = (path) => path.replace(/(\.d)?\.[cm]?[jt]sx?$/, '')
+
+/** The paths under src/ that a tool's config in `dir` names. */
 const namedByConfigs = (dir) =>
   readdirSync(dir)
-    .filter((name) => /^(?!eslint).*\.config\.\w+$|^package\.json$/.test(name))
+    .filter((name) => /^(?!eslint).*\.config\.\w+$/.test(name))
     .flatMap((name) => [
       ...readFileSync(join(dir, name), 'utf8').matchAll(
         /['"](?:\.\/src|src|#)\/([^'"*]+)/g,
       ),
     ])
-    .map(([, path]) => `src/${path.replace(CODE, '')}`)
+    .map(([, path]) => `src/${withoutExtension(path)}`)
+
+const textsIn = (value) =>
+  value && typeof value === 'object'
+    ? Object.values(value).flatMap(textsIn)
+    : [value].filter((text) => typeof text === 'string')
+
+/** Whether the package in `dir` offers a file to others, by its name or by a pattern. */
+function offeredBy(dir) {
+  const { exports, main, module, browser, bin, types, typings } = JSON.parse(
+    readFileSync(join(dir, 'package.json'), 'utf8'),
+  )
+  const offered = textsIn([exports, main, module, browser, bin, types, typings])
+    .map((path) => withoutExtension(posix.normalize(path)))
+    // The build writes dist/a.js from src/a.ts.
+    .flatMap((path) => [path, path.replace(/^[^/]+/, 'src')])
+    .map((path) =>
+      path.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')),
+    )
+    .map((parts) => new RegExp(`^${parts.join('.*')}$`))
+  return (path) =>
+    offered.some((pattern) => pattern.test(withoutExtension(path)))
+}
 
 /** Throws when `issues` does not hold the export planted in the files of a package. */
 function assertLooked({ app, issues }) {
@@ -179,11 +210,15 @@ function assertLooked({ app, issues }) {
     const src = join(app, folder, 'src')
     if (!existsSync(src)) continue
     const named = namedByConfigs(join(app, folder))
+    const isOffered = offeredBy(join(app, folder))
+    const areRoutesNamed = routesStart({ app, folder })
     const files = readdirSync(src, { recursive: true })
       .map((path) => posix.join('src', path.replaceAll('\\', '/')))
       .filter((path) => CODE.test(path))
       .filter((path) => !NOT_JUDGED.some((names) => names.test(path)))
       .filter((path) => !named.some((start) => path.startsWith(start)))
+      .filter((path) => !isOffered(path))
+      .filter((path) => !(areRoutesNamed && path.startsWith('src/routes/')))
       .map((path) => posix.join(folder, path))
       .filter((path) => !entries.some((e) => `${path}/`.startsWith(`${e}/`)))
       .filter((path) => !ignores(path))
@@ -246,4 +281,20 @@ export async function run({ app, settings = {} }) {
     findings,
     explain: (fresh) => fresh.map((issue) => MESSAGES[issue.rule](issue)),
   }
+}
+
+// By hand, from the app's root: everything that the check finds, whatever the baseline allows.
+if (
+  process.argv[1] !== undefined &&
+  realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  const app = process.cwd()
+  const { checks } = JSON.parse(
+    readFileSync(join(app, '.standards.json'), 'utf8'),
+  )
+  const { findings, explain } = await run({
+    app,
+    settings: checks?.['dead-code'],
+  })
+  console.log(explain(findings).join('\n') || 'dead-code: nothing is unused.')
 }

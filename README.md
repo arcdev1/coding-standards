@@ -217,7 +217,8 @@ the sync alone is red.
 
 Two tools need a line of their own if your app uses them:
 
-- **knip**, when you also run it yourself: `pnpm exec knip --config standards/dead-code/knip.mjs` has the
+- **knip**: `node standards/dead-code/index.mjs` lists all that the check `dead-code` finds, also what the
+  baseline allows. `pnpm exec knip --config standards/dead-code/knip.mjs` runs knip itself with the
   settings of the check. The check reads no `knip.json`. It fails on a `knip` key in `package.json`,
   because knip adds that to any settings it is given. With a `knip.json` of your own, add `standards/**`
   to its `ignore`, and `dependency-cruiser` to its `ignoreDependencies`.

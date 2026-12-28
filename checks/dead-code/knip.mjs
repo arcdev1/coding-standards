@@ -11,6 +11,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { gitIgnored } from './git-ignored.mjs'
 
 const EXTENSIONS = ['js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'mts', 'cts']
 const CODE = `{${EXTENSIONS}}`
@@ -45,11 +46,15 @@ export function packagesOf(app) {
   return Array.isArray(packages) ? packages : ['.']
 }
 
+const leftOutOf = (app) =>
+  (settingsOf(app)['import-loops']?.leftOut ?? []).flatMap(
+    ({ folders }) => folders,
+  )
+
 /** Whether a path is in a package that is judged, and not in one that the app leaves out. */
 export function isJudged(app) {
-  const { leftOut = [] } = settingsOf(app)['import-loops'] ?? {}
   const packages = packagesOf(app)
-  const folders = [...packages, ...leftOut.flatMap(({ folders }) => folders)]
+  const folders = [...packages, ...leftOutOf(app)]
   return (path) => {
     const [nearest] = folders
       .filter((folder) => folder === '.' || path.startsWith(`${folder}/`))
@@ -58,20 +63,41 @@ export function isJudged(app) {
   }
 }
 
-/** The files and folders that start by their name, as the app's settings say. */
+/** The files that a command names, as paths from the app's root. */
+const filesIn = ({ app, folder = '.', command }) =>
+  String(command)
+    .split(/[\s=;&|()'"]+/)
+    .filter((word) => /\w\.\w+$/.test(word))
+    .map((word) => posix.join(folder, word))
+    .filter((path) => existsSync(join(app, path)))
+
+/** The files that a script of the package in `folder` runs, unless it runs tests. */
+const filesOfScripts = ({ app, folder }) =>
+  Object.entries(readJson(join(app, folder, 'package.json')).scripts ?? {})
+    .filter(([name]) => !/(^|:)(pre|post)?(test|e2e)(:|$)/.test(name))
+    .flatMap(([, command]) => filesIn({ app, folder, command }))
+
+/** The files and folders that start by their name, as the app's settings and scripts say. */
 export function entriesOf(app) {
   const checks = settingsOf(app)
   const named = checks['dead-code']?.entry ?? []
   // `standards:check` runs these commands itself.
   const commands = Object.values(checks['bdd-coverage']?.surfaces ?? {})
+  const scripts = [...new Set(['.', ...packagesOf(app)])]
   return [
     ...named.flatMap(({ files }) => files),
-    ...commands
-      .flatMap((command) => String(command).split(/\s+/))
-      .filter((word) => /\w\.\w+$/.test(word) && existsSync(join(app, word)))
-      .map((word) => posix.normalize(word)),
+    ...commands.flatMap((command) => filesIn({ app, command })),
+    ...scripts.flatMap((folder) => filesOfScripts({ app, folder })),
   ]
 }
+
+/**
+ * Whether the routes of a package start by their names. The generated tree names each one,
+ * but a fresh checkout may not have it yet, and knip reads no file that git ignores.
+ */
+export const routesStart = ({ app, folder }) =>
+  !existsSync(join(app, folder, TREE)) ||
+  gitIgnored(app).ignores(posix.join(folder, TREE))
 
 /** The folders beside src/ whose code uses the app's, such as scripts/ and server/. */
 const usersBeside = (dir) =>
@@ -116,8 +142,7 @@ function configFor({ app, folder, production }) {
     )
   const byName = [
     `{,src/}{index,cli,main}.${CODE}!`,
-    // The generated tree names every route. A fresh checkout may not have it yet.
-    ...(existsSync(join(dir, TREE)) ? [] : [`src/routes/**/*.${CODE}!`]),
+    ...(routesStart({ app, folder }) ? [`src/routes/**/*.${CODE}!`] : []),
     ...named,
   ]
   return {
@@ -139,6 +164,12 @@ function configFor({ app, folder, production }) {
   }
 }
 
+/** A package that is left out: nothing in it is judged, and it uses the others. */
+const LEFT_OUT = {
+  entry: [`**/*.${CODE}!`, ...not(NOT_SOURCE), ...not(TESTS)],
+  project: [`**/*.${CODE}!`, ...not(NOT_SOURCE), ...not(TESTS)],
+}
+
 /** The packages that the vendored checks need. No file of the app imports them. */
 function packagesOfChecks() {
   const checks = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -150,11 +181,17 @@ function packagesOfChecks() {
 }
 
 // `@public` and two more tags hide an export from knip, and so does `@internal` in
-// production mode. `@internal` with a reason on its line marks a hook for tests. knip does
-// not see the others. The text keeps its length, and so the line numbers.
+// production mode. knip takes them from any place in a comment. `@internal` marks a hook
+// for tests when it starts its line and a reason follows. knip does not see the others. The
+// text keeps its length, and so the line numbers.
+const QUOTED_OR_COMMENT =
+  /(['"])(?:\\.|(?!\1)[^\\\n])*\1|\/\/.*|\/\*[\s\S]*?\*\//g
 const TAG =
-  /(?<=[\s*])@(?=(?:public|beta|alias)\b(?![/\w-])|internal\b(?![/\w-])(?![ \t]+[^\s*]))/g
-const withoutTags = (text) => text.replace(TAG, ' ')
+  /@(?=(?:public|beta|alias)(?!\w))|(?<!^[\s*/]*)@(?=internal(?!\w))|@(?=internal(?!\w)(?![ \t]+[^\s*@]))/gm
+const withoutTags = (text) =>
+  text.replace(QUOTED_OR_COMMENT, (part) =>
+    part.startsWith('/') ? part.replace(TAG, ' ') : part,
+  )
 
 /**
  * An unused export at the end of a file, in what knip reads and not on the disk. index.mjs
@@ -169,12 +206,13 @@ export default function knipConfig({ production = false } = {}) {
   Object.assign(process.env, settingsOf(app)['dead-code']?.env)
   const read = process.env.STANDARDS_PLANT ? planted : withoutTags
   return {
-    workspaces: Object.fromEntries(
-      packagesOf(app).map((folder) => [
+    workspaces: Object.fromEntries([
+      ...leftOutOf(app).map((folder) => [folder, LEFT_OUT]),
+      ...packagesOf(app).map((folder) => [
         folder,
         configFor({ app, folder, production }),
       ]),
-    ),
+    ]),
     include: ['files', 'dependencies', 'exports', 'types'],
     ignoreDependencies: packagesOfChecks(),
     // §4: a pure rule stays in the file that uses it, and its own test imports it there.

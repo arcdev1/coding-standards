@@ -27,9 +27,10 @@ decide is a judgment, and the text says what the reviewer looks at and writes do
 3. Run `node scripts/standards-sync.mjs --check`. When it says that a config file did not load, give the
    missing variable a value under `env` of `dead-code` in `.standards.json`. knip only loads the file, so
    any value that lets it load will do. Never write a real key there.
-4. Go through what it lists.
-   - A file that a framework or a tool finds by its name, and a script that people run by hand, goes under
-     `entry`, with the reason.
+4. Run `node standards/dead-code/index.mjs`, and go through what it lists. `standards:check` does not list
+   it before the first `--baseline`.
+   - A file that a framework or a tool finds by its name goes under `entry`, with the reason. So does a
+     script that people run by hand and that `package.json` does not name.
    - A hook that a test cannot do without gets `@internal` and the reason, on one line of its doc comment.
    - Delete the rest where that is quick. For most exports, only the word `export` goes.
 5. Run `node scripts/standards-sync.mjs --baseline`. It records what is left, once, and the number may
@@ -65,7 +66,8 @@ Changed:
 - `compositionRoots` of `import-loops` may also name a file in a slice.
 
 **Not yet:** knip does not judge the members of an enum or a namespace, or a file whose exports are handed
-on together (`import * as x`, then `x` as a value). `kotlin-spring`, `python-fastapi` and `rust-cli` have no
+on together (`import * as x`, then `x` as a value). In an app whose route tree is not in git, the check
+does not judge what a route file exports. `kotlin-spring`, `python-fastapi` and `rust-cli` have no
 check for unused code, so the label of the new rules says `waiting` there.
 
 ## 6.3.0 — 2026-12-28

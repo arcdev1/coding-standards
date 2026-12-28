@@ -1,5 +1,6 @@
 // The dead-code check: with the real knip, on an app like those that vendor it.
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import {
   cpSync,
   existsSync,
@@ -411,6 +412,42 @@ test('no tag and no knip setting of the app hides anything', async () => {
   )
 })
 
+// knip reads a tag in any comment before an export, whatever stands around it.
+test('no way to write a tag hides anything', async () => {
+  const notes = [
+    ...['/** Text (@public) */', '/** `@public` */', '/** {@public} */'],
+    ...['/** @public-api */', '/** see @public/x */', "/** '@public/x' */"],
+    ...['// @public', '/* @beta text */', '/**@alias*/'],
+  ]
+  const hooks = [
+    ...['/** `@internal` */', '/** (@internal) text */', '// @internal'],
+    ...['/** @internal @deprecated */', '/** see the @internal tag */'],
+    ...['/** @internal/kit has it */', '/** @internal: text */'],
+  ]
+  const exporting = (list, name) =>
+    list.map((note, i) => `${note}\nexport const ${name}${i} = 1\n`).join('')
+  const names = (list, name) => list.map((_, i) => `${name}${i}`)
+  await finds(
+    {
+      ...adding(
+        'src/order/total.ts',
+        `${exporting(notes, 'open')}${exporting(hooks, 'hook')}// @internal The test holds it.
+export const held = 1
+`,
+      ),
+      'src/order/total.test.ts': `import { held, ${names(hooks, 'hook')} } from './total'
+;[held, ${names(hooks, 'hook')}]
+`,
+    },
+    [
+      ...names(notes, 'open').map((n) => `${EXPORT} src/order/total.ts#${n}`),
+      ...names(hooks, 'hook').map(
+        (n) => `${TEST_ONLY} src/order/total.ts#${n}`,
+      ),
+    ],
+  )
+})
+
 test('knip settings in package.json are refused, because knip would add them', () =>
   assert.rejects(
     found({ 'package.json': { ...PACKAGE, knip: { ignore: ['src/order'] } } }),
@@ -444,6 +481,65 @@ test('a route counts before its generated tree exists', () => {
   const app = shopWith({ ...rest, 'src/routeTree.gen.ts': '' })
   rmSync(join(app, 'src/routeTree.gen.ts'))
   return run({ app }).then(({ findings }) => assert.deepEqual(findings, []))
+})
+
+test('a route counts when git ignores the generated tree', async () => {
+  const routes = Array.from({ length: 12 }, (_, i) => `r${i}`)
+  const app = shopWith({
+    '.gitignore': 'node_modules\nsrc/routeTree.gen.ts\n',
+    ...Object.fromEntries(
+      routes.map((name) => [
+        `src/routes/${name}.tsx`,
+        `import { x } from '#/lib/${name}'\nexport const Route = x\n`,
+      ]),
+    ),
+    ...Object.fromEntries(
+      routes.map((name) => [
+        `src/lib/${name}.ts`,
+        'export const x = 1\nexport const old = 1\n',
+      ]),
+    ),
+  })
+  execFileSync('git', ['init', '-q', app])
+  const { findings } = await run({ app })
+  assert.deepEqual(
+    findings.map(({ rule, at }) => `${rule} ${at}`).sort(),
+    routes.map((name) => `${EXPORT} src/lib/${name}.ts#old`).sort(),
+  )
+})
+
+test('what a package script runs is production, unless the script is a test', () => {
+  const work = (name) => ({
+    [`src/lib/${name}.ts`]: 'export const work = 1\n',
+    [`src/lib/${name}.test.ts`]: `import { work } from './${name}'\nwork\n`,
+  })
+  const using = (name) => `import { work } from '#/lib/${name}'\nwork\n`
+  return finds(
+    {
+      'package.json': {
+        ...PACKAGE,
+        scripts: {
+          ...PACKAGE.scripts,
+          worker: 'node src/worker.ts',
+          'db:migrate':
+            'NODE_ENV=production node --import=./src/db/env.ts ./src/db/migrate.ts && echo done',
+          mail: 'node mail.ts',
+          'test:load': 'node src/load.ts',
+        },
+      },
+      'src/worker.ts': using('a'),
+      'src/db/migrate.ts': using('b'),
+      'src/db/env.ts': using('c'),
+      'mail.ts': using('d'),
+      'src/load.ts': using('e'),
+      ...work('a'),
+      ...work('b'),
+      ...work('c'),
+      ...work('d'),
+      ...work('e'),
+    },
+    [`${TEST_ONLY} src/load.ts`, `${TEST_ONLY} src/lib/e.ts`],
+  )
 })
 
 test('a file or a folder under "entry" counts as used, and only that', () =>
@@ -578,10 +674,15 @@ test('an app with no src/ is not judged as clean', async () => {
   await assert.rejects(run({ app }), /no src\/ folder/)
 })
 
+const pkg = (name, dependencies = {}) => ({
+  ...{ name, private: true, type: 'module', dependencies },
+})
+const linkKit = (app, folder) => {
+  mkdirSync(join(app, folder, 'node_modules'), { recursive: true })
+  symlinkSync(join(app, 'packages/kit'), join(app, folder, 'node_modules/kit'))
+}
+
 test('in a workspace, each package that the settings name is judged', async () => {
-  const pkg = (name, dependencies = {}) => ({
-    ...{ name, private: true, type: 'module', dependencies },
-  })
   const app = makeApp({
     files: {
       '.standards.json': {
@@ -603,15 +704,17 @@ test('in a workspace, each package that the settings name is judged', async () =
       'packages/kit/package.json': { ...pkg('kit'), exports: './src/kit.ts' },
       'packages/kit/src/kit.ts': `import { a } from './a'\nexport const used = a\n`,
       'packages/kit/src/a.ts':
-        'export const a = 1\nexport const b = 1\nexport const c = 1\n',
+        'export const a = 1\nexport const b = 1\nexport const c = 1\nexport const d = 1\n',
       'packages/kit/src/a.test.ts': `import { c } from './a'\nc\n`,
-      'tools/old/package.json': pkg('old'),
+      'tools/old/package.json': pkg('old', { kit: 'workspace:*' }),
       'tools/old/src/old.ts': 'export {}\n',
+      // A package that is left out uses the others all the same.
+      'tools/old/src/job.ts': `import { d } from '../../../packages/kit/src/a'\nd\n`,
     },
   })
   useRealKnip(app)
-  mkdirSync(join(app, 'apps/web/node_modules'), { recursive: true })
-  symlinkSync(join(app, 'packages/kit'), join(app, 'apps/web/node_modules/kit'))
+  linkKit(app, 'apps/web')
+  linkKit(app, 'tools/old')
   const { findings } = await run({ app })
   assert.deepEqual(findings.map(({ rule, at }) => `${rule} ${at}`).sort(), [
     `${TEST_ONLY} packages/kit/src/a.ts#c`,
@@ -619,6 +722,41 @@ test('in a workspace, each package that the settings name is judged', async () =
     `${EXPORT} packages/kit/src/a.ts#b`,
     `${FILE} apps/web/src/old.ts`,
   ])
+})
+
+test('a package may offer all its files with a pattern in "exports"', async () => {
+  const files = Array.from({ length: 12 }, (_, i) => `part${i}`)
+  for (const target of ['./src/*.ts', './dist/*.js']) {
+    const app = makeApp({
+      files: {
+        '.standards.json': {
+          checks: only({ 'import-loops': { packages: ['packages/kit'] } }),
+        },
+        'package.json': pkg('root'),
+        'pnpm-workspace.yaml': 'packages: [packages/*]\n',
+        'packages/kit/package.json': {
+          ...pkg('kit'),
+          exports: { '.': './src/part0.ts', './*': { default: target } },
+        },
+        'packages/kit/tsconfig.json': {
+          compilerOptions: { rootDir: 'src', outDir: 'dist' },
+        },
+        ...Object.fromEntries(
+          files.map((name) => [
+            `packages/kit/src/${name}.ts`,
+            `import '../${name}'\nexport const x = 1\n`,
+          ]),
+        ),
+        'packages/kit/old.ts': 'export {}\n',
+      },
+    })
+    useRealKnip(app)
+    const { findings } = await run({ app })
+    assert.deepEqual(
+      findings.map(({ rule, at }) => `${rule} ${at}`),
+      [`${FILE} packages/kit/old.ts`],
+    )
+  }
 })
 
 describe('knip', { concurrency: 3 }, () => {
@@ -720,6 +858,36 @@ each('each message says what to do', async () => {
     `${EXPORT} (§2): src/order/total.ts:4 exports the type Half, and no other file imports it. Delete it. When its own file uses it, delete only the word export.`,
     `${FILE} (§2): nothing uses src/order/old.ts. Delete it. When a framework or a tool finds it by its name, name it under "entry" of dead-code in .standards.json, with the reason.`,
   ])
+})
+
+each('run by hand, it lists what an app has before the first baseline', () => {
+  const app = synced({
+    ...adding('src/order/total.ts', 'export const half = 1\n'),
+    'src/lib/for-tests.ts': 'export const x = 1\n',
+    'src/lib/x.test.ts': `import { x } from './for-tests'\nx\n`,
+  })
+  const list = () =>
+    execFileSync(process.execPath, ['standards/dead-code/index.mjs'], {
+      cwd: app,
+      encoding: 'utf8',
+    })
+  const out = list()
+  assert.match(
+    out,
+    /unused-export \(§2\): src\/order\/total\.ts:3 exports half/,
+  )
+  assert.match(out, /test-only-export \(§11\): only tests use src\/lib\/for-t/)
+  write(app, {
+    'src/order/total.ts': SHOP['src/order/total.ts'],
+    '.standards.json': {
+      checks: only({
+        'dead-code': {
+          entry: [{ files: ['src/lib/for-tests.ts'], reason: 'by name' }],
+        },
+      }),
+    },
+  })
+  assert.equal(list(), 'dead-code: nothing is unused.\n')
 })
 
 each(

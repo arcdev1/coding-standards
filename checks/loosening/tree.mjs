@@ -52,12 +52,23 @@ function orNull(run) {
 export const commitOf = (dir, name) =>
   tryGit(dir, ['rev-parse', '-q', '--verify', `${name}^{commit}`])
 
+/** The branch that the name `ref` stands for, or null when it stands for none. */
+function branchOf(dir, ref) {
+  try {
+    return ask(dir, ['symbolic-ref', '-q', ref])
+  } catch (err) {
+    // Git before 2.44 stops with 128 and this message where a newer one answers 1.
+    if (err.status === 1 || /No such ref/.test(err.message)) return null
+    throw err
+  }
+}
+
 /**
  * The last commit of the branch `ref`, a name in full, or null when that branch is not here.
  * `symbolic-ref` fails on a damaged branch, where `rev-parse` says only that it is not here.
  */
 export function tipOf(dir, ref) {
-  const branch = tryGit(dir, ['symbolic-ref', '-q', ref])
+  const branch = branchOf(dir, ref)
   if (branch !== null) return tipOf(dir, branch)
   // It takes the exact name only. `rev-parse` would go on to look for a tag.
   const isHere = orNull(() => git(dir, ['show-ref', '--verify', '-q', ref]))

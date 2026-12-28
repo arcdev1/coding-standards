@@ -33,9 +33,11 @@ const sync = (app, from = source) => {
   assert.equal(code, 0, out)
   return out
 }
-const RULES = [...Object.keys(WIRED), 'import-loops', 'agent-files'].flatMap(
-  (name) =>
-    readJson(source, `checks/${name}/check.json`).rules.map((r) => r.id),
+const RULES = [
+  ...Object.keys(WIRED),
+  ...['import-loops', 'dead-code', 'agent-files'],
+].flatMap((name) =>
+  readJson(source, `checks/${name}/check.json`).rules.map((r) => r.id),
 )
 const CLEAN = {
   adopted: Object.fromEntries(RULES.map((id) => [id, 0])),
@@ -863,6 +865,7 @@ test('--init reports an adopted app as done', () => {
           pg: '1',
           vitest: '1',
           'dependency-cruiser': '1',
+          knip: '1',
           typescript: '1',
           yaml: '1',
         },
@@ -883,10 +886,13 @@ for (const [profile, names] of Object.entries({
     'tanstack-lint',
     'postgres-schema',
     'import-loops',
+    'dead-code',
+    'copied-code',
     'ci-workflows',
     'migrations',
     'permission-census',
     'app-config',
+    'indexed-access',
     'text-entries',
     'bdd-coverage',
     'statement-counts',
@@ -897,8 +903,11 @@ for (const [profile, names] of Object.entries({
   ],
   'capacitor-pwa': [
     'import-loops',
+    'dead-code',
+    'copied-code',
     'ci-workflows',
     'migrations',
+    'indexed-access',
     'agent-files',
     'loosening',
   ],

@@ -1,0 +1,9 @@
+{
+  "name": "copied-code",
+  "title": "No piece of code of 100 tokens or more at two places",
+  "files": ["index.mjs", "git-ignored.mjs"],
+  "packages": ["jscpd@5.4.4"],
+  "wiring": { "kind": "run" },
+  "settings": [],
+  "rules": [{ "id": "standards/copied-code", "section": "5" }]
+}

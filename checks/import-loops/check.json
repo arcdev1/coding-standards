@@ -1,6 +1,6 @@
 {
   "name": "import-loops",
-  "title": "No import loop between files, and no import that points up the layers",
+  "title": "No import loop between files, no import that points up the layers, and none of another slice's repository",
   "required": true,
   "files": [
     "index.mjs",
@@ -42,6 +42,10 @@
     },
     {
       "id": "standards/slice-logic-import",
+      "section": "4"
+    },
+    {
+      "id": "standards/slice-repo-import",
       "section": "4"
     }
   ]

@@ -3,7 +3,7 @@ name: capacitor-pwa
 title: Offline-first PWA with Capacitor
 summary: The client of an offline-first app: a Vite React SPA on TanStack Router, installable as a PWA, wrapped by Capacitor, with domain data on the device in Dexie and an optional small server API.
 references: ci, test-harness, visual-directions
-checks: import-loops, ci-workflows, migrations, agent-files, loosening
+checks: import-loops, dead-code, copied-code, ci-workflows, migrations, indexed-access, agent-files, loosening
 ---
 
 <!-- slot: stack -->
@@ -75,6 +75,21 @@ Node-side configs, and any server package. Every `tsconfig` declares `strict`,
 `noUnusedLocals`, `noUnusedParameters`, `noFallthroughCasesInSwitch`,
 `noUncheckedSideEffectImports`, `verbatimModuleSyntax`, and `erasableSyntaxOnly`.
 
+**Every `tsconfig` that compiles the app's source or its tests turns on `noUncheckedIndexedAccess`.** [check: index-option]
+`rows[0]`, `byKey[key]` and the `row` of `const [row] = rows` may then be `undefined`. Test the row,
+then use it:
+
+```ts
+const [latest] = await db.projects.orderBy('updatedAt').reverse().limit(1).toArray()
+if (!latest) return null // the page shows its empty state
+return latest.name
+```
+
+**Never write `latest!`, or cast the row to its type, in place of the test.** [check: index-assertion; judgment] Each one is a
+suppression ([§5.3](#53-comments)). It hides the missing row from the compiler, and the screen then
+crashes. No check sees the cast, so in review look for `as` on a looked-up value and name the line. In a
+test, `assert(latest)` from Vitest is the test of the row.
+
 **oxlint runs the `react`, `typescript`, and `oxc` plugins.** [waiting]
 
 - `react/rules-of-hooks` is an error. [waiting]
@@ -96,20 +111,30 @@ The five steps are these scripts: [waiting]
 `test:e2e` builds first because `vite preview` serves whatever `dist/` holds. [note] An out-of-date build
 passes scenarios against old code.
 
-**The sync copies five checks into `standards/`, beside this file.** [check: standards:check] `standards:check` runs them, and
+**The sync copies eight checks into `standards/`, beside this file.** [check: standards:check] `standards:check` runs them, and
 `node scripts/standards-sync.mjs --init` prints what is still to do.
 
 - **`import-loops`** reads every import, and refuses a loop between files
   ([§4](#4-project-structure)). [check: standards:check] A workspace lists its package folders in `.standards.json`. Every app
   runs this check. An app records its old loops in the baseline and never switches the check off.
+- **`dead-code`** runs knip, and refuses what nothing uses
+  ([§2](#2-formatting-lint-and-types-automated)) and what only tests use ([§11](#11-testing)). [check: standards:check] It
+  loads the config files of the app's tools, so one that needs a variable gets a value under `env` in
+  `.standards.json`. `entry` there names, with the reason, a file that a tool finds by its name and
+  knip does not know, and the owner approves each one. An app records its old findings in the baseline
+  and never switches the check off.
+- **`copied-code`** runs jscpd, and refuses a new copy of a piece of code in `src/`
+  ([§5](#5-module-organization)). [check: standards:check]
 - **`ci-workflows`** reads the GitHub and Gitea workflow files
   ([§12.1](#121-continuous-integration-and-deploys)). [note]
 - **`migrations`** compares the server's Drizzle migrations with their journal, their snapshots, the
   schema, and the base branch ([§7.4](#74-migrations)). [check: standards:check] An app with no Drizzle server switches it off
   with that reason.
+- **`indexed-access`** reads each `tsconfig` with what it extends and refers to, and finds a `!` on a
+  looked-up item. [note]
 - **`agent-files`** counts the characters of `AGENTS.md`, `CLAUDE.md` and the rules that an agent
   loads ([§5.4](#54-agent-instructions)). [check: standards:check] No app switches it off.
-- **`loosening`** lists what a change loosens in these guards, for the owner's approval
+- **`loosening`** lists what a change loosens in these guards, and each new exception, for the owner's approval
   ([§12](#12-version-control-and-workflow)). [check: standards:check] No app switches it off.
 <!-- /slot -->
 
@@ -312,6 +337,11 @@ The client has no HTTP edge, so a thrown error ends at the user. [note] It is sh
 <!-- /slot -->
 
 <!-- slot: 11 -->
+- **What only tests use is in one of these places:** [check: test-only-export] `src/test/`, a folder named `__tests__`,
+  `__mocks__` or `__fixtures__`, a test file, or `e2e/`, `features/`, `playwright/` or `tests/` beside
+  `src/`. The check counts scripts and config files as production, and leaves types out.
+- **Mark a hook for tests with `@internal` and the reason, in a doc comment right above the export.** [check: test-only-export, loosening]
+  The approval job lists each hook that production does not import, and only the owner accepts it.
 - **Run device modules on `fake-indexeddb`**, because the shipping engine on the device is IndexedDB. [waiting]
   - It implements the IndexedDB spec under Node, and Dexie runs its real code over it. A unit test
     then exercises real indexes, transactions, and upgrades. The E2E suite runs the browser's own

@@ -66,6 +66,8 @@
 //              edits no file of the app's own.
 //   --baseline Run the checks and record what they find in standards-baseline.json: a
 //              rule's first run seeds it, and every later run only lowers it.
+//   --exceptions  Print each exception of the app as JSON, with its rule, kind, file, code
+//              and reason, and a count for each rule and kind. Sends nothing anywhere.
 //
 // Fetch: uses `gh api` when available (authenticated — higher rate limit, and works
 // even if the canonical repo is private); otherwise falls back to unauthenticated
@@ -118,8 +120,11 @@ const DEFAULT_PROFILES = ['tanstack-start']
 export const PROFILE_CHECKS = {
   'capacitor-pwa': [
     'import-loops',
+    'dead-code',
+    'copied-code',
     'ci-workflows',
     'migrations',
+    'indexed-access',
     'agent-files',
     'loosening',
   ],
@@ -130,10 +135,13 @@ export const PROFILE_CHECKS = {
     'tanstack-lint',
     'postgres-schema',
     'import-loops',
+    'dead-code',
+    'copied-code',
     'ci-workflows',
     'migrations',
     'permission-census',
     'app-config',
+    'indexed-access',
     'text-entries',
     'bdd-coverage',
     'statement-counts',
@@ -143,7 +151,12 @@ export const PROFILE_CHECKS = {
     'loosening',
   ],
 }
-export const REQUIRED_CHECKS = ['agent-files', 'import-loops', 'loosening']
+export const REQUIRED_CHECKS = [
+  'agent-files',
+  'dead-code',
+  'import-loops',
+  'loosening',
+]
 const HEADER_SIGNATURE = '<!--\n  GENERATED — DO NOT EDIT.'
 
 // ---- assembly: core + profiles → one standard ----
@@ -431,7 +444,7 @@ function parseArgs(argv) {
     source: null,
   }
   for (let i = 0; i < argv.length; i++) {
-    if (['--check', '--init', '--baseline'].includes(argv[i]))
+    if (['--check', '--init', '--baseline', '--exceptions'].includes(argv[i]))
       args.mode = argv[i].slice(2)
     else if (argv[i] === '--dest') args.dest = argv[++i]
     else if (argv[i] === '--source') args.source = resolve(argv[++i])
@@ -1202,9 +1215,11 @@ async function lintVendored({ dest, check }) {
 /** The findings in ESLint's results. Throws when it could not read a file. */
 function messagesOf({ results, appPath }) {
   return results.flatMap(({ filePath, messages }) =>
-    messages.flatMap(({ ruleId, line, message, fatal }) => {
+    messages.flatMap(({ ruleId, messageId, line, message, fatal }) => {
       const at = appPath(filePath)
       if (fatal) throw new Error(`${at}:${line} ${message}`)
+      // The rule itself takes a comment with a reason, and found one on this line.
+      if (messageId === 'excused') return []
       return ruleId ? [{ rule: ruleId, at, line, message }] : []
     }),
   )
@@ -1653,6 +1668,16 @@ function ciFiles(dest) {
     .map((f) => join(root, f))
 }
 
+async function runExceptions(dest) {
+  const entry = join(dest, checkPath('loosening', 'index.mjs'))
+  if (!existsSync(entry))
+    throw new Error(
+      '--exceptions needs the check `loosening`, and this app does not have it.',
+    )
+  const { exceptionsOf } = await import(pathToFileURL(entry).href)
+  console.log(JSON.stringify(exceptionsOf({ app: dest }), null, 2))
+}
+
 async function runInit({ dest, source }) {
   // Refuses a broken .standards.json before anything reads a part of it.
   readConfig(dest)
@@ -1947,6 +1972,7 @@ if (isMain()) {
     if (mode === 'check') await runCheck(dest)
     else if (mode === 'init') await runInit({ dest, source })
     else if (mode === 'baseline') await runBaseline(dest)
+    else if (mode === 'exceptions') await runExceptions(dest)
     else await runSync({ dest, source })
   } catch (err) {
     console.error(err.message || err)

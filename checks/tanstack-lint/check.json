@@ -1,7 +1,13 @@
 {
   "name": "tanstack-lint",
   "title": "ESLint rules for TanStack Start",
-  "files": ["index.mjs", "git-ignored.mjs", "promises.mjs"],
+  "files": [
+    "index.mjs",
+    "git-ignored.mjs",
+    "nodes.mjs",
+    "owner.mjs",
+    "promises.mjs"
+  ],
   "packages": ["eslint"],
   "wiring": {
     "kind": "eslint",
@@ -285,6 +291,21 @@
       "id": "standards/test-elapsed-time",
       "section": "11",
       "probe": "src/order/order.test.ts"
+    },
+    {
+      "id": "standards/owner-from-request",
+      "section": "8",
+      "probe": "src/order/order.ts"
+    },
+    {
+      "id": "standards/optional-scope",
+      "section": "7.2",
+      "probe": "src/order/order-repo.ts"
+    },
+    {
+      "id": "standards/session-setting",
+      "section": "7.5",
+      "probe": "src/order/order-repo.ts"
     }
   ]
 }

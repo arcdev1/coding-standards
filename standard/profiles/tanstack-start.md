@@ -3,7 +3,7 @@ name: tanstack-start
 title: TanStack Start
 summary: Full-stack React on TanStack Start, with Drizzle over PostgreSQL, Better Auth, shadcn/ui, Vitest and playwright-bdd.
 references: postgres, drizzle, ci, test-harness, tanstack-testing, visual-directions
-checks: tanstack-lint, postgres-schema, import-loops, ci-workflows, migrations, permission-census, app-config, text-entries, bdd-coverage, statement-counts, host-rules, client-canary, agent-files, loosening
+checks: tanstack-lint, postgres-schema, import-loops, dead-code, copied-code, ci-workflows, migrations, permission-census, app-config, indexed-access, text-entries, bdd-coverage, statement-counts, host-rules, client-canary, agent-files, loosening
 ---
 
 <!-- slot: stack -->
@@ -81,6 +81,21 @@ Use this framework primitive for each concern: [check: second-library, form-subm
 **TypeScript** compiles with `strict`, `noUnusedLocals`, `noUnusedParameters`,
 `noFallthroughCasesInSwitch`, `noUncheckedSideEffectImports`, and `verbatimModuleSyntax`. [check: typescript-flags]
 
+**Every `tsconfig` that compiles the app's source or its tests turns on `noUncheckedIndexedAccess`.** [check: index-option]
+`rows[0]`, `byKey[key]` and the `row` of `const [row] = rows` may then be `undefined`. Test the row,
+then use it:
+
+```ts
+const [found] = await findOrderById({ context, query: { id } })
+if (!found) throw new AppError('NOT_FOUND', 'This order no longer exists.')
+return found
+```
+
+**Never write `found!`, or cast the row to its type, in place of the test.** [check: index-assertion; judgment] Each one is a
+suppression ([§5.3](#53-comments)). It hides the missing row from the compiler, and a person then gets
+a server error where the page should say "not found". No check sees the cast, so in review look for `as`
+on a looked-up value and name the line. In a test, `assert(found)` from Vitest is the test of the row.
+
 **ESLint** starts from the framework's shared config (for this stack,
 `@tanstack/eslint-config`). [check: framework-rule, stated-value, lint-warnings, floating-promise, misused-promise; waiting; judgment] A rule that the framework's config turns on stays on. `.standards.json`
 lists each one that the app lowers, with the reason. Four style rules are off for every app, because
@@ -94,7 +109,13 @@ The sync copies these checks into `standards/`, beside this file: [note]
 
 - **`tanstack-lint`** holds the lint rules this standard needs.
 - **`postgres-schema`** is a test that reads the migrated database.
-- **`import-loops`** reads every import, and refuses a loop between files and an import up the layers.
+- **`import-loops`** reads every import, and refuses a loop between files, an import up the layers,
+  and an import of another slice's repository.
+- **`dead-code`** runs knip, and refuses what nothing uses and what only tests use. It loads the config
+  files of the app's tools, so one that needs a variable gets a value under `env` in `.standards.json`.
+  `entry` there names, with the reason, a file that a tool finds by its name and knip does not know,
+  and the owner approves each one.
+- **`copied-code`** runs jscpd, and refuses a new copy of a piece of code in `src/`.
 - **`ci-workflows`** reads the GitHub and Gitea workflow files.
 - **`migrations`** compares the Drizzle migrations with their journal, their snapshots, the schema,
   and the base branch, and refuses `drizzle-kit push`.
@@ -103,6 +124,8 @@ The sync copies these checks into `standards/`, beside this file: [note]
 - **`app-config`** reads the configuration files, the package scripts, and the file names. It runs no
   config except ESLint's, which ESLint resolves. A value that only a run could tell is stated in
   `.standards.json` with its reason.
+- **`indexed-access`** reads each `tsconfig` with what it extends and refers to, and finds a `!` on a
+  looked-up item.
 - **`text-entries`** reads the app's own texts and the step code. Legal text is quoted in the step, no
   text is empty, and every legal text is listed in `.standards.json`.
 - **`statement-counts`** ships a counter that a test calls, and refuses a listed request that no test
@@ -114,11 +137,11 @@ The sync copies these checks into `standards/`, beside this file: [note]
   markers in the client files.
 - **`agent-files`** counts the characters of `AGENTS.md`, `CLAUDE.md` and the rules that an agent
   loads.
-- **`loosening`** lists what a change loosens in these guards, for the owner's approval.
+- **`loosening`** lists what a change loosens in these guards, and each new exception, for the owner's approval.
 
 You wire in the first two. `standards:check` runs the others itself. [check: standards:check] Every app runs `import-loops`,
-`agent-files` and `loosening`, and never switches one of them off. An app records its old loops, and
-how far its agent files are over the limit, in the baseline.
+`dead-code`, `agent-files` and `loosening`, and never switches one of them off. An app records its old
+loops, its old unused code, and how far its agent files are over the limit, in the baseline.
 
 Spread the lint rules last in the config, after the app's own blocks: [waiting]
 
@@ -556,7 +579,7 @@ These files hold the checks: [check: accessibility-check; waiting]
 
 | File                                | Holds                                                                     |
 | ----------------------------------- | ------------------------------------------------------------------------- |
-| `src/lib/contrast.ts`               | Color parsing (hex, `oklch`), compositing a translucent color, WCAG ratio |
+| `src/test/contrast.ts`              | Color parsing (hex, `oklch`), compositing a translucent color, WCAG ratio |
 | `src/styles.contrast.test.ts`       | The token pairs, each with what uses it, measured in each theme           |
 | `features/steps/a11y.ts`            | The browser check: page tracking, states, themes, widths, exemptions      |
 | `a11y-exemptions.json`              | `tokens` and `pages`, each entry with a `reason`                          |
@@ -566,6 +589,17 @@ The mechanics of both checks are in
 <!-- /slot -->
 
 <!-- slot: 11 -->
+- **What only tests use is in one of these places:** [check: test-only-export] `src/test/`, `src/test-support/`, a folder
+  named `__tests__`, `__mocks__` or `__fixtures__`, a test file, or `features/`, `e2e/`, `playwright/`
+  or `tests/` beside `src/`. The check counts scripts and config files as production. It leaves types
+  out, because a fake needs the type of what it replaces.
+- **Mark a hook for tests with `@internal` and the reason, in a doc comment right above the export.** [check: test-only-export, loosening]
+  The approval job lists each hook that production does not import, and only the owner accepts it.
+
+  ```ts
+  /** @internal A test holds the queue until every request is in it. */
+  export function holdQueue() {}
+  ```
 - **Set the worker cap** as Vitest's `maxWorkers` and Playwright's `workers`. [check: vitest-config, playwright-config] How the worker
   databases are migrated once:
   [`CODING_STANDARDS.tanstack-testing.md`](CODING_STANDARDS.tanstack-testing.md).

@@ -762,7 +762,7 @@ describe('a file that is over the limit when the app adopts the check', () => {
       cwd: app,
     })
     const baseline = before['standards-baseline.json']
-    const reason = 'why not'
+    const reason = 'accepted: why not'
     for (const [change, expected] of [
       [{}, null],
       [
@@ -781,7 +781,7 @@ describe('a file that is over the limit when the app adopts the check', () => {
             exempt: [{ rule: RULE, at: './', count: 50, reason }],
           },
         },
-        `${RULE}: ./, new exemption for 50. Reason given: "why not"`,
+        `${RULE}: ./, new exemption for 50. Reason given: "accepted: why not"`,
       ],
     ]) {
       write(app, { ...before, ...change })

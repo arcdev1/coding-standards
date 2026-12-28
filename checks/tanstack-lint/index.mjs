@@ -13,6 +13,14 @@ import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { gitIgnored } from './git-ignored.mjs'
+import {
+  bare,
+  functionsAround,
+  isFunction,
+  textOf,
+  variableOf,
+} from './nodes.mjs'
+import { optionalScopes, requestOwners, sessionSettings } from './owner.mjs'
 import { floatingPromises, misusedPromises, parser } from './promises.mjs'
 
 // This file is <app>/standards/tanstack-lint/index.mjs.
@@ -66,24 +74,52 @@ const allowed = (() => {
 
 const appPath = (file) => relative(APP, file).split(sep).join('/')
 
+/** The lines where a comment for one line switches off the rule by its name, with a reason. */
+function linesWithReason({ id, sourceCode }) {
+  const { directives } = sourceCode.getDisableDirectives()
+  return directives
+    .filter(
+      ({ value, justification }) =>
+        justification && value.split(',').some((name) => name.trim() === id),
+    )
+    .map(
+      ({ type, node: { loc } }) =>
+        ({
+          'disable-line': loc.start.line,
+          'disable-next-line': loc.end.line + 1,
+        })[type],
+    )
+}
+
 /**
  * A rule from the function that finds its violations. `find({ context, report })`
  * returns an ESLint visitor. A file reports nothing while it has exactly the number
  * of violations its baseline entry allows, everything when it has more, and the
  * stale entry when it has fewer, so an entry can only shrink.
+ *
+ * With `takesReason`, a violation whose line has a comment with a reason does not count.
+ * It is still reported, for the comment to hide, under an id that `standards:check` skips.
  */
-function rule(message, find) {
+function rule(message, find, { takesReason = false } = {}) {
   return {
-    meta: { type: 'problem', schema: [{ type: 'object' }] },
+    meta: {
+      type: 'problem',
+      schema: [{ type: 'object' }],
+      messages: { excused: message },
+    },
     create(context) {
       const at = appPath(context.filename)
       const max = context.options[0]?.allowed?.[at] ?? 0
       const found = []
-      const report = (place, detail) =>
-        found.push({
-          ...(place.type ? { node: place } : { loc: place }),
-          message: detail ?? message,
-        })
+      const excused = takesReason ? linesWithReason(context) : []
+      const report = (place, detail) => {
+        const at = place.type ? { node: place } : { loc: place }
+        // A place is a node, a range, or a point.
+        const { line } = (place.loc ?? place).start ?? place
+        if (excused.includes(line))
+          context.report({ ...at, messageId: 'excused' })
+        else found.push({ ...at, message: detail ?? message })
+      }
       const visitor = find({ context, report })
       return {
         ...visitor,
@@ -133,16 +169,6 @@ const refuseImport = (message, matches) =>
     }
   })
 
-/** The expression inside `x!`, `x as T`, `x satisfies T` and `a?.b`. */
-function bare(node) {
-  while (
-    node &&
-    /^(TS(NonNull|As|Satisfies)Expression|ChainExpression)$/.test(node.type)
-  )
-    node = node.expression
-  return node
-}
-
 /** True when `drizzle()`'s first argument is a connection string, or hides one. */
 function isConnectionString(argument) {
   const node = bare(argument)
@@ -160,24 +186,6 @@ function isConnectionString(argument) {
   return (
     node.type === 'Identifier' && /(url|connectionString)$/i.test(node.name)
   )
-}
-
-/** The text of a string, or of a template with nothing to fill in. */
-function textOf(node) {
-  if (node?.type === 'TemplateLiteral' && node.quasis.length === 1)
-    return node.quasis[0].value.cooked
-  return typeof node?.value === 'string' ? node.value : undefined
-}
-
-const isFunction = (node) =>
-  /^(FunctionDeclaration|(Arrow)?FunctionExpression)$/.test(node.type)
-
-/** The functions around a node, nearest first. */
-function functionsAround(node) {
-  const found = []
-  for (let parent = node.parent; parent; parent = parent.parent)
-    if (isFunction(parent)) found.push(parent)
-  return found
 }
 
 /** True when a node runs on a call, not at module load, as `(() => …)()` does. */
@@ -203,19 +211,6 @@ function isDatabaseModule(from, context) {
     /^src\/(.*\/)?db(\/|\.ts$|$)/.test(path) &&
     !/(^|[/-])schema(\/|\.ts$|$)/.test(path)
   )
-}
-
-/** The variable a name stands for, or undefined for a global. */
-function variableOf(node, context) {
-  for (
-    let scope = context.sourceCode.getScope(node);
-    scope;
-    scope = scope.upper
-  ) {
-    const variable = scope.set.get(node.name)
-    if (variable) return variable
-  }
-  return undefined
 }
 
 /** True for a type that names a connection: one from `src/db/`, Drizzle's own, or `typeof db`. */
@@ -610,7 +605,7 @@ function isCallback(node, context) {
 const sliceOf = (file) => file.match(/^src\/([^/]+)\//)?.[1]
 
 const SUPPRESSION_MESSAGE =
-  'Say why compliant code is not possible: `-- <reason>` after an eslint-disable, or text after @ts-expect-error.'
+  'Say why compliant code is not possible, or why the check is wrong: `-- accepted: <reason>` or `-- false alarm: <reason>` after an eslint-disable or @ts-expect-error. Only the owner approves it (§5.3).'
 
 /** Reports a suppression comment that gives no reason. */
 function checkSuppression({ comment, report }) {
@@ -1300,6 +1295,19 @@ const rules = {
     'Do not assert how long the code took: the answer depends on the machine. Pass a test clock in and assert the time it shows, or assert order and counts (§11).',
     (node, context) => !isElapsedTime(node.arguments[0], context),
   ),
+  'owner-from-request': rule(
+    'This comes from the request and goes into `context`, so a client can act for another owner. Take the owner from the session. Where the caller may pick another account, check that right, and disable this rule on this line with the reason: `// eslint-disable-next-line standards/owner-from-request -- false alarm: <where the right is checked>`, which only the owner approves. A value that is no owner goes in `query` or `input` (§8).',
+    requestOwners,
+    { takesReason: true },
+  ),
+  'optional-scope': rule(
+    "A caller can leave this out, and the query then runs for every owner. Make the scope a required field of a required `context`, as a closed union: `{ kind: 'owner', ownerId }` or `{ kind: 'all' }`. A filter that a caller may leave out goes in `query` (§7.2).",
+    optionalScopes,
+  ),
+  'session-setting': rule(
+    "This setting outlives its transaction, and the next request gets the connection with it. Send `select set_config('app.tenant_id', ${tenantId}, true)` as the first statement of the transaction. Set what is the same for every request on the database or the role, in a migration (§7.5).",
+    sessionSettings,
+  ),
 }
 
 const plugin = { meta: { name: 'arcnovus-standards' }, rules }
@@ -1583,4 +1591,11 @@ export default [
     names: ['test-sleep'],
   }),
   block({ files: TEST_FILES, names: ['test-elapsed-time'] }),
+  block({
+    files: [SOURCE],
+    ignores: [REPO, ...TEST_CODE],
+    names: ['owner-from-request'],
+  }),
+  block({ files: [REPO], ignores: TEST_CODE, names: ['optional-scope'] }),
+  block({ files: [SOURCE], ignores: TEST_CODE, names: ['session-setting'] }),
 ]

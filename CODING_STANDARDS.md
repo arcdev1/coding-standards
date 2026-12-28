@@ -259,6 +259,12 @@ commit. `test:e2e` must pass before a change merges, or at promotion where
 proves that the vendored files are unedited and that each shipped check is in force, and
 it runs the checks that need no test or linter.
 
+**Delete what nothing uses:** a file, an export, a type, or a package. [check: unused-file, unused-export, unused-dependency]
+Where its own file still uses an export, delete only the word `export`. What a framework
+or a tool finds by its name is used, and the project's settings name it where the check
+does not know that tool. Why: every reader has to understand it and every change has to
+keep it working, for nobody.
+
 The stack rules below name the tool behind each step. [check: gate-script] If the toolchain combines a step
 with another, the step keeps its name and runs the combined command.
 
@@ -266,6 +272,21 @@ with another, the step keeps its name and runs the combined command.
 
 **TypeScript** compiles with `strict`, `noUnusedLocals`, `noUnusedParameters`,
 `noFallthroughCasesInSwitch`, `noUncheckedSideEffectImports`, and `verbatimModuleSyntax`. [check: typescript-flags]
+
+**Every `tsconfig` that compiles the app's source or its tests turns on `noUncheckedIndexedAccess`.** [check: index-option]
+`rows[0]`, `byKey[key]` and the `row` of `const [row] = rows` may then be `undefined`. Test the row,
+then use it:
+
+```ts
+const [found] = await findOrderById({ context, query: { id } })
+if (!found) throw new AppError('NOT_FOUND', 'This order no longer exists.')
+return found
+```
+
+**Never write `found!`, or cast the row to its type, in place of the test.** [check: index-assertion; judgment] Each one is a
+suppression ([§5.3](#53-comments)). It hides the missing row from the compiler, and a person then gets
+a server error where the page should say "not found". No check sees the cast, so in review look for `as`
+on a looked-up value and name the line. In a test, `assert(found)` from Vitest is the test of the row.
 
 **ESLint** starts from the framework's shared config (for this stack,
 `@tanstack/eslint-config`). [check: framework-rule, stated-value, lint-warnings, floating-promise, misused-promise; waiting; judgment] A rule that the framework's config turns on stays on. `.standards.json`
@@ -280,7 +301,13 @@ The sync copies these checks into `standards/`, beside this file: [note]
 
 - **`tanstack-lint`** holds the lint rules this standard needs.
 - **`postgres-schema`** is a test that reads the migrated database.
-- **`import-loops`** reads every import, and refuses a loop between files and an import up the layers.
+- **`import-loops`** reads every import, and refuses a loop between files, an import up the layers,
+  and an import of another slice's repository.
+- **`dead-code`** runs knip, and refuses what nothing uses and what only tests use. It loads the config
+  files of the app's tools, so one that needs a variable gets a value under `env` in `.standards.json`.
+  `entry` there names, with the reason, a file that a tool finds by its name and knip does not know,
+  and the owner approves each one.
+- **`copied-code`** runs jscpd, and refuses a new copy of a piece of code in `src/`.
 - **`ci-workflows`** reads the GitHub and Gitea workflow files.
 - **`migrations`** compares the Drizzle migrations with their journal, their snapshots, the schema,
   and the base branch, and refuses `drizzle-kit push`.
@@ -289,6 +316,8 @@ The sync copies these checks into `standards/`, beside this file: [note]
 - **`app-config`** reads the configuration files, the package scripts, and the file names. It runs no
   config except ESLint's, which ESLint resolves. A value that only a run could tell is stated in
   `.standards.json` with its reason.
+- **`indexed-access`** reads each `tsconfig` with what it extends and refers to, and finds a `!` on a
+  looked-up item.
 - **`text-entries`** reads the app's own texts and the step code. Legal text is quoted in the step, no
   text is empty, and every legal text is listed in `.standards.json`.
 - **`statement-counts`** ships a counter that a test calls, and refuses a listed request that no test
@@ -300,11 +329,11 @@ The sync copies these checks into `standards/`, beside this file: [note]
   markers in the client files.
 - **`agent-files`** counts the characters of `AGENTS.md`, `CLAUDE.md` and the rules that an agent
   loads.
-- **`loosening`** lists what a change loosens in these guards, for the owner's approval.
+- **`loosening`** lists what a change loosens in these guards, and each new exception, for the owner's approval.
 
 You wire in the first two. `standards:check` runs the others itself. [check: standards:check] Every app runs `import-loops`,
-`agent-files` and `loosening`, and never switches one of them off. An app records its old loops, and
-how far its agent files are over the limit, in the baseline.
+`dead-code`, `agent-files` and `loosening`, and never switches one of them off. An app records its old
+loops, its old unused code, and how far its agent files are over the limit, in the baseline.
 
 Spread the lint rules last in the config, after the app's own blocks: [waiting]
 
@@ -398,6 +427,13 @@ understood, tested, and moved together, and each new import makes the group larg
 - **A module that wires slices together may import the slices it wires.** [check: shared-home-import, import-loop; waiting] This is the
   composition root, here the auth singleton. The slices it wires never import it back.
   The project's settings name each one.
+- **A slice enters another slice through its service, never through its data access.** [check: slice-repo-import; judgment: design]
+  A type may come from there.
+  - A slice with only a data-access module has no service to call, so the logic of the
+    others calls that module. A service that only passed the calls on would hide nothing
+    ([§5](#5-module-organization)). From the day the slice has a service, they call that.
+  - An import of any other file of another slice is a judgment. Look at what the caller
+    has to know to use it, and name the function of the service that should do it instead.
 
 Slices are under `src/`, one folder each. [check: file-name; waiting] Inside a slice, the filename suffix names the layer:
 
@@ -453,6 +489,35 @@ reader then meets what the module does before how it does it.
 - **Scope.** [note] This applies to modules that carry logic: the service, data-access, and
   library layers. UI component files keep their framework's component-first order, which
   already runs from the top down. Test files are exempt.
+
+**A module hides more than its callers have to know to use it.** [judgment: design] Review looks at each module,
+exported function, and interface that the diff adds:
+
+- **What does it hide?** [judgment: design] Imagine it deleted. When its work comes back in several callers, it
+  earns its place. When nothing comes back, delete it. The reviewer writes in one line what
+  each new module hides from its callers.
+- **Does it only pass its arguments on?** [judgment: design] Then its name has to tell the caller something that
+  the call inside does not: `formatCount` hides a library and its settings. The layers that
+  this standard asks for are thin on purpose. The reviewer names what the name adds, or
+  the call to write in its place.
+- **Does its interface have two real implementations?** [judgment: design] With one, it is a guess about the
+  future: call the code directly. A test's fake is the second only when the test needs it,
+  because the real one is slow, random, or outside the process, such as a clock or a mail
+  server. The reviewer names both, or the test that cannot run without the fake.
+- **Does a caller need all that it offers?** [judgment: design] Look at an entry point with many functions. The
+  reviewer names the ones that no other slice, route or script calls, and the ones that
+  every caller calls together. The first go inside, and the second become one.
+
+**Write a piece of code once.** [check: copied-code; judgment: design] Move what two places need into one
+function, in a place that both may import ([§4](#4-project-structure)). Why: a fault that is
+fixed in one copy stays in the other.
+
+- The check finds a copy of 100 tokens or more, about ten lines. Tests, generated files, the
+  schema and the design system may repeat. [note]
+- It does not see a copy with other names, or a rule that is written again in other words.
+  Look for both. [judgment: design]
+- Two pieces that only look alike today, and change for different reasons, stay apart. The
+  owner accepts that where the check finds them ([§5.3](#53-comments)). [judgment: design]
 
 TypeScript hoists `function` declarations, so they may be defined in any order. [note]
 
@@ -587,31 +652,44 @@ a constraint the types do not show. Comments describe the current state
   comment. Why: a compliant solution needs no comment, and the excuse leaves a known
   defect in place.
 - **A suppression or an exemption is the same kind of excuse.** [check: loosening; judgment] It is a defect until the
-  pull request shows that compliant code is not possible and says what was tried.
-  Declaring a deviation does not make it accepted. This applies to each one a change
-  adds or edits:
+  pull request shows that compliant code is not possible, or that the check is wrong, and
+  says what was tried. This applies to each one a change adds or edits:
   - a lint disable
   - a type suppression (`@ts-expect-error`, `@ts-ignore`, a cast that silences the
     checker)
-  - an entry in an allowlist or exemption file
+  - a comment that hides code from another tool, such as the formatter, the coverage or
+    the secret scan
+  - an entry in an allowlist, an ignore list or an exemption file
+  - a hook that is there for the tests ([§11](#11-testing))
   - a "deviations kept" line
-- **If compliant code could avoid a deviation, only the project owner's decision settles
-  it.** [check: loosening; judgment: people] Record the decision in an ADR or the local profile, and link it from the pull
-  request. Why: the author who declares a deviation is the one asking for it.
+- **Only the project owner accepts an exception, for every check and every rule.** [check: loosening; judgment: people]
+  The author gives the reason and says what was tried. The reviewer checks that the reason
+  is true, and accepts nothing. The approval job asks for the owner's yes
+  ([§12](#12-local-gate)). Record a decision about an exception that no tool lists in an
+  ADR or the local profile, and link it from the pull request. Why: the author who declares
+  a deviation is the one asking for it.
+- **An approval stands.** [check: loosening; judgment] The owner is not asked twice about the same rule, the same code
+  and the same reason. The approval ends when the code changes in meaning or the reason
+  changes. When the rule finds nothing there any more, delete the comment or the entry.
+- **The reason in a comment, or in an entry of `standards-baseline.json`, starts with its
+  kind.** [check: loosening; judgment] The reviewer checks the kind too. Why: the count of each kind shows which
+  check is wrong too often.
+  - `false alarm:` the code follows the rule, and the check is wrong.
+  - `accepted:` the code breaks the rule, and the owner takes that.
 - **Never merge a `TODO` or `FIXME`.** [check: no-todo; waiting] Open an issue for the work and delete the
   comment. Why: an issue is assigned and closed, and nothing tracks a comment.
 - **An entry that excuses code from a rule is an exemption. An entry that records a fact
   is not.** [judgment] A list that classifies each table, or a list of the functions that use a
-  given guard, records facts. An entry for a tool's false positive says why the tool is
-  wrong. It needs no rewrite, since the code already complies.
+  given guard, records facts. An entry for a false alarm says why the check is wrong. The
+  code needs no rewrite, since it already complies.
 - **The change that first adopts a check may fill its exemption file with what the first
   run finds.** [check: standards:check; waiting] Every entry added after that change must meet the rules above. Why: the
   check can start guarding new code before the old findings are fixed.
 - **`standards-baseline.json` is the exemption file of the shipped checks.** [check: standards:check] Its seeded
   entries only shrink, and each `exempt` entry gives its reason.
 - **A suppression or an exemption entry with no reason fails the gate**, wherever the
-  stack's linter, or the test that reads the exemption file, can check it. [check: suppression-reason, standards:check] Why: a
-  reviewer can judge a stated reason, and a missing one is easy to overlook.
+  stack's linter, or the test that reads the exemption file, can check it. [check: suppression-reason, standards:check] Why: the
+  owner can judge a stated reason, and a missing one is easy to overlook.
 - **A module doc comment is optional.** [judgment] Write one only where the module's name, place,
   and exports leave its purpose unclear. First consider a rename or a restructure. Why:
   a module that needs a paragraph to explain it often has the wrong name or does two
@@ -643,6 +721,9 @@ of date when the code changes.
   When a tool can decide a part of the rule, that part gets a check. The rest stays a
   judgment. Why: a check reads every change, and a sentence works only when somebody
   remembers it.
+- **A false alarm is a fault of the check.** [judgment: people] It becomes an example in that check's tests,
+  without names from an app. A rule with two false alarms is fixed, narrowed, or made a
+  judgment before the next release adds a check.
 - **A new rule complies from its first day.** [waiting] An existing rule without a check waits,
   and no rule joins those that wait. In this standard the label `[waiting]` marks each
   one, and a project keeps no list of its own. A change that moves a waiting rule, or
@@ -776,7 +857,7 @@ driver, with no business rules. [check: query-outside-repo; judgment]
   Callers (server functions, route loaders, handlers) never write queries by hand.
 - **Take one argument holding `context` and `query`, and no positional parameters.** [check: repo-one-argument; waiting]
   Every exported function takes a single argument with up to two parts:
-  - **`context`** carries cross-cutting concerns. [waiting]
+  - **`context`** carries cross-cutting concerns. [check: optional-scope; waiting]
     - Its only optional field is the transaction. The transaction is enlist-or-open: the
       function uses the caller's transaction, or opens one. Several calls can then run
       as one atomic unit.
@@ -790,7 +871,7 @@ driver, with no business rules. [check: query-outside-repo; judgment]
   - **`query`** holds the call's own parameters: the lookup criteria (`{ email }`) or
     the write payload (`{ id, expectedVersion, input }`). [waiting]
 - **Make owner scope a required, closed value on `context`, so that a missing scope
-  fails closed.** [check: repo-permission; waiting] This applies when rows belong to owners and a caller may see only its
+  fails closed.** [check: repo-permission, optional-scope; waiting] This applies when rows belong to owners and a caller may see only its
   own.
   - Type the scope as a closed union with no unset state: `{ kind: 'owner'; ownerId } |
     { kind: 'all' }`. The `all` case is only for a caller the service has cleared to
@@ -986,7 +1067,7 @@ details are in the [reference files](#the-stack-these-standards-assume).
   foreign-key columns included. [check: schema-fk-index; judgment: outside] Check the plan on realistic data before a new query on a
   large or growing table merges. Why: a missing index does not show at a hundred rows,
   and it is a sequential scan at a million.
-- **Use one transaction per unit of work, not one per helper.** [waiting; judgment]
+- **Use one transaction per unit of work, not one per helper.** [check: session-setting; waiting; judgment]
   - The checks a request runs (the tenant check, spending from a rate limit) and the
     work they guard share the request's transaction when they must be consistent with
     it. They share it through the enlist-or-open `context.tx` of
@@ -994,7 +1075,7 @@ details are in the [reference files](#the-stack-these-standards-assume).
   - A helper never opens a transaction of its own around one statement.
   - A read that needs no consistency across statements runs without an explicit
     transaction, unless a transaction-local setting (a row-level-security tenant id)
-    requires one.
+    requires one. Such a setting is never one of the session.
 
   Why: each `BEGIN` and `COMMIT` is a round trip, and a chain of short transactions is
   not atomic where a single one would be.
@@ -1079,7 +1160,7 @@ pooler.
 The service layer is between the transport edge (server functions, handlers, forms) and
 the data-access layer. [note] It owns the rules that neither of them can.
 
-- **Go through the service, never straight to a data-access function.** [check: edge-repo-import; waiting] Callers use
+- **Go through the service, never straight to a data-access function.** [check: edge-repo-import, slice-repo-import; waiting] Callers use
   `placeOrder` or `updateOrder`, so nothing bypasses the service's rules. The service
   alone guarantees a cleaned, normalized, rule-checked, owner-stamped result, whoever
   calls it. That is why the integration tests call the service, not the HTTP edge
@@ -1095,10 +1176,22 @@ the data-access layer. [note] It owns the rules that neither of them can.
   which is their one home. The schema's check repeats some of this on purpose. That is
   safe **only because the operations are idempotent**, so never duplicate one that is
   not.
-- **Take the owner from `context`, never from the payload.** [waiting] The input type carries no
-  owner id. The service takes it from the session on `context`, so a client cannot
-  assign ownership by editing its request.
-- **`input` is what the client sent. `context` is what the server supplies.** [waiting] The
+- **Take the owner from `context`, never from the payload.** [check: owner-from-request; waiting; judgment] The input
+  type carries no owner id. The service takes it from the session on `context`, so a client
+  cannot assign ownership by editing its request.
+  - The lint rule finds a value from the request that goes into the `context` of a call. It
+    does not see an owner that goes on as a plain argument or in `query`.
+  - An administrator, or a member of several organizations, may pick another account. The
+    input type then names it, and the service checks that this caller may pick it, before
+    it uses the id.
+  - The lint rule reports that account too, because it cannot tell whether the right was
+    checked. Check the right, then disable the rule on that line. The reason is
+    `false alarm:` and where the right is checked. Only the owner approves such a comment
+    ([§5.3](#53-comments)). One without a reason is refused.
+  - An input type looks the same with that check and without it. The reviewer finds the
+    check for each account id that an input type holds, and looks that each such reason is
+    true.
+- **`input` is what the client sent. `context` is what the server supplies.** [check: owner-from-request; waiting] The
   service validates `input` and never trusts it for identity or scope. Middleware at the
   edge fills `context` with two kinds of thing:
   - **Who is acting:** [waiting] the user, the organization, the role. These are required and come
@@ -1148,7 +1241,7 @@ the data-access layer. [note] It owns the rules that neither of them can.
 
   | Suffix | What it is |
   | --- | --- |
-  | `*Payload` | untrusted input received over the wire; it carries no owner id or derived column, so one that leaks into it is obvious on sight |
+  | `*Payload` | untrusted input received over the wire; it carries no owner id or derived column, so one that leaks into it is obvious on sight. An account that the caller may pick is the exception |
   | `*Draft` | the cleaned and normalized value inside the service |
   | `*Insert` | one table's row |
   | `*Write` | the whole aggregate |
@@ -1546,7 +1639,7 @@ These files hold the checks: [check: accessibility-check; waiting]
 
 | File                                | Holds                                                                     |
 | ----------------------------------- | ------------------------------------------------------------------------- |
-| `src/lib/contrast.ts`               | Color parsing (hex, `oklch`), compositing a translucent color, WCAG ratio |
+| `src/test/contrast.ts`              | Color parsing (hex, `oklch`), compositing a translucent color, WCAG ratio |
 | `src/styles.contrast.test.ts`       | The token pairs, each with what uses it, measured in each theme           |
 | `features/steps/a11y.ts`            | The browser check: page tracking, states, themes, widths, exemptions      |
 | `a11y-exemptions.json`              | `tokens` and `pages`, each entry with a `reason`                          |
@@ -1581,6 +1674,12 @@ The mechanics of both checks are in
   that already has an exported API: for an aggregate, the service. [judgment] Never assert private
   internals or the order of declarations inside a file. A refactor that preserves
   behavior must not require a test change.
+- **Nothing in the app is there for the tests alone.** [check: test-only-export; judgment] Delete a function that only tests
+  call, together with those tests. An export that its own file uses is not one of these: its
+  test may import it ([§4](#4-project-structure)). What helps the tests is with the tests,
+  in the folders that the stack rules name. Pass in what a test has to control, such as a
+  clock, through `context`. Where that is not possible, a hook in the code says why in its
+  marker, and only the owner accepts it ([§5.3](#53-comments)).
 - **A test must fail when the behavior it names breaks.** [check: require-assertions, forbid-only; judgment] Suppose you delete the code
   under test, or invert its result. A test that still passes proves nothing, and it
   still bills a run on every push. Delete it or rewrite it:
@@ -1665,6 +1764,17 @@ The mechanics of both checks are in
     behind and the connections the server holds. On a many-core machine the default
     reaches dozens of both.
 
+- **What only tests use is in one of these places:** [check: test-only-export] `src/test/`, `src/test-support/`, a folder
+  named `__tests__`, `__mocks__` or `__fixtures__`, a test file, or `features/`, `e2e/`, `playwright/`
+  or `tests/` beside `src/`. The check counts scripts and config files as production. It leaves types
+  out, because a fake needs the type of what it replaces.
+- **Mark a hook for tests with `@internal` and the reason, in a doc comment right above the export.** [check: test-only-export, loosening]
+  The approval job lists each hook that production does not import, and only the owner accepts it.
+
+  ```ts
+  /** @internal A test holds the queue until every request is in it. */
+  export function holdQueue() {}
+  ```
 - **Set the worker cap** as Vitest's `maxWorkers` and Playwright's `workers`. [check: vitest-config, playwright-config] How the worker
   databases are migrated once:
   [`CODING_STANDARDS.tanstack-testing.md`](CODING_STANDARDS.tanstack-testing.md).
@@ -1869,15 +1979,15 @@ The suite's files have these fixed homes: [waiting]
   on the default branch, the production-aligned branch, or a branch someone else is
   building on.
 - **Only the owner approves a loosened guard.** [check: loosening; waiting] A guard is loosened by more allowed
-  violations, a check that is off or gone, a new exemption or setting, a changed gate
+  violations, a check that is off or gone, a new exemption or setting, a new comment or
+  list entry that hides a finding from a tool, a changed gate
   script, or a changed rule of the CI job. A change to the checks or references that a
   profile lists, or to the folder that it covers, needs the owner too: it decides which
   rules say `waiting` and are reviewed by hand. Making a guard tighter in another way needs
   nobody. No agent ever submits a review with the owner's account. Why: a guard that its
   own author can loosen guards nothing.
-- **A kept deviation blocks the merge when compliant code exists**, unless the owner's
-  recorded decision settles it ([§5.3](#53-comments)). [judgment] Why: the compliant version costs
-  least in the change that needs it.
+- **A kept deviation blocks the merge until the owner accepts it** ([§5.3](#53-comments)). [judgment] Why:
+  the compliant version costs least in the change that needs it.
 
 - **The package manager is pnpm** (`pnpx`, not `npx`). [check: package-manager; waiting] Never mix in npm or yarn.
 
@@ -2111,8 +2221,10 @@ shows within a day of the change that broke it, or within a week on a weekly sch
 ## 13. Code-smell baseline
 
 Review also looks for the code smells of Martin Fowler's _Refactoring_ (ch. 3), such as
-duplicated code, feature envy and speculative generality. Each one is a judgment call,
-never a violation, and any rule in this file wins over it.
+feature envy, long functions and data clumps. Each one is a judgment call, never a
+violation, and any rule in this file wins over it. Five of his smells are rules here. Dead
+code fails the gate ([§2](#2-formatting-lint-and-types-automated)). Duplicated code, a lazy
+element, a middle man and speculative generality break [§5](#5-module-organization).
 
 ---
 
@@ -2125,9 +2237,9 @@ too. Then read the diff against the other rules labelled `[waiting]` in the sect
 touches.
 
 1. **Gate green, and its exceptions true?** Do not review again what it catches
-   ([§2](#2-formatting-lint-and-types-automated)). Read the reason of every exemption,
-   suppression and setting that the change adds. Each one is unavoidable or links the
-   owner's decision ([§5.3](#53-comments)).
+   ([§2](#2-formatting-lint-and-types-automated)). For every exemption, suppression,
+   setting and test hook that the change adds, check that the reason and its kind are true.
+   You accept none. Only the owner does ([§5.3](#53-comments)).
 2. **Stack-first?** No hand-written version of a framework primitive, and no edited
    generated code ([§0](#0-first-principle-idiomatic-stack-first)).
 3. **Right permission?** A check sees that a guard is there. You see whether it asks for
@@ -2153,7 +2265,8 @@ touches.
 9. **Failures?** An app error code for a failure that ends the request
    ([§9](#9-errors-and-middleware)). A `Result` only where the direct caller branches on
    it, and never to abort a transaction ([§5.2](#52-return-values)).
-10. **Input?** One lenient shared schema, cleaning in the service, owner from context
+10. **Input?** One lenient shared schema, cleaning in the service, owner from context. For
+    an account id in an input type, the service checks that this caller may pick it
     ([§8](#8-domain--service-layer-and-validation)).
 11. **Order and comments?** A module reads from the top down
     ([§5](#5-module-organization)). A comment says only what the code cannot
@@ -2180,9 +2293,14 @@ touches.
 16. **CI still proves it?** No lane lost a check. A push lane split in two is a recorded
     trial, and its last job fails closed
     ([§12.1](#121-continuous-integration-and-deploys)).
-17. **TanStack specifics?** A module that holds a secret is the leaf with the `server-only` marker
+17. **Does each new module earn its place?** Write what each one hides from its callers.
+    Name the two implementations of each new interface, or the test that needs the fake.
+    Look for a function that only passes its arguments on, and for an entry point that
+    offers what no caller outside needs ([§5](#5-module-organization)). Look at each new
+    import of another slice's inner file ([§4](#4-project-structure)).
+18. **TanStack specifics?** A module that holds a secret is the leaf with the `server-only` marker
    ([§6](#6-server--client-boundary)). No screen fetches on mount what its route could load
    ([§7.5](#75-round-trips-and-connections)). A new error code has its status
    ([§9](#9-errors-and-middleware)).
-18. **Code smells?** Go through [§13](#13-code-smell-baseline) and flag findings as
+19. **Code smells?** Go through [§13](#13-code-smell-baseline) and flag findings as
     judgment calls, not hard violations.

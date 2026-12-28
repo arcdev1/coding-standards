@@ -1,11 +1,15 @@
 // Prints what this branch loosens, on a developer's machine and in CI. It fails nothing: a
 // change could edit this file as well. The approval job (standards-approval.yml) is what
 // asks for the owner's yes.
-import { APPROVAL_FILE, compare } from './compare.mjs'
+import { readFileSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+
+import { APPROVAL_FILE, compare, exceptionsIn } from './compare.mjs'
 import {
   ask,
   baseOf,
   changesBetween,
+  git,
   shortName,
   tipOf,
   treeOf,
@@ -70,4 +74,24 @@ export async function run({ app, parseProfile, print = console.log }) {
     }
   })
   return { findings: [] }
+}
+
+/**
+ * The exceptions in the files of `app`, and how many there are of each rule and kind.
+ * `standards-sync.mjs --exceptions` prints it.
+ */
+export function exceptionsOf({ app }) {
+  const isFile = (file) =>
+    statSync(join(app, file), { throwIfNoEntry: false })?.isFile() ?? false
+  const listed = git(app, ['ls-files', '-zco', '--exclude-standard'])
+  const files = listed.split('\0').filter((file) => file && isFile(file))
+  const known = new Set(files)
+  const read = (file) =>
+    known.has(file) ? readFileSync(join(app, file), 'utf8') : null
+  const exceptions = exceptionsIn({ files, read })
+  const groups = Map.groupBy(exceptions, ({ rule, kind }) => `${rule}\n${kind}`)
+  const counts = [...groups.values()].map((all) => ({
+    ...{ rule: all[0].rule, kind: all[0].kind, count: all.length },
+  }))
+  return { counts, exceptions }
 }

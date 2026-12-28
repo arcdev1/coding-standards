@@ -11,6 +11,7 @@ import {
   lint,
   makeApp,
   makeSource,
+  only,
   readJson,
   ROOT,
   runner,
@@ -236,6 +237,124 @@ for (const eslint of ESLINTS) {
       })
       assert.throws(() => lint(app), /clockModules/)
     }
+  })
+
+  test(`${eslint}: an app without owned data has nothing to do for the rules on owners`, () => {
+    const app = synced({
+      eslint,
+      files: {
+        'src/db/index.ts': `import '@tanstack/react-start/server-only'
+import { Pool } from 'pg'
+const pool = new Pool(options)
+pool.on('connect', (client) => client.query("SET TIME ZONE 'UTC'"))
+export const conn = (context?: { tx?: Transaction }) => context?.tx ?? db
+`,
+        'src/page/page-repo.ts': `import { and, eq, lt } from 'drizzle-orm'
+type Context = { tx?: Transaction; signal?: AbortSignal }
+export const findPage = ({ context, query }: { context?: Context; query: { id: string; locale?: string } }) =>
+  conn(context).query.page.findMany({ where: and(eq(page.id, query.id), eq(page.locale, query.locale ?? 'en')) })
+export const insertPage = ({ context, query }: { context?: Context; query: { input: NewPage } }) =>
+  conn(context).insert(page).values(query.input)
+export const purgePages = ({ context, query }: { context?: Context; query: { now: Date } }) =>
+  conn(context).delete(page).where(lt(page.expiresAt, query.now))
+`,
+        'src/page/page.ts': `import { findPage, insertPage } from './page-repo'
+export async function addPage({ context, input }: { context: Runtime; input: PagePayload }) {
+  const existing = await findPage({ query: { id: input.parentId } })
+  if (existing.length === 0) throw new AppError('NOT_FOUND', 'No parent', { context: { parentId: input.parentId } })
+  return inTransaction(context, (tx) => insertPage({ context: { tx }, query: { input: clean(input) } }))
+}
+`,
+        'src/page/page-fns.ts': `export const addPageFn = createServerFn({ method: 'POST' })
+  .validator(pageSchema)
+  .handler(({ context, data }) => addPage({ context: { clock: context.clock, locale: data.locale }, input: data }))
+`,
+      },
+    })
+    const found = lint(app)
+    for (const rule of [
+      'owner-from-request',
+      'optional-scope',
+      'session-setting',
+    ])
+      assert.equal(found[`standards/${rule}`], undefined, rule)
+  })
+
+  test(`${eslint}: a long chain of constants does not hold up the lint`, () => {
+    const chain = Array.from(
+      { length: 40 },
+      (_, i) => `  const v${i + 1} = v${i} ?? v${i}\n`,
+    )
+    const app = synced({
+      eslint,
+      files: {
+        'src/order/order.ts': `import { insertOrder } from './order-repo'
+export function place({ input }) {
+  const v0 = { ownerId: input.ownerId }
+${chain.join('')}  return insertOrder({ context: { scope: v40 } })
+}
+`,
+      },
+    })
+    assert.deepEqual(lint(app), {
+      'standards/owner-from-request': ['src/order/order.ts:3'],
+    })
+  })
+
+  test(`${eslint}: a comment with a reason lets the caller pick an owner, and no other comment does`, () => {
+    const file = (comment) => `import { listOrders } from './order-repo'
+export const list = ({ input }) =>
+  listOrders({
+    context: {
+      ${comment}
+      scope: { kind: 'owner', ownerId: input.accountId },
+    },
+  })
+`
+    const rule = 'standards/owner-from-request'
+    const app = synced({
+      eslint,
+      files: {
+        '.standards.json': { checks: only({ 'tanstack-lint': {} }) },
+        'src/order/order-repo.ts': 'export const listOrders = () => []\n',
+        // The app had this fault before it had the check.
+        'src/order/old.ts': file('// The scope.'),
+      },
+    })
+    const adopted = runner(app, ['--baseline'])
+    assert.equal(adopted.code, 0, adopted.out)
+    assert.ok(adopted.out.includes(`${rule}: adopted with 1`), adopted.out)
+
+    const next = `// eslint-disable-next-line ${rule}`
+    const reason = '-- requirePermission above'
+    write(app, {
+      'src/order/a.ts': file(`${next} ${reason}`),
+      'src/order/b.ts': file(
+        `/* eslint-disable-next-line ${rule} ${reason} */`,
+      ),
+      // Beside a fault in the baseline, which still counts as one.
+      'src/order/old.ts': `${file('// The scope.')}${file(`${next} ${reason}`)
+        .replace(/^import.*\n/, '')
+        .replace('list =', 'listFor =')}`,
+    })
+    assert.deepEqual(lint(app), {})
+    const accepted = runner(app, ['--check'])
+    assert.equal(accepted.code, 0, accepted.out)
+
+    const refused = {
+      'src/order/no-reason.ts': file(next),
+      'src/order/every-rule.ts': file(`// eslint-disable-next-line ${reason}`),
+      'src/order/whole-file.ts': `/* eslint-disable ${rule} ${reason} */\n${file('// The scope.')}`,
+    }
+    write(app, refused)
+    assert.deepEqual(lint(app), {
+      'standards/suppression-reason': ['src/order/no-reason.ts:5'],
+    })
+    const { code, out } = runner(app, ['--check'])
+    assert.equal(code, 1, out)
+    for (const at of Object.keys(refused))
+      assert.ok(out.includes(`${rule}: ${at}:`), `${at}\n${out}`)
+    assert.ok(!/order\/(a|b|old)\.ts/.test(out), out)
   })
 
   test(`${eslint}: the vendored folder is not linted`, () => {

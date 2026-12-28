@@ -1,0 +1,20 @@
+{
+  "name": "dead-code",
+  "title": "No unused file, export, type or dependency, and no export that only tests use",
+  "required": true,
+  "files": ["index.mjs", "git-ignored.mjs", "hooks.mjs", "knip.mjs"],
+  "packages": ["knip@6.58.0"],
+  "wiring": { "kind": "run" },
+  "settings": [
+    "entry: files that a framework or a tool finds by name, where knip does not know it, as [{ \"files\": [\"src/jobs\"], \"reason\": \"the scheduler starts each job by its file name\" }]. Each is a path from the app's root: a file, or a folder with all that it holds.",
+    "env: values that let the config files of the app's tools load, such as { \"DATABASE_URL\": \"postgres://localhost/app_test\" }. knip loads those files, and connects to nothing. Never a real key."
+  ],
+  "tightens": { "entry": "removed" },
+  "exceptions": ["entry"],
+  "rules": [
+    { "id": "standards/unused-file", "section": "2" },
+    { "id": "standards/unused-export", "section": "2" },
+    { "id": "standards/unused-dependency", "section": "2" },
+    { "id": "standards/test-only-export", "section": "11", "takesHooks": true }
+  ]
+}

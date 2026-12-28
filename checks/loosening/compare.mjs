@@ -6,6 +6,7 @@
 import { posix } from 'node:path'
 
 import { ciChanges, readCi, runTexts, startedBy } from './ci.mjs'
+import { commentChanges, silencersIn } from './comments.mjs'
 import {
   calledScripts,
   checksLess,
@@ -15,7 +16,10 @@ import {
   sameCommand,
   toolText,
 } from './gate-commands.mjs'
-import { contentOf, plain } from './text.mjs'
+import { entryChanges } from './entry-changes.mjs'
+import { hookChanges } from './hook-changes.mjs'
+import { ignoreListChanges } from './ignore-lists.mjs'
+import { contentOf, given, kindOf, plain } from './text.mjs'
 import { toolConfigChanges } from './tool-configs.mjs'
 
 const GATE_SCRIPTS = ['check', 'lint', 'typecheck', 'test', 'standards:check']
@@ -42,14 +46,15 @@ const json = (tree, file) => {
   }
 }
 
+/** What TanStack Router writes. No other generated file is left out by its name. */
+const GENERATED = /(^|\/)routeTree\.gen\.ts$/
 const quote = (reason) => (reason ? ` Reason given: "${reason}"` : '')
 // Files that decide what a gate finds, in a form this program cannot judge.
 const UNREAD = new RegExp(
   [
     String.raw`(^|/)(eslint|prettier|stylelint|knip|drizzle)\.config\.[cm]?[jt]s$`,
-    String.raw`(^|/)\.(eslint|prettier|gitleaks|stylelint)ignore$`,
     String.raw`(^|/)\.(prettier|stylelint|oxlint)rc(\.\w+)?$`,
-    String.raw`(^|/)(\.gitleaks\.toml|biome\.jsonc?|knip\.jsonc?)$`,
+    String.raw`(^|/)(biome|knip)\.jsonc?$`,
     String.raw`(^|/)(tsconfig[\w.-]*\.json|\.npmrc|\.pnpmfile\.c?js|pnpm-workspace\.yaml)$`,
   ].join('|'),
 )
@@ -99,7 +104,7 @@ function readApp({ tree, folder }) {
 
 // ---- the baseline ----
 
-const PLACE = / -> |#/
+const PLACE = / <?-> |#/
 // A place that ends in `/` is a folder. The files there that an agent loads count together.
 // A `.claude` or a `rules` without more is a link.
 const AGENT_FILE =
@@ -139,12 +144,11 @@ function nameBefore({ path, folder, renamed, trees }) {
 function placeBefore({ at, ...change }) {
   const [file] = at.split('#')
   const name = at.slice(file.length)
-  return (
-    file
-      .split(' -> ')
-      .map((path) => nameBefore({ path, ...change }))
-      .join(' -> ') + name
-  )
+  // A pair with no direction has its files in order, so a new name can turn it round.
+  const isPair = file.includes(' <-> ')
+  const arrow = isPair ? ' <-> ' : ' -> '
+  const old = file.split(arrow).map((path) => nameBefore({ path, ...change }))
+  return (isPair ? old.sort() : old).join(arrow) + name
 }
 
 /** True when the change gives new content to `path`, or to an agent file of that folder. */
@@ -212,13 +216,15 @@ function baselineChanges({ before, after, folder, changes, trees }) {
         at,
         count: count + (last?.count ?? 0),
         reason: last ? `${last.reason}; ${reason}` : reason,
+        kind: last && !last.kind ? null : kindOf(reason),
       })
     }
     return found
   }
+  const exceptions = []
   const old = exempted(before.exempt, same)
   for (const [key, entry] of exempted(after.exempt, mapped)) {
-    const { rule, at, count, reason } = entry
+    const { rule, at, count, reason, kind } = entry
     const last = old.get(key)
     const what = !last
       ? `new exemption${count > 1 ? ` for ${count}` : ''}`
@@ -227,9 +233,15 @@ function baselineChanges({ before, after, folder, changes, trees }) {
         : reason !== last.reason
           ? 'exemption with another reason'
           : null
-    if (what) lines.push(`${rule}: ${at}, ${what}.${quote(reason)}`)
+    if (what)
+      exceptions.push({
+        line: `${rule}: ${at}, ${what}.${given(reason, kind)}`,
+        kind,
+        // The entry says nothing of the code, so its yes holds in this pull request only.
+        keys: [],
+      })
   }
-  return { lines, notes: [] }
+  return { lines, notes: [], exceptions }
 }
 
 // ---- the app's own answers in .standards.json ----
@@ -516,10 +528,12 @@ function settingChanges({ before, after }) {
       if (tightens === 'removed' && added.length === 0) continue
       const text = `${name}: setting ${key}${added.length ? `, added ${added.join(', ')}` : ''}${removed.length ? `, removed ${removed.join(', ')}` : ''}`
       // The check, or this setting of it, came with the release the change adopts. One
-      // that no check describes is no such setting.
+      // that no check describes is no such setting. `"exceptions": ["entry"]` in check.json
+      // names a setting that lets findings through, and the owner sees those all the same.
       const isNew =
         !describes(before.manifests[name], key) &&
-        describes(after.manifests[name], key)
+        describes(after.manifests[name], key) &&
+        !after.manifests[name].exceptions?.includes(key)
       ;(isNew ? notes : lines).push(text)
     }
   }
@@ -548,6 +562,9 @@ function sourceOf(file) {
   const [, check] = file.match(/^standards\/(.+)$/) ?? []
   return check ? `checks/${check}` : null
 }
+
+/** True for a file that the sync writes, by its path in the app. */
+const isOfStandard = (file) => sourceOf(file) !== null || TEXT.test(file)
 
 /**
  * Compares the vendored files with the release that .standards-version names. `standard`
@@ -582,7 +599,7 @@ async function ownFileChanges(input) {
     files
       .filter((file) => file.startsWith(folder))
       .map((file) => file.slice(folder.length))
-      .filter((file) => sourceOf(file) !== null || TEXT.test(file))
+      .filter(isOfStandard)
   const own = ofApp(trees.after)
   const isUpdate = before.meta?.sha !== after.meta.sha
   const touched = (file) => isUpdate || isTouched(changes, file)
@@ -782,12 +799,46 @@ function hostChanges({ before, after, scripts }) {
   return { results, ran }
 }
 
+// ---- the exceptions ----
+
+/** Says of a file whether the sync or a generator writes it. A release answers for those. */
+const writtenIn = (folders) => (file) =>
+  GENERATED.test(file) ||
+  folders.some(
+    (folder) =>
+      file.startsWith(folder) && isOfStandard(file.slice(folder.length)),
+  )
+
+/** Every exception that `tree` holds: [{ rule, kind, file, code, reason }]. */
+export function exceptionsIn(tree) {
+  const folders = appFolders(tree)
+  const isWritten = writtenIn(folders)
+  const comments = tree.files
+    .filter((file) => !isWritten(file))
+    .flatMap((file) =>
+      silencersIn({ file, text: tree.read(file) }).map(
+        ({ rule, code, reason }) => ({
+          ...{ rule, file, code: code.replace(/^`([^]*)`$/, '$1'), reason },
+        }),
+      ),
+    )
+  const exempt = folders.flatMap((folder) =>
+    readApp({ tree, folder }).exempt.map(({ rule, at, reason }) => ({
+      ...{ rule, file: folder + at, code: null, reason },
+    })),
+  )
+  return [...comments, ...exempt].map(({ rule, ...one }) => ({
+    ...{ rule, kind: kindOf(one.reason) ?? 'not given', ...one },
+  }))
+}
+
 // ---- all of it ----
 
 /**
  * What a change loosens. `before` and `after` are trees, `changes` is what git says of the
  * two, `standard` reads a release of the coding standard, and `parseProfile` is the
  * runner's own. This file cannot import the runner, which waits for it in standards:check.
+ * `exceptions` holds { kind, keys } for each line of `blocked` that is one.
  */
 export async function compare({
   before,
@@ -823,16 +874,27 @@ export async function compare({
       settingChanges(app),
       await ownFileChanges(app),
       scriptChanges(app),
+      hookChanges(app),
+      entryChanges(app),
     ]
     // A repository with several apps says which one each line is about.
     const name = folders.length > 1 ? `${folder || './'} ` : ''
     results.push(
-      ...ofApp.map(({ lines, notes }) => ({
+      ...ofApp.map(({ lines, notes, exceptions = [] }) => ({
         lines: lines.map((line) => name + line),
         notes: notes.map((note) => name + note),
+        exceptions: exceptions.map((one) => ({
+          ...one,
+          line: name + one.line,
+        })),
       })),
     )
   }
+
+  results.push(
+    commentChanges({ trees, changes, isWritten: writtenIn(folders) }),
+    ignoreListChanges({ trees, changes }),
+  )
 
   // A script whose own text changed is told above. Here both sides read the old text, so
   // only what CI calls can differ.
@@ -862,5 +924,14 @@ export async function compare({
   const unique = (key) => [
     ...new Set(results.flatMap((found) => found[key]).map(plain)),
   ]
-  return { blocked: unique('lines'), notes: unique('notes') }
+  const exceptions = new Map(
+    results
+      .flatMap((found) => found.exceptions ?? [])
+      .map(({ line, ...one }) => [plain(line), one]),
+  )
+  return {
+    blocked: [...unique('lines'), ...exceptions.keys()],
+    notes: unique('notes'),
+    exceptions,
+  }
 }

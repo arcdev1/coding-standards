@@ -24,8 +24,8 @@ export const ESLINTS = ['eslint9', 'eslint10']
  * `describe` of node:test, where an error in the set-up is a test that fails. Node 22 prints
  * a suite that throws before its first test as `not ok`, and the run still exits with 0.
  */
-export const describe = (name, define) =>
-  nodeDescribe(name, async () => {
+export const describe = (name, define, options = {}) =>
+  nodeDescribe(name, options, async () => {
     try {
       await define()
     } catch (error) {
@@ -92,7 +92,12 @@ const git = (dir, args) => {
   return execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', env })
 }
 
-const NAMED = ['-c', 'user.name=test', '-c', 'user.email=test@example.com']
+export const NAMED = [
+  '-c',
+  'user.name=test',
+  '-c',
+  'user.email=test@example.com',
+]
 
 export function commitAll(dir) {
   git(dir, ['add', '-A'])
@@ -232,6 +237,10 @@ export function makeApp({ eslint = 'eslint10', files = {} } = {}) {
     'yaml',
   ])
     symlinkSync(join(ROOT, 'node_modules', name), join(modules, name))
+  write(modules, {
+    'knip/package.json': { version: '6.0.0', bin: { knip: 'knip.mjs' } },
+    'knip/knip.mjs': readFileSync(join(ROOT, 'test/quiet-knip.mjs'), 'utf8'),
+  })
   // A file that imports a check which is off would import a file that is not there.
   const { checks = {} } = files['.standards.json'] ?? {}
   const uses = (name) => checks[name]?.off === undefined

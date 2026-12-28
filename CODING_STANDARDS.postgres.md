@@ -76,7 +76,7 @@ connections. Its pool mode decides when a server connection goes back to the poo
 - **statement**: after each statement. Multi-statement transactions are refused.
 
 Transaction mode "breaks a few session-based features", and works only "when the application
-cooperates" [6]. [waiting] Under it, the next transaction may run on a different server connection.
+cooperates" [6]. [check: session-setting; waiting] Under it, the next transaction may run on a different server connection.
 Anything that outlives a transaction is then lost, or leaks to another client. Under transaction
 mode, never use any of these [6]:
 

@@ -298,7 +298,7 @@ Build an index on a populated table `CONCURRENTLY`, in a tracked custom migratio
   - after the transaction
   - on the after-response register, as above
   - in an outbox row the callback inserts, when the send must happen exactly once with the write
-- **Make session settings transaction-local.** [waiting] Write a row-level security setting as
+- **Make session settings transaction-local.** [check: session-setting; waiting] Write a row-level security setting as
   `select set_config('app.tenant_id', ${tenantId}, true)`, the first statement in the transaction.
   Never use a session-level `SET` (see the PostgreSQL reference on transaction-mode poolers).
 - **Abort with a throw.** [waiting] `tx.rollback()` throws to roll back. An app error thrown from the

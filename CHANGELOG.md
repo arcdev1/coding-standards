@@ -13,6 +13,44 @@ app records what it already has with `--baseline`, so none of its existing code 
 code is held to the check. `standards:check` still fails between the sync and that first
 `--baseline`, so both go in one pull request.
 
+## 6.4.0 — 2026-12-28
+
+Three lint rules hold the first parts of who owns the data. They are in `tanstack-lint`, so only a
+`tanstack-start` app gets them.
+
+**What an app does:** sync, then run `node scripts/standards-sync.mjs --baseline`, in one pull request.
+`standards:check` fails between the two. There is nothing to set up, and the baseline holds the faults
+that an app already has. In an app without owned data the rules find nothing.
+
+Added:
+
+- `owner-from-request` (core §8): an id from the request goes into the `context` of a call, and the
+  function did not check it first. The request is `input`, and `data` in a server function or middleware.
+  - **It leaves alone what a reader has to judge.** Before the call or around it, the function asks who is
+    acting, as in `if (!can(context.org.role, …)) throw`, or hands the id to another function, as in
+    `assertMember({ … })`. An administrator who picks another account passes in this way, and so does an id
+    that the server looked up. The check cannot tell whether that decision is right.
+  - **An account in `query` passes too,** as in `query: { ownerId: input.accountId }` beside a scope that
+    comes from the session.
+  - **It reads one function.** Where only the middleware of the server function asks for the right, it
+    reports the service: a service checks for itself, whoever calls it.
+- `optional-scope` (core §7.2): a field of a repository's `context` limits the rows, and a caller can leave
+  it out. The type says so with `scope?`, `| undefined`, `Partial<…>`, or a `context?` around it. It reads
+  types that are in the same file.
+- `session-setting` (core §7.5, `drizzle` §7, `postgres` §3): `set_config(…, false)`, or a `SET` without
+  `LOCAL`, on a pooled connection. A fixed setting in `pool.on('connect', …)` passes, and so does a
+  `new Client()` of your own.
+
+Rules whose meaning changes:
+
+- Core §8, "Take the owner from `context`": the text now names the exception. A caller who may pick another
+  account, such as an administrator, names it in the input, and the service checks that right before it
+  uses the id. The reviewer finds that check for each account id in an input type. The `*Payload` row and
+  §14 say the same.
+
+**Not a check:** an owner id in a `*Payload` type. The payload of an administrator who picks an account looks
+the same as a faulty one, so that part is a judgment.
+
 ## 6.3.2 — 2026-12-28
 
 Two rules are deleted, with the owner's yes (core §5.4). A tool could decide each of them, and neither is

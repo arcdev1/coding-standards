@@ -238,6 +238,69 @@ for (const eslint of ESLINTS) {
     }
   })
 
+  test(`${eslint}: an app without owned data has nothing to do for the rules on owners`, () => {
+    const app = synced({
+      eslint,
+      files: {
+        'src/db/index.ts': `import '@tanstack/react-start/server-only'
+import { Pool } from 'pg'
+const pool = new Pool(options)
+pool.on('connect', (client) => client.query("SET TIME ZONE 'UTC'"))
+export const conn = (context?: { tx?: Transaction }) => context?.tx ?? db
+`,
+        'src/page/page-repo.ts': `import { and, eq, lt } from 'drizzle-orm'
+type Context = { tx?: Transaction; signal?: AbortSignal }
+export const findPage = ({ context, query }: { context?: Context; query: { id: string; locale?: string } }) =>
+  conn(context).query.page.findMany({ where: and(eq(page.id, query.id), eq(page.locale, query.locale ?? 'en')) })
+export const insertPage = ({ context, query }: { context?: Context; query: { input: NewPage } }) =>
+  conn(context).insert(page).values(query.input)
+export const purgePages = ({ context, query }: { context?: Context; query: { now: Date } }) =>
+  conn(context).delete(page).where(lt(page.expiresAt, query.now))
+`,
+        'src/page/page.ts': `import { findPage, insertPage } from './page-repo'
+export async function addPage({ context, input }: { context: Runtime; input: PagePayload }) {
+  const existing = await findPage({ query: { id: input.parentId } })
+  if (existing.length === 0) throw new AppError('NOT_FOUND', 'No parent', { context: { parentId: input.parentId } })
+  return inTransaction(context, (tx) => insertPage({ context: { tx }, query: { input: clean(input) } }))
+}
+`,
+        'src/page/page-fns.ts': `export const addPageFn = createServerFn({ method: 'POST' })
+  .validator(pageSchema)
+  .handler(({ context, data }) => addPage({ context: { clock: context.clock, locale: data.locale }, input: data }))
+`,
+      },
+    })
+    const found = lint(app)
+    for (const rule of [
+      'owner-from-request',
+      'optional-scope',
+      'session-setting',
+    ])
+      assert.equal(found[`standards/${rule}`], undefined, rule)
+  })
+
+  test(`${eslint}: a long chain of constants does not hold up the lint`, () => {
+    const chain = Array.from(
+      { length: 40 },
+      (_, i) => `  const v${i + 1} = f(v${i}, v${i})\n`,
+    )
+    const app = synced({
+      eslint,
+      files: {
+        'src/order/order.ts': `import { insertOrder } from './order-repo'
+export function place({ context, input }) {
+  const v0 = clean(input)
+${chain.join('')}  if (v40.length > MAX) throw new AppError('VALIDATION')
+  return insertOrder({ context: { owner: input.ownerId }, query: { input: v40 } })
+}
+`,
+      },
+    })
+    assert.deepEqual(lint(app)['standards/owner-from-request'], [
+      'src/order/order.ts:45',
+    ])
+  })
+
   test(`${eslint}: the vendored folder is not linted`, () => {
     const app = synced({ eslint })
     assert.deepEqual(lint(app), {})

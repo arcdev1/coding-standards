@@ -32,6 +32,7 @@ import {
   makeSource,
   meetTwice,
   mergeIn,
+  NAMED,
   profileChecks,
   ROOT,
   runner,
@@ -39,8 +40,9 @@ import {
   write,
 } from './support.mjs'
 
+// A CI runner has no name of its own, and git asks for one to commit, merge or rebase.
 const git = (dir, ...args) =>
-  execFileSync('git', ['-C', dir, ...args], {
+  execFileSync('git', ['-C', dir, ...NAMED, ...args], {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
   }).trim()

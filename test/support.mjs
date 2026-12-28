@@ -92,7 +92,12 @@ const git = (dir, args) => {
   return execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', env })
 }
 
-const NAMED = ['-c', 'user.name=test', '-c', 'user.email=test@example.com']
+export const NAMED = [
+  '-c',
+  'user.name=test',
+  '-c',
+  'user.email=test@example.com',
+]
 
 export function commitAll(dir) {
   git(dir, ['add', '-A'])

@@ -477,6 +477,46 @@ test('the auth library may come from a function that makes it once', () => {
     )
 })
 
+test('a route is judged by the keys that it asks for by name, or by the type of its body', () => {
+  const reads = (body) =>
+    `interface Range { from?: string; to?: string }\ninterface Move { roomId: string }\n${route('/api/reports', `async ({ request }) => { ${body} }`)}`
+  each(
+    [
+      `const file = (await request.formData()).get('file') as File | null; return save(file)`,
+      `const form = await request.formData(); if (!form.has('file')) return refuse(); return save(form.get('file'), form.get('note'))`,
+      'const body = (await request.json()) as { from?: string; to?: string }; return save(body)',
+      'const body: Range = await request.json(); return save(body)',
+      'let body: Range\ntry { body = await request.json() } catch { return refuse() }\nreturn save(body)',
+      'const { from, to } = await request.json(); return save(from, to)',
+      'const body = await request.json().catch(() => null); if (body === null) return refuse(); return save(body.from)',
+      `const url = new URL(request.url); return save(url.searchParams.get('page'), url.pathname)`,
+      `const { searchParams } = new URL(request.url); return save(searchParams.get('page'))`,
+    ].map(reads),
+    [],
+  )
+  each(
+    [
+      // An id under its name.
+      `return save((await request.formData()).get('orderId'))`,
+      'const body = (await request.json()) as Move; return save(body)',
+      'const { roomId } = await request.json(); return save(roomId)',
+      'const body = await request.json(); return save(body.order.id)',
+      'const body = await request.json(); return save(body.order.line.id)',
+      `return save(new URL(request.url).searchParams.get('roomId'))`,
+      // The whole of it, or a key that is not written out.
+      'return save(await request.json())',
+      'const body = await request.json(); if (!body) return refuse(); return save(body)',
+      'const { from, ...rest } = await request.json(); return save(from, rest)',
+      'return save((await request.formData()).get(name))',
+      'const url = new URL(request.url); return save(url.search)',
+      'const url = new URL(request.url); return save(url)',
+      'const body = (await request.json()) as unknown; return save(body)',
+      'let body\ntry { body = await request.json() } catch { return refuse() }\nreturn save(body)',
+    ].map(reads),
+    [`${RECORD} src/a.ts#GET`],
+  )
+})
+
 test('a handler may read the headers before it hands the request to the auth library', () => {
   const more = {
     'src/lib/auth.ts': `import { betterAuth } from 'better-auth'\nexport const auth = betterAuth({})\n`,

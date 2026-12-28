@@ -274,8 +274,8 @@ export function inputReader({ ts, parse, fileOf, reader, accounts }) {
   // ---- routes ----
 
   /**
-   * What a handler reads of the request beyond its headers, as keys: those of the schemas
-   * that the body goes into, or { why } where any of it goes elsewhere.
+   * What a handler reads of the request beyond its headers, as keys, or { why } where any of
+   * it goes on in a way that this check cannot follow.
    */
   const requestKeys = ({ node, source }) => {
     const unread = [{ why: 'what it reads from the request' }]
@@ -294,10 +294,9 @@ export function inputReader({ ts, parse, fileOf, reader, accounts }) {
         const isIt =
           ts.isIdentifier(part) && part.text === name && isValue(part)
         if (isIt && !isHarmless(part.parent)) {
-          const schemas = schemasOfBody(requestOf(part), node.body)
+          const request = requestOf(part)
           found.push(
-            ...(schemas?.flatMap((schema) => keysOrBare(schema, source)) ??
-              unread),
+            ...((request && keysOfRead(request, node.body, source)) ?? unread),
           )
         }
         ts.forEachChild(part, visit)
@@ -327,59 +326,182 @@ export function inputReader({ ts, parse, fileOf, reader, accounts }) {
       )
     })
   }
-  /** The schemas that parse the body of a request, or undefined when it goes elsewhere. */
-  const schemasOfBody = (request, scope) => {
-    const read = request?.parent
-    return read &&
-      ts.isPropertyAccessExpression(read) &&
-      /^(text|json|formData)$/.test(read.name.text) &&
+  /** The keys of `request.json()`, `request.url` and so on, or undefined. */
+  const keysOfRead = (request, scope, source) => {
+    const read = request.parent
+    if (!ts.isPropertyAccessExpression(read) || read.expression !== request)
+      return undefined
+    const found = keysOfValue({ scope, source })
+    if (read.name.text === 'url') return found(read)
+    return /^(text|json|formData)$/.test(read.name.text) &&
       ts.isCallExpression(read.parent)
-      ? schemasOf(read.parent, scope)
+      ? found(read.parent)
       : undefined
   }
-  const schemasOf = (node, scope) => {
-    const { parent } = node
-    if (
-      ts.isAwaitExpression(parent) ||
-      ts.isParenthesizedExpression(parent) ||
-      ts.isAsExpression(parent)
-    )
-      return schemasOf(parent, scope)
-    // `(await request.text()) || '{}'`
-    if (
-      ts.isBinaryExpression(parent) &&
-      parent.left === node &&
-      ts.isStringLiteralLike(parent.right)
-    )
-      return schemasOf(parent, scope)
-    if (ts.isCallExpression(parent) && parent.arguments[0] === node) {
-      const { expression } = parent
-      if (/^(JSON\.parse|Object\.fromEntries)$/.test(expression.getText()))
-        return schemasOf(parent, scope)
-      return ts.isPropertyAccessExpression(expression) &&
-        /^(safeParse|parse)(Async)?$/.test(expression.name.text)
-        ? [expression.expression]
-        : undefined
+  /**
+   * What the code takes from a value that the caller sent: the keys of the schema or the type
+   * that it gets, and each key that it asks for by name. Undefined when the value goes on
+   * whole, or a key is not written out.
+   */
+  const keysOfValue = ({ scope, source }) => {
+    const { SyntaxKind } = ts
+    const seen = new Set()
+    const typedAs = (type) => type && keysOfType(type, source).keys
+    const all = (parts) =>
+      parts.length > 0 && parts.every(Boolean) ? parts.flat() : undefined
+    const literal = (node) =>
+      node && ts.isStringLiteralLike(node) ? [{ name: node.text }] : undefined
+
+    /** Every use of a variable that holds the value. */
+    const ofVariable = (name) => {
+      if (seen.has(name)) return []
+      seen.add(name)
+      const uses = []
+      let typed
+      const visit = (part) => {
+        if (ts.isIdentifier(part) && part.text === name && isValue(part)) {
+          const { parent } = part
+          const isDeclared =
+            ts.isVariableDeclaration(parent) && parent.name === part
+          const isSet =
+            ts.isBinaryExpression(parent) &&
+            parent.left === part &&
+            parent.operatorToken.kind === SyntaxKind.EqualsToken
+          if (isDeclared) typed ??= typedAs(parent.type)
+          else if (!isSet && !ts.isBindingElement(parent)) uses.push(from(part))
+        }
+        ts.forEachChild(part, visit)
+      }
+      visit(scope)
+      return typed ?? all(uses)
     }
-    if (
-      !ts.isVariableDeclaration(parent) ||
-      !ts.isIdentifier(parent.name) ||
-      !(parent.parent.flags & ts.NodeFlags.Const)
-    )
-      return undefined
-    const uses = []
-    const visit = (part) => {
+
+    const ofProperty = (node, access, isUrl) => {
+      const name = access.name.text
+      const called =
+        ts.isCallExpression(access.parent) &&
+        access.parent.expression === access &&
+        access.parent
+      if (called) {
+        if (/^(get|getAll|has)$/.test(name)) return literal(called.arguments[0])
+        // `request.json().catch(() => null)`
+        return name === 'catch' ? from(called) : undefined
+      }
+      if (name === 'searchParams') return from(access)
+      if (isUrl)
+        return /^(pathname|origin|host|hostname|protocol|port)$/.test(name)
+          ? []
+          : undefined
+      const deeper = access.parent
+      return [
+        { name },
+        ...(ts.isPropertyAccessExpression(deeper) &&
+        deeper.expression === access &&
+        !(
+          ts.isCallExpression(deeper.parent) &&
+          deeper.parent.expression === deeper
+        )
+          ? ofProperty(access, deeper)
+          : []),
+      ]
+    }
+
+    const from = (node, isUrl = false) => {
+      const { parent } = node
+      if (ts.isAsExpression(parent))
+        return typedAs(parent.type) ?? from(parent, isUrl)
       if (
-        ts.isIdentifier(part) &&
-        part !== parent.name &&
-        part.text === parent.name.text &&
-        isValue(part)
+        ts.isAwaitExpression(parent) ||
+        ts.isParenthesizedExpression(parent) ||
+        ts.isNonNullExpression(parent)
       )
-        uses.push(schemasOf(part, scope))
-      ts.forEachChild(part, visit)
+        return from(parent, isUrl)
+      // Whether there is a value, and of what kind, says no id.
+      if (
+        ts.isTypeOfExpression(parent) ||
+        ts.isPrefixUnaryExpression(parent) ||
+        ts.isIfStatement(parent)
+      )
+        return []
+      if (ts.isBinaryExpression(parent)) {
+        const { left, right, operatorToken } = parent
+        if (
+          [
+            SyntaxKind.EqualsEqualsEqualsToken,
+            SyntaxKind.ExclamationEqualsEqualsToken,
+            SyntaxKind.EqualsEqualsToken,
+            SyntaxKind.ExclamationEqualsToken,
+            SyntaxKind.InstanceOfKeyword,
+          ].includes(operatorToken.kind)
+        )
+          return ts.isLiteralExpression(right) ||
+            isKeyword(right) ||
+            ts.isIdentifier(right)
+            ? []
+            : undefined
+        if (operatorToken.kind === SyntaxKind.EqualsToken && right === node)
+          return ts.isIdentifier(left) ? ofVariable(left.text) : undefined
+        // `(await request.text()) || '{}'`
+        return left === node &&
+          (ts.isLiteralExpression(right) ||
+            (ts.isObjectLiteralExpression(right) &&
+              right.properties.length === 0))
+          ? from(parent)
+          : undefined
+      }
+      if (ts.isPropertyAccessExpression(parent))
+        return ofProperty(node, parent, isUrl)
+      if (ts.isElementAccessExpression(parent) && parent.expression === node)
+        return literal(parent.argumentExpression)
+      if (ts.isNewExpression(parent) && parent.arguments?.[0] === node) {
+        const made = parent.expression.getText()
+        if (made === 'URL') return urlOf(parent)
+        return made === 'URLSearchParams' ? from(parent) : undefined
+      }
+      if (ts.isCallExpression(parent) && parent.arguments[0] === node) {
+        const { expression } = parent
+        if (/^(JSON\.parse|Object\.fromEntries)$/.test(expression.getText()))
+          return from(parent)
+        return ts.isPropertyAccessExpression(expression) &&
+          /^(safeParse|parse)(Async)?$/.test(expression.name.text)
+          ? keysOrBare(expression.expression, source)
+          : undefined
+      }
+      if (!ts.isVariableDeclaration(parent) || parent.initializer !== node)
+        return undefined
+      if (typedAs(parent.type)) return typedAs(parent.type)
+      if (ts.isIdentifier(parent.name)) return ofVariable(parent.name.text)
+      if (!ts.isObjectBindingPattern(parent.name)) return undefined
+      return all(
+        parent.name.elements.map(({ dotDotDotToken, propertyName, name }) => {
+          if (dotDotDotToken) return undefined
+          const key = (propertyName ?? name).getText()
+          return key === 'searchParams' && ts.isIdentifier(name)
+            ? ofVariable(name.text)
+            : [{ name: key }]
+        }),
+      )
     }
-    visit(scope)
-    return uses.length > 0 && uses.every(Boolean) ? uses.flat() : undefined
+    /** `new URL(request.url)`, used in place or through a variable. */
+    const urlOf = (made) => {
+      const { parent } = made
+      if (!ts.isVariableDeclaration(parent)) return from(made, true)
+      if (!ts.isIdentifier(parent.name)) return from(made)
+      const uses = []
+      const visit = (part) => {
+        if (
+          ts.isIdentifier(part) &&
+          part !== parent.name &&
+          part.text === parent.name.text &&
+          isValue(part)
+        )
+          uses.push(from(part, true))
+        ts.forEachChild(part, visit)
+      }
+      visit(scope)
+      return all(uses)
+    }
+    return from
   }
   /** The keys of a schema, and the schema itself where it is one value alone. */
   const keysOrBare = (node, source) => {

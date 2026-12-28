@@ -23,8 +23,9 @@ export function browserGuards({ ts, files, parse, tree, reader, pages }) {
       (ts.isCallExpression(start) || ts.isPropertyAccessExpression(start))
     )
       start = start.expression
+    // A name declared with `let`, or with no value, has none to follow.
     return (
-      start !== undefined &&
+      Boolean(start) &&
       ts.isIdentifier(start) &&
       originalName(start, target.source) === 'createServerFn'
     )
@@ -34,7 +35,7 @@ export function browserGuards({ ts, files, parse, tree, reader, pages }) {
     const target = trace(node, source)
     const made = target?.declared
     return (
-      made !== undefined &&
+      Boolean(made) &&
       ts.isCallExpression(made) &&
       originalName(made.expression, target.source) === 'createAuthClient'
     )

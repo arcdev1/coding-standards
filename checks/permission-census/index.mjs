@@ -9,6 +9,8 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { browserGuards } from './browser-guard.mjs'
 import { findEdges, guardHomes, readApp } from './edges.mjs'
+import { unprovedEndpoints } from './endpoint-proof.mjs'
+import { uncheckedSignIns } from './endpoint-sign-in.mjs'
 import { read } from './files.mjs'
 import { untestedGuards } from './guard-test.mjs'
 import { pageReader } from './pages.mjs'
@@ -82,6 +84,10 @@ export function run({ app, settings }) {
       parse,
     }).map((guard) => ({ ...guard, rule: GUARD_TEST })),
   ]
+  findings.push(
+    ...unprovedEndpoints({ ts, app, edges: closer.edges, texts, fileOf }),
+    ...uncheckedSignIns({ ts, edges: closer.edges, files, parse, fileOf }),
+  )
   const note = silence
     ? ` Git did not say which files it ignores, so a build counts as source here: ${silence}`
     : ''
@@ -156,7 +162,8 @@ function definesNitroHandler({ ts, source: { node: file, imports, own } }) {
 }
 
 const explain = (names) => (finding) => {
-  const { rule, at, path, line } = finding
+  const { rule, at, path, line, say } = finding
+  if (say) return `${path}:${line} ${say}.`
   const { problem, fix } =
     rule === PAGE
       ? aboutPage(finding)

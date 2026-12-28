@@ -33,8 +33,10 @@ decide is a judgment, and the text says what the reviewer looks at and writes do
    - A file that a framework or a tool finds by its name goes under `entry`, with the reason.
    - Pass in what a test has to control through `context`. Where that is not possible, the hook gets
      `/** @internal the reason */` right above its export.
-   - The owner approves each `entry` and each hook, so keep them few.
    - Delete the rest where that is quick. For most exports, only the word `export` goes.
+   - The owner approves each `entry` and each hook, so keep them few. What step 5 records needs no
+     approval. In this one pull request the approval job still runs the `loosening` of the default branch,
+     which does not know them. The owner reads them in the output of `standards:check`.
 5. Run `node scripts/standards-sync.mjs --baseline`. It records what is left, once, and the number may
    only shrink.
 

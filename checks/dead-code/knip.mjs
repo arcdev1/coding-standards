@@ -133,11 +133,7 @@ export function areRoutesNamed({ app, folder }) {
   )
 }
 // The router reads no file or folder whose name starts with a dash.
-const ROUTES = [
-  `src/routes/**/*.${CODE}!`,
-  '!src/routes/**/-*',
-  '!src/routes/**/-*/**',
-]
+const ROUTES = [`src/routes/**/*.${CODE}!`, '!src/routes/**/-*']
 
 /** The folders beside src/ whose code uses the app's, such as scripts/ and server/. */
 const usersBeside = (dir) =>
@@ -227,13 +223,12 @@ const startsWhereOffered = ({ app, production }) =>
     )
 
 /**
- * What git ignores beside src/, such as the output of a build. knip does not ask git itself,
+ * What git ignores at the top of a package, such as the output of a build. knip does not ask git itself,
  * because it would pass over a file that git tracks and .gitignore names.
  */
 function onlyHere({ app, folder }) {
   const { ignores } = gitIgnored(app)
   return readdirSync(join(app, folder), { withFileTypes: true })
-    .filter(({ name }) => name !== 'src')
     .map((entry) => (entry.isDirectory() ? `${entry.name}/**` : entry.name))
     .filter((path) => ignores(posix.join(folder, path)))
 }

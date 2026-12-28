@@ -10,6 +10,7 @@
     "env: values that let the config files of the app's tools load, such as { \"DATABASE_URL\": \"postgres://localhost/app_test\" }. knip loads those files, and connects to nothing. Never a real key."
   ],
   "tightens": { "entry": "removed" },
+  "exceptions": ["entry"],
   "rules": [
     { "id": "standards/unused-file", "section": "2" },
     { "id": "standards/unused-export", "section": "2" },

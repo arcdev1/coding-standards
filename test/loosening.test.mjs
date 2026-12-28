@@ -190,6 +190,11 @@ describe('a hook for tests', () => {
         before: { ...adopted, 'src/queue.ts': hook('Why.') },
         move: [['src/queue.ts', 'src/late/queue.ts']],
       }),
+      passes({
+        before: { ...adopted, 'src/queue.ts': hook('Why.') },
+        move: [['src/queue.ts', 'src/late/queue.ts']],
+        after: { 'src/late/queue.ts': `${hook('Why.')}1\n` },
+      }),
     ]))
 
   test('what the check does not take as a hook gives none', () =>

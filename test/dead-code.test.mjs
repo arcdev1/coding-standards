@@ -489,7 +489,7 @@ test('a route counts before its generated tree exists', () => {
 test('git ignores the generated tree, and the check reads it all the same', async () => {
   const routes = Array.from({ length: 12 }, (_, i) => `r${i}`)
   const app = shopWith({
-    '.gitignore': 'node_modules\nsrc/routeTree.gen.ts\nout/\nsrc/try.ts\n',
+    '.gitignore': 'node_modules\nsrc/routeTree.gen.ts\nout/\nsrc/try/\n',
     'src/routeTree.gen.ts':
       SHOP['src/routeTree.gen.ts'] +
       routes
@@ -500,7 +500,9 @@ test('git ignores the generated tree, and the check reads it all the same', asyn
         .join(''),
     // What only this machine has uses nothing, and nobody judges it.
     'out/old.js': `import '../src/lib/kept.ts'\nexport const x = 1\n`,
-    'src/try.ts': 'export const x = 1\n',
+    ...Object.fromEntries(
+      routes.map((name) => [`src/try/${name}.ts`, 'export const x = 1\n']),
+    ),
     ...Object.fromEntries(
       routes.map((name) => [
         `src/routes/${name}.tsx`,
@@ -1065,50 +1067,141 @@ each('no app switches it off', () => {
 })
 
 each(
-  'loosening reports an old finding, an exemption, an entry or a value that is new',
+  'loosening asks the owner about each way past the rules, with its reason',
   async () => {
-    const manifest = readJson(ROOT, 'checks/dead-code/check.json')
-    const meta = { version: '1.0.0', sha: 'a', checks: { 'dead-code': {} } }
-    const adopted = Object.fromEntries(manifest.rules.map(({ id }) => [id, 0]))
-    const tree = ({ settings = {}, exempt = [], seeded = {} }) => {
+    const manifests = Object.fromEntries(
+      ['dead-code', 'import-loops'].map((name) => [
+        name,
+        readJson(ROOT, `checks/${name}/check.json`),
+      ]),
+    )
+    const CLOSED = 'standards/slice-repo-import'
+    // An app that has the checks, or that has none of them yet.
+    const treeOfApp = ({ dead, loops, exempt, seeded, queue, hasChecks }) => {
+      const checks = hasChecks ? { 'dead-code': {}, 'import-loops': {} } : {}
+      const ids = Object.keys(checks).flatMap((name) =>
+        manifests[name].rules.map(({ id }) => [id, 0]),
+      )
       const files = {
-        '.standards-version': meta,
-        '.standards.json': { checks: { 'dead-code': settings } },
-        'standards-baseline.json': { adopted, seeded, exempt },
-        'standards/dead-code/check.json': manifest,
+        '.standards-version': { version: '1.0.0', sha: 'a', checks },
+        '.standards.json': hasChecks
+          ? { checks: { 'dead-code': dead, 'import-loops': loops } }
+          : {},
+        'standards-baseline.json': {
+          adopted: Object.fromEntries(ids),
+          ...{ seeded, exempt },
+        },
+        ...Object.fromEntries(
+          Object.keys(checks).map((name) => [
+            `standards/${name}/check.json`,
+            manifests[name],
+          ]),
+        ),
         'package.json': PACKAGE,
+        'src/queue.ts': queue,
       }
       return {
         files: Object.keys(files),
-        read: (file) => (files[file] ? JSON.stringify(files[file]) : null),
+        read: (file) =>
+          typeof files[file] === 'object'
+            ? JSON.stringify(files[file])
+            : (files[file] ?? null),
       }
     }
     const changes = {
-      changed: new Set(['.standards.json', 'standards-baseline.json']),
+      changed: new Set([
+        ...['.standards.json', 'standards-baseline.json', 'src/queue.ts'],
+      ]),
       renamed: new Map(),
     }
-    const blocked = async (before, after) =>
-      (await compare({ before: tree(before), after: tree(after), changes }))
-        .blocked
-    const entry = [{ files: ['src/jobs'], reason: 'by name' }]
-    const exempt = [
-      { rule: EXPORT, at: 'src/a.ts#a', count: 1, reason: 'a plugin reads it' },
-    ]
-    assert.deepEqual(await blocked({}, { exempt }), [
-      `${EXPORT}: src/a.ts#a, new exemption. Reason given: "a plugin reads it"`,
-    ])
-    const seeded = { [EXPORT]: { 'src/a.ts#a': 1 } }
-    assert.deepEqual(await blocked({}, { seeded }), [
-      `${EXPORT}: src/a.ts#a, 1 more`,
-    ])
-    assert.deepEqual(await blocked({ seeded }, {}), [])
-    assert.deepEqual(await blocked({}, { settings: { entry } }), [
-      `dead-code: setting entry, added ${JSON.stringify(entry[0])}`,
-    ])
-    assert.deepEqual(await blocked({}, { settings: { env: { A: 'x' } } }), [
+    const asks = async (before, after, ...expected) => {
+      const none = { dead: {}, loops: {}, exempt: [], seeded: {}, queue: '' }
+      const [was, is] = [before, after].map((app) =>
+        treeOfApp({ hasChecks: true, ...none, ...app }),
+      )
+      const trees = { before: was, after: is }
+      const { blocked } = await compare({ ...trees, changes })
+      assert.deepEqual(blocked, expected)
+    }
+    /** A new exception and another reason ask the owner. One that goes asks nobody. */
+    const asksOnce = async (wayWith, lineWith) => {
+      await asks({}, wayWith('Old.'), lineWith('Old.', 'new exemption'))
+      await asks(
+        wayWith('Old.'),
+        wayWith('New.'),
+        lineWith('New.', 'exemption with another reason'),
+      )
+      await asks(wayWith('Old.'), {})
+    }
+
+    for (const { rules } of Object.values(manifests))
+      for (const { id: rule } of rules)
+        await asksOnce(
+          (reason) => ({
+            exempt: [{ rule, at: 'src/a.ts', count: 1, reason }],
+          }),
+          (reason, kind) =>
+            `${rule}: src/a.ts, ${kind}. Reason given: "${reason}"`,
+        )
+    const entry = (reason) => ({ files: ['src/jobs'], reason })
+    await asks(
+      {},
+      { dead: { entry: [entry('Old.')] } },
+      `dead-code: setting entry, added ${JSON.stringify(entry('Old.'))}`,
+    )
+    await asks(
+      { dead: { entry: [entry('Old.')] } },
+      { dead: { entry: [entry('New.')] } },
+      `dead-code: setting entry, added ${JSON.stringify(entry('New.'))}, removed ${JSON.stringify(entry('Old.'))}`,
+    )
+    await asks({ dead: { entry: [entry('Old.')] } }, {})
+    await asksOnce(
+      (reason) => ({
+        queue: `/** @internal ${reason} */\nexport const drain = 1\n`,
+      }),
+      (reason) =>
+        `${TEST_ONLY}: src/queue.ts, \`drain\` is a hook for tests. Reason given: "${reason}"`,
+    )
+
+    // A place that the baseline did not have, a value, and a folder that is no slice.
+    for (const rule of [FILE, EXPORT, DEPENDENCY, TEST_ONLY, CLOSED]) {
+      const seeded = { [rule]: { 'src/a.ts': 1 } }
+      await asks({}, { seeded }, `${rule}: src/a.ts, 1 more`)
+      await asks({ seeded }, {})
+    }
+    await asks(
+      {},
+      { dead: { env: { A: 'x' } } },
       'dead-code: setting env, added "A": "x"',
-    ])
-    assert.deepEqual(await blocked({ settings: { entry } }, {}), [])
-    assert.deepEqual(await blocked({ exempt }, {}), [])
+    )
+    await asks(
+      {},
+      { loops: { sharedHomes: ['src/order'] } },
+      'import-loops: setting sharedHomes, added "src/order"',
+    )
+    const packages = ['apps/web', 'apps/api']
+    await asks(
+      { loops: { packages } },
+      { loops: { packages: ['apps/web'] } },
+      'import-loops: setting packages, removed "apps/api"',
+    )
+    const leftOut = [{ folders: ['apps/api'], reason: 'on its own' }]
+    await asks(
+      {},
+      { loops: { leftOut } },
+      `import-loops: setting leftOut, added ${JSON.stringify(leftOut[0])}`,
+    )
+
+    // The change that takes the checks in: what the app had goes in the baseline, and
+    // each exception still asks.
+    await asks(
+      { hasChecks: false },
+      { seeded: { [EXPORT]: { 'src/a.ts': 1 } } },
+    )
+    await asks(
+      { hasChecks: false },
+      { dead: { entry: [entry('Old.')] } },
+      `dead-code: setting entry, added ${JSON.stringify(entry('Old.'))}`,
+    )
   },
 )

@@ -896,6 +896,7 @@ for (const [profile, names] of Object.entries({
     'text-entries',
     'bdd-coverage',
     'statement-counts',
+    'other-owner',
     'host-rules',
     'client-canary',
     'agent-files',

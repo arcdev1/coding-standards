@@ -30,7 +30,8 @@ keep an exemption for each old file. It now names the merge that brought the new
 - The check refuses a hash that is not a commit of the base branch's own line, a merge that has no migration, and
   a merge that kept a migration from before it. Its message prints the command that lists the merges.
 - The owner approves the setting, and each change of it. `loosening` lists both. Taking it out needs nobody.
-- Delete the exemptions of the old files in the same pull request.
+- The hash exists only after the merge. So the pull request that replaces the migrations still needs the exemptions,
+  and the next one writes `restart` and deletes them. `standards:check` fails while both are there.
 
 ## 6.7.0 — 2026-12-28
 

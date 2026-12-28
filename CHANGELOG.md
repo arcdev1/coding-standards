@@ -27,9 +27,10 @@ Added:
 - `owner-from-request` (core §8): an id from the request goes into the `context` of a call, and the
   function did not check it first. The request is `input`, and `data` in a server function or middleware.
   - **It leaves alone what a reader has to judge.** Before the call or around it, the function asks who is
-    acting, as in `if (!can(context.org.role, …)) throw`, or hands the id to another function, as in
-    `assertMember({ … })`. An administrator who picks another account passes in this way, and so does an id
-    that the server looked up. The check cannot tell whether that decision is right.
+    acting, as in `if (!can(context.org.role, …)) throw` or `await requirePermission(context, …)`, or hands
+    the id to another function, as in `assertMember({ … })`. An administrator who picks another account
+    passes in this way, and so does an id that the server looked up. The check cannot tell whether that
+    decision is right. A sign-in, a log line and a rate limit are no such decision.
   - **An account in `query` passes too,** as in `query: { ownerId: input.accountId }` beside a scope that
     comes from the session.
   - **It reads one function.** Where only the middleware of the server function asks for the right, it
@@ -38,8 +39,8 @@ Added:
   it out. The type says so with `scope?`, `| undefined`, `Partial<…>`, or a `context?` around it. It reads
   types that are in the same file.
 - `session-setting` (core §7.5, `drizzle` §7, `postgres` §3): `set_config(…, false)`, or a `SET` without
-  `LOCAL`, on a pooled connection. A fixed setting in `pool.on('connect', …)` passes, and so does a
-  `new Client()` of your own.
+  `LOCAL`, on a pooled connection. A fixed setting in `pool.on('connect', …)` passes, and so do a
+  `new Client()` of your own and a migration that lifts a limit and resets it in the same function.
 
 Rules whose meaning changes:
 

@@ -20,8 +20,9 @@ Fewer wrong findings, after a trial of 6.6.0 on real apps, and three things more
 **What an app does,** in one pull request:
 
 1. **Sync.** Copy the new `scripts/standards-sync.mjs` into the app, then run it.
-2. **Baseline.** Run `node scripts/standards-sync.mjs --baseline`, and commit the file. The new rules, and the ones
-   below that can give new findings, put what they find there.
+2. **Baseline.** Run `node scripts/standards-sync.mjs --baseline`, and commit the file. The two new rules put what
+   they find there. What the four rules under "These can give new findings" find anew is not recorded: correct it, or
+   add an `exempt` entry with a reason, which the owner approves.
 3. **On the host, the owner** requires that a branch is up to date before it merges. On GitHub that is "Require
    branches to be up to date before merging". On Gitea it is "Block merge if pull request is outdated".
    Without it, a green result from before the default branch moved can hide a loosening.

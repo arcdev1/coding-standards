@@ -25,11 +25,15 @@ found".
 
 1. Copy the new `scripts/standards-sync.mjs` into the app, then sync.
 2. Run `node scripts/standards-sync.mjs --baseline`, and commit the file. It records each `tsconfig` that
-   does not have the option yet, and each `!` on a looked-up item. `standards:check` fails until then.
+   does not have the option yet, and each `!` on a looked-up item. `standards:check` fails until then. A
+   recorded `!` that somebody edits counts as new, so replace it with a test then.
 
 **Then turn the option on,** in the same pull request or in one of its own:
 
-1. Set `"noUncheckedIndexedAccess": true` in the `tsconfig` that the others extend, or in each one.
+1. Set `"noUncheckedIndexedAccess": true` in the `tsconfig` that the others extend, or in each one. When
+   that file is one that git ignores, for example because a tool writes it, set the option in your own
+   `tsconfig` itself. In a fresh checkout the file is not there. `standards:check` then stops, and
+   `--baseline` cannot record it.
 2. Run `typecheck`, and fix what the compiler shows: test the row, then use it. Turn the option on before
    you write these tests, because until then the lint refuses them.
 3. Run `--baseline` again. It removes the entry. An entry never comes back by itself, and one that somebody
@@ -52,8 +56,11 @@ Added:
     the text and no types, so it leaves alone what the text does not show to be a list: an item of
     `Promise.all([…])`, of `useState` or of another hook that is not known to return rows, and an item that a
     loop or a parameter takes apart.
-- **Switching the option off again needs the owner.** `standards:check` fails on it, and `loosening` lists
-  each way around that: a baseline entry that comes back, an exemption, and the check switched off.
+- **Only the owner accepts an exception.** `standards:check` fails on an option that is switched off again
+  and on a new `!`, and `loosening` lists each way around that: a baseline entry that comes back or grows,
+  an exemption, another reason for one, and the check switched off. An exemption for a `!` names the file
+  and the code, as in `src/order/order.ts#rows[0]!`, so it lets no other code in that file through. No
+  comment hides a finding.
 
 **Not a check:** a cast, as in `rows[0] as Order`. Only the types tell whether it hides a missing row, so a
 reviewer looks for it.

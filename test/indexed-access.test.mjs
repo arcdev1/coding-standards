@@ -262,7 +262,7 @@ test('in a workspace, each package counts, and any may bring TypeScript', async 
     const { findings } = await run({ app })
     assert.deepEqual(
       findings.map(({ at }) => at),
-      [optionIn('apps/web/config/app.json'), 'apps/web/src/a.ts'],
+      [optionIn('apps/web/config/app.json'), 'apps/web/src/a.ts#[1][0]!'],
     )
   }
 })
@@ -332,11 +332,29 @@ test('an app it cannot judge stops the check', async () => {
     { 'tsconfig.json': { ...lost, ...config({ ...ON, strict: false }) } },
     optionIn('tsconfig.json'),
   )
+  await stops({ 'tsconfig.json': lost }, /in tsconfig\.json itself/)
   const empty = tempDir('indexed-access-empty')
   await assert.rejects(run({ app: empty }), /git gives no answer/)
   execFileSync('git', ['init', '-q', empty])
   write(empty, { 'package.json': {} })
   await assert.rejects(run({ app: empty }), /typescript is not installed/)
+})
+
+test('a tsconfig that sets the option itself needs no file that git ignores', async () => {
+  const made = { '.made/tsconfig.json': config({ strict: true }) }
+  const ignored = { '.gitignore': '.made\n' }
+  const extending = (more) => ({
+    'tsconfig.json': { extends: './.made/tsconfig.json', ...more },
+    ...ignored,
+  })
+  // A fresh checkout does not have the file, and another one says that the option is off.
+  await stops(
+    extending(),
+    /set noUncheckedIndexedAccess to true in tsconfig\.json itself/,
+  )
+  await refuses({ ...extending(), ...made }, optionIn('tsconfig.json'))
+  await accepts(extending(config(ON)))
+  await accepts({ ...extending(config(ON)), ...made })
 })
 
 test('the message says what to do', async () => {
@@ -350,7 +368,6 @@ test('the message says what to do', async () => {
 const FILE = 'src/order/order.ts'
 const inCode = (code) =>
   found({ [FILE]: `declare const rows: string[]\n${code}\nexport {}\n` })
-const finding = `index-assertion ${FILE}`
 
 for (const code of [
   'rows[0]!',
@@ -387,7 +404,10 @@ for (const code of [
   'declare const byId: Record<string, string>; declare const id: string; byId[id]!',
 ])
   test(`index-assertion refuses ${code}`, async () =>
-    assert.deepEqual(await inCode(code), [finding]))
+    assert.match(
+      (await inCode(code)).join('\n'),
+      /^index-assertion src\/order\/order\.ts#.*!$/,
+    ))
 
 for (const code of [
   'const [row] = rows; if (!row) throw new Error("gone"); row.trim()',
@@ -419,7 +439,7 @@ for (const code of [
   test(`index-assertion accepts ${code}`, async () =>
     assert.deepEqual(await inCode(code), []))
 
-test('it counts each one, by file, in tests and components too', async () => {
+test('it names each one by its file and its code, in tests and components too', async () => {
   const code = 'declare const rows: string[]\nrows[0]!\nrows[1]!\nexport {}\n'
   assert.deepEqual(
     await found({
@@ -427,9 +447,9 @@ test('it counts each one, by file, in tests and components too', async () => {
       'src/order/order-page.tsx': 'export const A = (p) => <b>{p.x[0]!}</b>\n',
     }),
     [
-      'index-assertion src/order/order-page.tsx',
-      'index-assertion src/order/order.test.ts',
-      'index-assertion src/order/order.test.ts',
+      'index-assertion src/order/order-page.tsx#p.x[0]!',
+      'index-assertion src/order/order.test.ts#rows[0]!',
+      'index-assertion src/order/order.test.ts#rows[1]!',
     ],
   )
 })
@@ -441,7 +461,7 @@ test('it reads a file that a config compiles only through an import', async () =
       'src/main.ts': "import './order/order'\n",
       [FILE]: 'export const a = [1][0]!\n',
     }),
-    [finding],
+    [`index-assertion ${FILE}#[1][0]!`],
   ))
 
 test('a script with no import has names of its own', async () =>
@@ -464,6 +484,30 @@ test('the message names the line', async () => {
   const app = appWith({ [FILE]: '\nexport const a = [1][0]!\n' })
   const { findings, explain } = await run({ app })
   assert.match(explain(findings).join(), /src\/order\/order\.ts:2 /)
+})
+
+test('the message is also true for an item whose type declares null', async () => {
+  const code =
+    'declare const byId: Record<"a", string | null>; declare const id: "a"; byId[id]!\n'
+  const { findings, explain } = await run({ app: appWith({ [FILE]: code }) })
+  const message = explain(findings).join()
+  assert.match(message, /takes undefined and null out of the type/)
+  assert.match(message, /Test the item, then use it/)
+  assert.doesNotMatch(message, /missing/)
+})
+
+test('no comment hides one', async () => {
+  for (const comment of [
+    '// eslint-disable-next-line',
+    '// @ts-expect-error the list is never empty',
+    '// @ts-ignore',
+    '/* standards/index-assertion: the list is never empty */',
+  ])
+    assert.deepEqual(
+      await inCode(`${comment}\nrows[0]!`),
+      [`index-assertion ${FILE}#rows[0]!`],
+      comment,
+    )
 })
 
 // ---- in an app ----
@@ -565,4 +609,58 @@ test('each way to switch it off again is on the list for the owner', () => {
   sync(app)
   const { out } = runner(app, ['--check'])
   assert.match(out, / - indexed-access: off\. Reason given: "too many errors"/)
+})
+
+test('the owner sees the code and the reason of each `!` that an exemption lets through', () => {
+  const RULE = 'standards/index-assertion'
+  const app = makeApp({
+    files: { ...files(ON), '.gitignore': 'node_modules\n' },
+  })
+  const using = (text) => ({
+    [FILE]: `declare const rows: string[]\nexport const a = ${text}\n`,
+  })
+  const accept = () => {
+    commitAll(app)
+    git(app, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+  }
+  write(app, using('1'))
+  sync(app)
+  const clean = baseline(app)
+  accept()
+  const exempting = (reason, text = 'rows[0]!') => ({
+    'standards-baseline.json': {
+      ...clean,
+      exempt: [{ rule: RULE, at: `${FILE}#${text}`, reason }],
+    },
+  })
+  const check = () => runner(app, ['--check'])
+
+  write(app, { ...using('rows[0]!'), ...exempting('never empty') })
+  const added = check()
+  assert.equal(added.code, 0, added.out)
+  assert.ok(
+    added.out.includes(
+      `  - ${RULE}: ${FILE}#rows[0]!, new exemption. Reason given: "never empty"\n`,
+    ),
+    added.out,
+  )
+  accept()
+  assert.doesNotMatch(check().out, /needs? the owner|exemption/)
+
+  write(app, exempting('filled at the start'))
+  assert.match(
+    check().out,
+    /#rows\[0\]!, exemption with another reason\. Reason given: "filled at the start"/,
+  )
+
+  // The approval is for that code, and for no other in the file.
+  write(app, { ...using('rows[1]!'), ...exempting('never empty') })
+  const swapped = check()
+  assert.equal(swapped.code, 1, swapped.out)
+  assert.match(swapped.out, /order\.ts:2 `rows\[1\]!`/)
+
+  write(app, { ...using('1'), 'standards-baseline.json': clean })
+  const removed = check()
+  assert.equal(removed.code, 0, removed.out)
+  assert.doesNotMatch(removed.out, /exemption/)
 })

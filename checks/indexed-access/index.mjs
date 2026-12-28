@@ -1,6 +1,6 @@
 // Holds the compiler to say when a looked-up item may be missing: the option
 // noUncheckedIndexedAccess is on in each tsconfig that compiles the app's code, and no
-// `!` hides what it says.
+// `!` on such an item stands in place of a test.
 //
 // Vendored from arcdev1/coding-standards. Do not edit: `standards:check` fails on a
 // hand edit.
@@ -31,7 +31,10 @@ export async function run({ app }) {
   for (const { file, options, broken } of projects) {
     if (options[OPTION] !== true) {
       // What the config extends could turn it on.
-      if (broken) throw new Error(broken)
+      if (broken)
+        throw new Error(
+          `${broken} Correct that. When git ignores the file that it extends, set ${OPTION} to true in ${file} itself`,
+        )
       option(
         `${file}#${OPTION}`,
         `${file}: ${OPTION} is not on. Set it to true in this file or in one that it extends, and handle each missing item that the compiler then shows (§2)`,
@@ -54,8 +57,9 @@ export async function run({ app }) {
   for (const { file, line, text } of assertedLookups({ ts, app, files }))
     findings.push({
       rule: 'standards/index-assertion',
-      at: file,
-      message: `${file}:${line} \`${text}\` hides a missing item from the compiler. Test the item, then use it, and go through a list with for … of (§2)`,
+      // An exemption is for this code, and the owner reads it in the list.
+      at: `${file}#${text}`,
+      message: `${file}:${line} \`${text}\` takes undefined and null out of the type, and nothing tests for them. Test the item, then use it, and go through a list with for … of (§2)`,
     })
   return {
     findings,

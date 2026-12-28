@@ -117,7 +117,12 @@ async function runKnip({ app, production, named }) {
     // A config file that knip loads can print, so the result goes to a file.
     ...['--reporter', 'json', '--output-file', `json=${file}`],
   ]
-  const env = { ...process.env, [NAMED]: JSON.stringify(named) }
+  const env = {
+    ...process.env,
+    [NAMED]: JSON.stringify(named),
+    // Else its parser reserves a buffer of some gigabytes, and a CI runner has no room for it.
+    KNIP_DISABLE_RAW_TRANSFER: '1',
+  }
   const options = { cwd: app, encoding: 'utf8', env, maxBuffer: 1024 ** 3 }
   try {
     const { code, out } = await new Promise((done) =>

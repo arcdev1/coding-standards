@@ -110,7 +110,7 @@ export function patterns({ workflow, actions, root, app, appFolder }) {
           : top === 'jobs' && key === 'secrets' && value === 'inherit'
             ? `the workflow that job ${id} calls, with every other secret`
             : null
-    if (!where || !(value === 'inherit' || STORED.test(value))) return []
+    if (!where || !(key === 'secrets' || STORED.test(value))) return []
     return [
       report({
         rule: 'ci-secret-outside-step',
@@ -203,9 +203,10 @@ const reportOnly = ({ items, report, texts, skipsPullRequest }) =>
     .filter(({ step }) => typeof step.run === 'string')
     .filter((item) => !skipsPullRequest(item))
     .filter(
-      ({ step }) =>
+      ({ step, source }) =>
         !isSet(step.id) ||
-        !texts.some(({ value }) =>
+        // A step of a local action is read in the file of that action.
+        ![...texts, ...scalars(source?.content)].some(({ value }) =>
           new RegExp(
             `\\bsteps\\.${step.id}\\.(outcome|conclusion|outputs)\\b`,
           ).test(value),

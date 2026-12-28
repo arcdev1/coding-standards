@@ -10,13 +10,13 @@ behind the numbers are in
 
 The examples target **drizzle-orm 0.45** (relational queries v1) on **pg 8**, the versions
 every project that uses this standard runs. drizzle-orm 1.0 (release candidate) changes the
-relational query syntax, and §11 lists what changes. A number in brackets is a source in
+relational query syntax, and §11 lists what changes. [note] A number in brackets is a source in
 [`docs/sources/drizzle.md`](https://github.com/arcdev1/coding-standards/blob/main/docs/sources/drizzle.md).
 
 ## 1. The database client: one pool, configured
 
 Build **one** `Pool` at module load in the database client module (`src/db/index.ts`,
-server-only), and hand it to Drizzle. Never call `drizzle(connectionString)` in deployed
+server-only), and hand it to Drizzle. [check: pool-outside-db, pool-config, pool-options; waiting] Never call `drizzle(connectionString)` in deployed
 code. It builds a pool with every `pg` default, including the 10-second idle timeout.
 
 ```ts
@@ -46,14 +46,14 @@ pool.on('error', (err) => logger.error({ err }, 'idle pg client error'))
 export const db = drizzle({ client: pool, schema })
 ```
 
-- **Leave `maxLifetimeSeconds` off** unless credentials must be re-checked.
-- **Set `allowExitOnIdle` only in scripts and tests.**
-- **`min` keeps connections once opened.** It does not open them at boot.
+- **Leave `maxLifetimeSeconds` off** unless credentials must be re-checked. [waiting]
+- **Set `allowExitOnIdle` only in scripts and tests.** [waiting]
+- **`min` keeps connections once opened.** [note] It does not open them at boot.
 - **Behind a pooler, keep the idle timeout under the pooler's `client_idle_timeout`** when an
-  operator sets one (PgBouncer leaves it off).
+  operator sets one (PgBouncer leaves it off). [waiting]
 
 **Server-side timeouts** (`statement_timeout`, `lock_timeout`,
-`idle_in_transaction_session_timeout`) belong to the database. Set them in one tracked migration,
+`idle_in_transaction_session_timeout`) belong to the database. [check: schema-timeouts] Set them in one tracked migration,
 which names no role and no database, so it runs on every host:
 
 ```sql
@@ -65,21 +65,21 @@ BEGIN
 END $$;
 ```
 
-- **The login that migrates must own the database,** or have its owner's role.
-- **A connection that is open keeps its old value.** The setting starts with the next connection.
-- **The connection that migrates needs longer limits.** An index on a large table can take more than
+- **The login that migrates must own the database,** or have its owner's role. [note]
+- **A connection that is open keeps its old value.** [note] The setting starts with the next connection.
+- **The connection that migrates needs longer limits.** [waiting] An index on a large table can take more than
   ten seconds, and an app that waits for an advisory lock at start can wait longer than three. Run
   `SET statement_timeout = 0` and `SET lock_timeout = 0` on it first, and reset both before it goes
   back to the pool.
-- **`lock_timeout` also ends a wait for an advisory lock.** An app that takes one chooses the value with
+- **`lock_timeout` also ends a wait for an advisory lock.** [note] An app that takes one chooses the value with
   that wait in mind.
-- **A copy made with `TEMPLATE`, or a restore from a plain dump, does not have the setting.**
+- **A copy made with `TEMPLATE`, or a restore from a plain dump, does not have the setting.** [note]
 
-`pg` can also send them as pool options. Use the pool options only on a direct connection,
+`pg` can also send them as pool options. [waiting] Use the pool options only on a direct connection,
 because `pg` sends them as startup parameters. PgBouncer rejects those unless they are listed
 in its `ignore_startup_parameters`, and then ignores them.
 
-**Managed identity (Entra, IAM).** `password` takes a function. `pg` calls it in each new
+**Managed identity (Entra, IAM).** [waiting] `password` takes a function. `pg` calls it in each new
 client's connect handshake, so it runs once per new physical connection. Cache the token and
 refresh it shortly before it expires:
 
@@ -92,14 +92,14 @@ const pool = new Pool({
 ```
 
 **A second pool** (an audit writer with its own small budget): build it the same way, name it
-for its role, and count it in the budget.
+for its role, and count it in the budget. [waiting]
 
-**Tests:** build their pool with a small `max` and `allowExitOnIdle: true`. The core caps
+**Tests:** [waiting] build their pool with a small `max` and `allowExitOnIdle: true`. The core caps
 workers at eight, and each worker has a pool.
 
 ## 2. Related rows: one statement, not N+1
 
-N+1 queries means one query for the parents, then one more per parent row:
+N+1 queries means one query for the parents, then one more per parent row: [note]
 
 ```ts
 // ✗ one query for the orders, then one per order
@@ -109,7 +109,7 @@ for (const o of orders) {
 }
 ```
 
-Load the children with the parents. The relational query API compiles the whole tree to
+Load the children with the parents. [waiting] The relational query API compiles the whole tree to
 **a single SQL statement** [1]:
 
 ```ts
@@ -123,7 +123,7 @@ const orders = await db.query.order.findMany({
 })
 ```
 
-Or use a join, when the result is flat and bounded by its parent [2]:
+Or use a join, when the result is flat and bounded by its parent [2]: [note]
 
 ```ts
 const lines = await db
@@ -134,11 +134,11 @@ const lines = await db
   .orderBy(asc(orderLine.position))
 ```
 
-A `limit` on a join counts joined rows, so it leaves out some of the last parent's children.
+A `limit` on a join counts joined rows, so it leaves out some of the last parent's children. [waiting]
 To page parents with their children, limit the parents (the relational query above).
 
 When the parents come from elsewhere (another module, an earlier step), fetch the children for
-all of them in **one** query by key, and group them in memory:
+all of them in **one** query by key, and group them in memory: [waiting]
 
 ```ts
 const lines = await db
@@ -148,7 +148,7 @@ const lines = await db
 const byOrder = Map.groupBy(lines, (l) => l.orderId)
 ```
 
-`inArray` with an empty array matches nothing. Skip the query when `orderIds` is empty.
+`inArray` with an empty array matches nothing. [note] Skip the query when `orderIds` is empty.
 
 ## 3. Writes: one statement for many rows
 
@@ -177,14 +177,14 @@ const [row] = await tx
 
 To replace an owned collection
 ([§7.2](CODING_STANDARDS.md#72-data-access-modules-repositories)), use one `DELETE` and one
-multi-row `INSERT`, never a statement per child.
+multi-row `INSERT`, never a statement per child. [waiting]
 
 ## 4. Read only what the caller shows
 
-- **Select columns** with `db.select({ … })`, or with `columns: { … }` in a relational query.
+- **Select columns** with `db.select({ … })`, or with `columns: { … }` in a relational query. [waiting; judgment]
   Drizzle selects them in SQL, so the rest never leaves the database [1].
 - **Count in SQL** with `db.$count(table, filter)`, which wraps `count(*)` [4], never with
-  `(await db.select().from(t)).length`. It also works as a subquery column, so a list and its
+  `(await db.select().from(t)).length`. [waiting] It also works as a subquery column, so a list and its
   per-row counts are one statement:
 
   ```ts
@@ -195,16 +195,16 @@ multi-row `INSERT`, never a statement per child.
   ```
 
 - **Test existence** with `limit(1)` on a selected key, or `exists()` in a `where`,
-  never by loading the rows.
-- **Filter in SQL.** Write a date range, a status, or an owner scope as a `where` clause on an
+  never by loading the rows. [waiting]
+- **Filter in SQL.** [waiting] Write a date range, a status, or an owner scope as a `where` clause on an
   indexed column, never as a `.filter()` after a fetch.
 
 ## 5. Pages
 
-For a list a person scrolls or pages through, use a cursor over a unique, indexed ordering [6], as below.
+For a list a person scrolls or pages through, use a cursor over a unique, indexed ordering [6], as below. [check: list-offset; waiting]
 Offset pagination needs an `orderBy` with a unique tie-breaker, and slows as the offset grows [5].
 
-Carry the cursor's timestamp as text, at the column's full precision. PostgreSQL stores microseconds
+Carry the cursor's timestamp as text, at the column's full precision. [waiting] PostgreSQL stores microseconds
 and a JavaScript `Date` holds milliseconds, so a `Date` cursor can skip rows from the same
 millisecond.
 
@@ -238,7 +238,7 @@ export function listOrders(opts: {
 ## 6. Indexes live in the schema
 
 Give every column a frequent query filters, joins, or sorts on an index in the table definition,
-so `db:generate` emits it [7]. **Add the index on a foreign key yourself.** Drizzle emits only the
+so `db:generate` emits it [7]. [check: schema-fk-index; judgment: outside] **Add the index on a foreign key yourself.** Drizzle emits only the
 key's constraint.
 
 ```ts
@@ -259,11 +259,11 @@ export const order = pgTable(
 ```
 
 Build an index on a populated table `CONCURRENTLY`, in a tracked custom migration
-([§7.4](CODING_STANDARDS.md#74-migrations)).
+([§7.4](CODING_STANDARDS.md#74-migrations)). [waiting]
 
 ## 7. Transactions
 
-- **Use one transaction per unit of work.** The outermost caller opens it and passes it down as
+- **Use one transaction per unit of work.** [check: query-other-handle; waiting; judgment] The outermost caller opens it and passes it down as
   `context.tx`. A tenant check, a rate-limit spend, and the write they guard share one
   `BEGIN … COMMIT`:
 
@@ -289,25 +289,25 @@ Build an index on a populated table `CONCURRENTLY`, in a tracked custom migratio
   so the send starts after the commit. When `placeOrder` used a caller's transaction, that caller
   schedules the send after its own commit.
 
-- **Never let the callback call anything outside the process.** Put no `await mail.send`, no
+- **Never let the callback call anything outside the process.** [waiting] Put no `await mail.send`, no
   `fetch`, and no PDF render inside `db.transaction(…)`. The callback holds a pooled client and
   its locks until it returns. Put the send in one of these places:
   - after the transaction
   - on the after-response register, as above
   - in an outbox row the callback inserts, when the send must happen exactly once with the write
-- **Make session settings transaction-local.** Write a row-level security setting as
+- **Make session settings transaction-local.** [waiting] Write a row-level security setting as
   `select set_config('app.tenant_id', ${tenantId}, true)`, the first statement in the transaction.
   Never use a session-level `SET` (see the PostgreSQL reference on transaction-mode poolers).
-- **Abort with a throw.** `tx.rollback()` throws to roll back. An app error thrown from the
+- **Abort with a throw.** [note] `tx.rollback()` throws to roll back. An app error thrown from the
   callback does the same ([§5.2](CODING_STANDARDS.md#52-return-values)). Nested
   `tx.transaction(…)` is a savepoint [8].
-- **Use no transaction for a single statement.** `db.transaction` around one `insert` adds a
+- **Use no transaction for a single statement.** [waiting] `db.transaction` around one `insert` adds a
   `begin` and a `commit`, two round trips. The exception is a transaction-local setting the
   statement depends on (the row-level security tenant id above).
 
 ## 8. Concurrency and round trips
 
-- **Outside a transaction, run independent reads together:**
+- **Outside a transaction, run independent reads together:** [waiting]
 
   ```ts
   const [account, terms, firstRun] = await Promise.all([
@@ -317,22 +317,22 @@ Build an index on a populated table `CONCURRENTLY`, in a tracked custom migratio
 
   Each call checks out its own pool client. This costs one round trip instead of three, and up to
   three connections from the budget.
-- **Inside a transaction, reduce the number of statements (§2 to §4).** A `tx` is one client, and
+- **Inside a transaction, reduce the number of statements (§2 to §4).** [note] A `tx` is one client, and
   `pg` sends one query at a time on a client by default [9]. The statements run in turn, so
   `Promise.all` over `tx` calls saves nothing.
-- **Leave pipelining until the statement count is right.** It is opt-in from pg 8.23
+- **Leave pipelining until the statement count is right.** [judgment: outside] It is opt-in from pg 8.23
   (`pipeline: true` on the pool or client), and sends queued queries without waiting for each
   reply [9]. It helps a checked-out client that issues independent statements. It does nothing for
   `pool.query`, and Drizzle 0.45 does not depend on it.
-- **`db.batch()` is not available on node-postgres** [10]. The batch API belongs to other drivers.
+- **`db.batch()` is not available on node-postgres** [10]. [note] The batch API belongs to other drivers.
 - **Prepared statements** (`.prepare('name')` with `sql.placeholder`) save Drizzle's query building
-  and the server's planning on a complex query that runs often [11]. They are per connection.
+  and the server's planning on a complex query that runs often [11]. [note] They are per connection.
   Behind a transaction-mode pooler they need `max_prepared_statements` above 0 (Azure's built-in
   PgBouncer ships 0).
 
 ## 9. A test that counts statements
 
-The `statement-counts` check ships a counter. It counts at the `pg` client, so it sees `begin`,
+The `statement-counts` check ships a counter. [check: statement-counts; judgment] It counts at the `pg` client, so it sees `begin`,
 `commit`, and a raw `pool.query` too. Assert the exact number for each representative request, and list
 the request in `.standards.json`:
 
@@ -353,24 +353,24 @@ it('loads an order page in four statements whatever its line count', async () =>
 })
 ```
 
-- **Call it with `await` in the test itself.** A call in a helper, a `try` or an `if` does not count.
-- **Seed more than one child row**, so N+1 queries show as a count that grows.
-- **A lower count fails too.** Lower the number in the test, so the gain is kept.
+- **Call it with `await` in the test itself.** [check: statement-count-test] A call in a helper, a `try` or an `if` does not count.
+- **Seed more than one child row**, so N+1 queries show as a count that grows. [waiting]
+- **A lower count fails too.** [check: statement-count-test] Lower the number in the test, so the gain is kept.
 
-In production, Drizzle's logger feeds a per-request counter [12]. Keep the count in an
+In production, Drizzle's logger feeds a per-request counter [12]. [waiting] Keep the count in an
 `AsyncLocalStorage` store opened by a request middleware, and log it with the request's duration
 (core §7.5).
 
 ## 10. Gotchas
 
-- **Name the columns a caller needs.** `columns: { secret: false }` returns every other column, a
+- **Name the columns a caller needs.** [waiting] `columns: { secret: false }` returns every other column, a
   set that grows.
-- **Put a `limit` inside `with` to bound the children too.** In a relational query with `with` on a
+- **Put a `limit` inside `with` to bound the children too.** [waiting] In a relational query with `with` on a
   one-to-many relation, the outer `limit` limits only the parents.
 
 ## 11. drizzle-orm 1.0
 
 The 1.0 release candidate replaces `relations()` with `defineRelations()`, takes
 object `where` filters in relational queries (`where: { id: 1 }`), and adds a
-`drizzle-orm/postgres` driver with pipelining and `db.batch()` [13]. The rules here
+`drizzle-orm/postgres` driver with pipelining and `db.batch()` [13]. [note] The rules here
 stay the same. The syntax of §2 and §5 changes when a project moves to 1.0.

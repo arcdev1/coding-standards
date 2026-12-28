@@ -1,11 +1,11 @@
 // The shared file that tells a check which paths git ignores.
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
-import { cpSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { gitIgnored } from '../scripts/shared/git-ignored.mjs'
-import { ROOT, commitAll, tempDir, write } from './support.mjs'
+import { commitAll, makeBuild, tempDir, write } from './support.mjs'
 
 const init = (dir) => execFileSync('git', ['init', '-q', dir])
 
@@ -103,18 +103,7 @@ test('the variables a git hook sets do not lead to another repository', () => {
 })
 
 test('the build copies the shared file into a check that lists it, and refuses an edited copy', () => {
-  const dir = tempDir('build')
-  for (const path of ['standard', 'checks', 'scripts'])
-    cpSync(join(ROOT, path), join(dir, path), { recursive: true })
-  symlinkSync(join(ROOT, 'node_modules'), join(dir, 'node_modules'))
-  const build = (...args) => {
-    const { status, stdout, stderr } = spawnSync(
-      process.execPath,
-      [join(dir, 'scripts/build.mjs'), ...args],
-      { encoding: 'utf8' },
-    )
-    return { code: status, out: stdout + stderr }
-  }
+  const { dir, build } = makeBuild()
   const shared = readFileSync(
     join(dir, 'scripts/shared/git-ignored.mjs'),
     'utf8',
@@ -124,7 +113,7 @@ test('the build copies the shared file into a check that lists it, and refuses a
   check.files.push('git-ignored.mjs')
   writeFileSync(manifest, JSON.stringify(check))
 
-  const before = build('--check')
+  const before = build(['--check'])
   assert.equal(before.code, 1)
   assert.match(
     before.out,
@@ -133,10 +122,10 @@ test('the build copies the shared file into a check that lists it, and refuses a
   assert.equal(build().code, 0)
   const copy = join(dir, 'checks/postgres-schema/git-ignored.mjs')
   assert.equal(readFileSync(copy, 'utf8'), shared)
-  assert.equal(build('--check').code, 0)
+  assert.equal(build(['--check']).code, 0)
 
   writeFileSync(copy, `${shared}// mine\n`)
-  const { code, out } = build('--check')
+  const { code, out } = build(['--check'])
   assert.equal(code, 1)
   assert.match(out, /checks\/postgres-schema\/git-ignored\.mjs.*stale/)
 })

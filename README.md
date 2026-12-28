@@ -41,6 +41,10 @@ own root (machine-synced from here, never hand-edited), assembled from the core 
 the profiles that project uses. A banner at the top of each vendored copy says so, and
 a `standards:check` script fails CI if one is edited by hand.
 
+**Each rule says what holds it,** in a label such as `[check: file-name; waiting]`. The core's
+[How to use this document](standard/core.md#how-to-use-this-document) says what each label means. In a
+vendored copy, a check that the app does not have gives way to `waiting`.
+
 [`CODING_STANDARDS.md`](CODING_STANDARDS.md) at this repo's root is build output: the
 core plus the `tanstack-start` profile, rebuilt by `scripts/build.mjs`. Consumers on
 the pre-profile runner still sync from it.
@@ -623,6 +627,11 @@ after the adoption".
    - **A judgment:** write in the rule what the reviewer looks at and what evidence they
      give. Say in the pull request why no tool can decide it.
    - **Deleted:** only the owner decides that a rule goes.
+
+   Write the outcome as a label in the rule, after its first sentence: `[check: <names>]` with the rules
+   of the check, without `standards/`, or `[judgment]` with its reason. Each paragraph and each list item
+   that opens in bold has a label of its own. A plain list or a table shares the one above it. A text that
+   asks for nothing is a `[note]`.
 2. On a branch, edit [`standard/core.md`](standard/core.md) for a rule every stack
    follows, a file in [`standard/profiles/`](standard/profiles) for one stack, or a
    file in [`standard/references/`](standard/references) for one shared technology.
@@ -630,7 +639,10 @@ after the adoption".
    `CODING_STANDARDS.<name>.md` files of the references `tanstack-start` names. CI
    runs `node scripts/build.mjs --check`, which fails when a root file is stale, a
    profile fills a slot the core doesn't have, or a profile names a reference that
-   doesn't exist.
+   doesn't exist. It also fails when:
+   - a rule has no label, or a label names a check that does not exist or that the profile does not ship
+   - no label in the section that a check cites names the check's rule
+   - more rules wait for a check than in the last commit or, on a pull request, than on its base branch
 4. For a check, edit its folder in [`checks/`](checks) and add an example it must accept
    and one it must refuse in [`test/`](test). Run `pnpm install`, `pnpm check` and
    `pnpm test`; the schema tests need PostgreSQL 15 or later installed (`PG_BIN` names its
@@ -664,7 +676,7 @@ standard/profiles/*.md     one file per stack, filling the core's slots
 standard/references/*.md   one file per shared technology, vendored beside the standard
 checks/<name>/             one folder per check, vendored to standards/<name>/
 scripts/shared/            code that several checks carry a copy of
-test/                      the tests of the checks and of the runner
+test/                      the tests of the checks, of the runner and of the labels
 docs/sources/*.md          the sources behind the references, not vendored
 CODING_STANDARDS.md        build output: core + tanstack-start
 CODING_STANDARDS.*.md      build output: the references tanstack-start names
@@ -672,4 +684,5 @@ VERSION                    semver, bumped on every content change
 CHANGELOG.md               one entry per version
 scripts/standards-sync.mjs the vendored, self-contained runner: sync, check, init, baseline
 scripts/build.mjs          rebuilds CODING_STANDARDS.md; --check for CI, checks included
+scripts/labels.mjs         reads the label of each rule, for the build
 ```

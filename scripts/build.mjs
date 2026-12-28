@@ -13,7 +13,11 @@
 //                                    assemble against the core, a profile names a
 //                                    reference or a check that does not exist, or a
 //                                    check's manifest does not match its folder
+//
+// Both fail when a rule has no label (scripts/labels.mjs), and when more rules wait for a
+// check than in the last commit or, on a pull request, than on the base branch.
 
+import { execFileSync } from 'node:child_process'
 import {
   existsSync,
   readFileSync,
@@ -24,6 +28,7 @@ import {
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { judgeLabels, readLabels } from './labels.mjs'
 import {
   assemble,
   parseCheck,
@@ -160,12 +165,70 @@ for (const file of readdirSync(referenceDir).filter((f) => f.endsWith('.md')))
   loadReference(file.replace(/\.md$/, ''))
 
 // Every check is sound, and no two rules share an ID.
-const ruleIds = readdirSync(checkDir)
-  .map(loadCheck)
-  .flatMap((check) => check.rules.map((rule) => rule.id))
+const checks = readdirSync(checkDir).map(loadCheck)
+const ruleIds = checks.flatMap((check) => check.rules.map((rule) => rule.id))
 const repeated = ruleIds.filter((id, i) => ruleIds.indexOf(id) !== i)
 if (repeated.length > 0)
   throw new Error(`two checks define ${repeated.join(', ')}`)
+
+// Every rule says what holds it, and the number that waits for a check only falls.
+const markdownIn = (dir) =>
+  readdirSync(join(ROOT, dir))
+    .filter((f) => f.endsWith('.md'))
+    .map((f) => ({
+      file: `${dir}/${f}`,
+      text: readFileSync(join(ROOT, dir, f), 'utf8'),
+    }))
+const { problems, waiting } = judgeLabels({
+  texts: [
+    { file: 'standard/core.md', text: core },
+    ...markdownIn('standard/profiles').map(({ file, text }) => ({
+      file,
+      text,
+      checks: parseProfile({ text }).checks,
+    })),
+    ...markdownIn('standard/references').map((reference) => ({
+      ...reference,
+      isReference: true,
+    })),
+  ],
+  checks,
+})
+const before = waitingBefore()
+if (waiting > before)
+  problems.push(
+    `${waiting} rules wait for a check, and ${before} did before. A new rule has a check or is a judgment in the pull request that adds it (§5.4).`,
+  )
+if (problems.length > 0) {
+  console.error(problems.join('\n'))
+  process.exit(1)
+}
+
+/**
+ * How many rules wait in the last commit or, on a pull request, on the base branch. There
+ * CI checks out a merge, whose first parent is the base that it was made from. The branch
+ * itself may have moved on since.
+ */
+function waitingBefore() {
+  const git = (...args) =>
+    execFileSync('git', ['-C', ROOT, ...args], { encoding: 'utf8' })
+  const { GITHUB_BASE_REF: branch, GITHUB_REF: ref = '' } = process.env
+  let commit = 'HEAD'
+  if (branch) {
+    const [, parent] = /^refs\/pull\/\d+\/merge$/.test(ref)
+      ? (git('cat-file', 'commit', 'HEAD').match(/^parent (\w+)$/m) ?? [])
+      : []
+    git('fetch', '--quiet', '--depth=1', 'origin', parent ?? branch)
+    commit = 'FETCH_HEAD'
+  }
+  const labels = git('ls-tree', '-r', '--name-only', commit, 'standard')
+    .split('\n')
+    .filter((file) => file.endsWith('.md'))
+    .flatMap((file) => readLabels(git('show', `${commit}:${file}`)).labels)
+  // A commit from before the labels sets no limit.
+  if (labels.length === 0) return Infinity
+  return labels.filter((label) => label.waiting).length
+}
 
 const profiles = [loadProfile('tanstack-start')]
 const references = referencesFor(profiles)
@@ -202,7 +265,7 @@ if (process.argv.includes('--check')) {
     process.exit(1)
   }
   console.log(
-    `build:check OK — ${[...outputs.keys()].join(', ')} match standard/, every profile assembles, and every check is sound.`,
+    `build:check OK — ${[...outputs.keys()].join(', ')} match standard/, every profile assembles, every check is sound, and every rule has a label. ${waiting} wait for a check.`,
   )
 } else {
   for (const [file, text] of outputs) writeFileSync(join(ROOT, file), text)

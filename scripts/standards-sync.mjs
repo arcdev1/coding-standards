@@ -171,6 +171,46 @@ export function assemble({ core, profiles, references = [] }) {
     .replace(/^<!-- contents -->$/m, () => contentsFor(assembled))
 }
 
+const labelNames = ({ name, rules }) => [
+  name,
+  ...rules.map(({ id }) => id.replace(/^standards\//, '')),
+]
+
+/**
+ * The text with its labels as they hold in one app. `checks` are the manifests of the
+ * checks that the app has. One that it lacks holds nothing there, so its name gives way to
+ * `waiting`. One of `partial` reads only a part of the code that the text is about, so its
+ * label says `waiting` too.
+ */
+export function labelsFor({ text, checks, partial = [] }) {
+  const here = new Set(['standards:check', ...checks.flatMap(labelNames)])
+  const inPart = new Set(partial.flatMap(labelNames))
+  return text.replace(
+    /\[check: ([\w:, -]+)((?:; [\w: ]+)*)\](?!\()/g,
+    (label, names, rest) => {
+      const named = names.split(', ')
+      const held = named.filter((name) => here.has(name))
+      if (held.length === named.length && !held.some((n) => inPart.has(n)))
+        return label
+      const others = rest.split('; ').filter((p) => p && p !== 'waiting')
+      const check = held.length > 0 ? [`check: ${held.join(', ')}`] : []
+      return `[${[...check, 'waiting', ...others].join('; ')}]`
+    },
+  )
+}
+
+/**
+ * The checks that hold only a part of an app. A profile with a scope is about that part
+ * alone, and so are the checks it brings, unless every other profile brings them too.
+ */
+export function partialChecks({ profiles, checks }) {
+  if (!profiles.some(({ scope }) => scope)) return []
+  return checks.filter(({ name }) => {
+    const bring = profiles.filter((profile) => profile.checks.includes(name))
+    return bring.length > 0 && bring.length < profiles.length
+  })
+}
+
 /** The file a reference is vendored to, beside the standard. */
 export function referenceFile(name) {
   return `CODING_STANDARDS.${name}.md`
@@ -1650,16 +1690,43 @@ async function runSync({ dest, source }) {
       ),
     ]),
   )
-  const references = referenceTexts.map((text) => parseReference({ text }))
-  const profiles = [
+  // A local profile keeps its labels: the checks they name are the app's own.
+  const manifests = checks.map(({ manifest }) => manifest)
+  // A local profile without a scope adds rules to the whole app, and is no part of it.
+  const parts = [
     ...config.profiles.map((p, i) =>
       parseProfile({ text: profileTexts[i], scope: p.scope }),
+    ),
+    ...localParsed
+      .map((p, i) => ({ ...p, scope: locals[i].entry.scope }))
+      .filter(({ scope }) => scope),
+  ]
+  /** `readers` are the profiles that the text is for. */
+  const labelled = (text, readers) =>
+    labelsFor({
+      text,
+      checks: manifests,
+      partial: partialChecks({ profiles: readers, checks: manifests }),
+    })
+  const references = referenceTexts.map((text) => {
+    const { name } = parseReference({ text })
+    const readers = parts.filter((p) => p.references.includes(name))
+    return parseReference({
+      text: labelled(text, readers.length > 0 ? readers : parts),
+    })
+  })
+  const profiles = [
+    ...config.profiles.map((p, i) =>
+      parseProfile({
+        text: labelled(profileTexts[i], [parts[i]]),
+        scope: p.scope,
+      }),
     ),
     ...locals.map(({ entry, text }) =>
       parseProfile({ text, scope: entry.scope }),
     ),
   ]
-  const body = assemble({ core, profiles, references })
+  const body = assemble({ core: labelled(core, parts), profiles, references })
   const expectedBodyHash = `sha256:${sha256(body)}`
   const referenceHashes = Object.fromEntries(
     references.map((r) => [referenceFile(r.name), `sha256:${sha256(r.body)}`]),

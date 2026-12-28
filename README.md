@@ -157,6 +157,11 @@ to `standards/<name>/`. You import it, and never edit it.
 | `text-entries`      | Reads the app's own texts: legal text is quoted in a step, no text is empty                  | `typescript`                                            |
 | `statement-counts`  | A statement counter for tests, and a test for each representative request                    | `pg`, `typescript`                                      |
 | `bdd-coverage`      | Refuses a page that no scenario that runs, and no step, names                                | `typescript`                                            |
+| `other-owner`       | A test with somebody else's record for each entry that takes an id                           | `typescript` |
+| `owner-scope`       | No query on an owned table without its owner, and no input that nobody checks                | `typescript` |
+| `test-isolation`    | A test run sends nothing outside and runs on a database of its own                           | `typescript` |
+| `signed-in`         | A service knows who is acting, and every role has one shell                                  | `typescript` |
+| `accessibility-suites` | The token test and the browser check cover each theme, token pair, page and state         | `typescript` |
 | `host-rules`        | Asks GitHub or Gitea, on a schedule, whether the branch rules still hold                     | `yaml`                                                  |
 | `client-canary`     | Looks for server values in the client build, in CI                                           | `yaml`                                                  |
 | `agent-files`       | Refuses over 5,000 characters of `AGENTS.md`, `CLAUDE.md` and rules that an agent loads     | git                                                     |

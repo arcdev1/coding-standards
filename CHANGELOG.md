@@ -18,13 +18,55 @@ code is held to the check. `standards:check` still fails between the sync and th
 Fewer false alarms in the check for unused code, and more rules with a check. Old faults stay in the
 baseline, so only new code is held to the new rules.
 
-**What an app does,** in one pull request:
+**What an app does,** in one pull request. `standards:check` fails until step 4 is done.
 
 1. **Sync.** Copy the new `scripts/standards-sync.mjs` into the app, then run it.
 2. **Baseline.** Run `node scripts/standards-sync.mjs --baseline`, and commit the file.
 3. **Clean up.** An `entry` of `dead-code` for a file that another file names is no longer needed. Delete it.
+4. **Settings.** Run `standards:check`, and go through what it still says. `client-canary` may ask how CI deploys:
+   write `"deploy": ["pnpm ship"]` under it in `.standards.json`, or `[]` when no CI step deploys.
 
-<!-- rules -->
+**Then, one at a time.** The baseline holds each of these until you do it:
+
+- **The setup file of the tests** calls `isolateTestRun()` from `standards/test-isolation/setup.mjs`. A run then
+  sends nothing outside, and starts on a database of its own only.
+- **The pull request workflow** gets the step `node standards/ci-workflows/zizmor.mjs`, after the packages. It
+  fetches zizmor 1.33.1 and compares its hash.
+- **`.claude/settings.json`** gets the deny rules that `host-rules` names.
+- **A test for each entry that takes an id** calls `assertOthersRefused()` from
+  `standards/other-owner/refusal.mjs`, with somebody else's record.
+- **Names that differ from the standard's** go in the settings of `tanstack-lint`: `roles`, `stateColumns`,
+  `transports` and seven more. Without `roles`, `role-literal` finds nothing. List the tables that people edit as a
+  whole record under `edited` of `postgres-schema`.
+
+Added, five checks for a `tanstack-start` app:
+
+- **`other-owner`:** a test with somebody else's record for each server function and route that takes an id.
+- **`owner-scope`:** no query on an owned table without its owner, and no input that nobody checks.
+- **`test-isolation`:** a test run sends nothing outside, uses a database made for it, and drops no database that
+  is in use.
+- **`signed-in`:** a service knows who is acting, every role has one shell, and the navigation asks the permissions.
+- **`accessibility-suites`:** the token test and the browser check cover each theme, token pair, page and state.
+  It reads both, and runs neither.
+
+Added, rules in the checks that are there:
+
+- **`tanstack-lint`, 64 rules.** On queries and transactions: `query-in-loop`, `query-per-item`, `writes-apart`,
+  `call-in-transaction`, `version-in-where`, `timestamp-lock-type`, `unique-key`, `limit-without-order` and more.
+  On who may do what: `owner-in-input`, `role-literal`, `access-control-home`. On errors, forms, tests and names, the
+  rest. `check.json` lists them all.
+- **`ci-workflows`, 15 rules:** a deploy on a pull request, a secret outside its step, a long-lived credential, a
+  finding that the secret scan ignores without a reason, a protected store that only a runtime condition holds, the
+  step for zizmor, and more.
+- **`app-config`:** `import-protection`, `dev-engines`, `strict-port`, `smoke-limit`.
+- **`permission-census`:** `browser-guard`, a page guard that runs only in the browser. `guard-test`, a guard that no
+  test sees refuse. `test-endpoint-proof` and `test-endpoint-sign-in`, for the endpoints that exist for tests.
+- **`import-loops`:** `general-folder`, `renamed-service-repo-import`, `test-route-logic`.
+- **`client-canary`:** `client-canary-deploy-step`, `client-canary-test-build`.
+- **`postgres-schema`:** `schema-hand-edited`, a database that differs from Drizzle Kit's newest snapshot.
+- **`host-rules`:** `agent-deny` and `agent-deny-shadcn`, for the commands that Claude Code must refuse. The scheduled
+  step now also fails on a secret that CI stores. The workflow's own token cannot see secrets on GitHub, so there it
+  prints a note, and an administrator runs the program by hand.
 
 Changed:
 

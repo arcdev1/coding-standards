@@ -1348,6 +1348,11 @@ const rules = {
     'No unique key stops the second of two requests that insert the same value at the same time. Add a unique index on the column. The look before it stays, for its message (§8).',
     missingUniqueKeys,
   ),
+  'script-sql-raw': refuse(
+    "CallExpression[callee.object.name='sql'][callee.property.name='raw']",
+    'Pass the value as a parameter, `sql`…${value}``, or a name with `sql.identifier()`: a script sends what `sql.raw()` holds as it is, on a real database (§7.2).',
+    (node, context) => isConstantText(node.arguments[0], context),
+  ),
   'query-in-loop': rule(
     'Never run a query in a loop: load or write all rows with one statement (§7.5).',
     queriesInLoops,
@@ -1672,6 +1677,7 @@ export default [
   }),
   block({ files: [SOURCE], ignores: TEST_CODE, names: ['unique-key'] }),
   block({ files: [SOURCE], ignores: TEST_CODE, names: ['query-in-loop'] }),
+  block({ files: ['scripts/**/*.ts'], names: ['script-sql-raw'] }),
   ...patterns.map(({ name, files, ignores }) =>
     block({ files, ignores, names: [name] }),
   ),

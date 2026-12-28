@@ -136,6 +136,16 @@ const PATTERNS = [
     ],
   },
   {
+    name: 'version-from-code',
+    accept: accepts['version-from-code'],
+    ...APP,
+    message:
+      'Increment `version` in SQL, as `sql`${order.version} + 1``: with a number that the program read, two writers overwrite each other (§7.3).',
+    selectors: () => [
+      'CallExpression[callee.property.name="set"][callee.object.callee.property.name="update"] > ObjectExpression > Property[key.name="version"]',
+    ],
+  },
+  {
     name: 'call-in-transaction',
     ...APP,
     message:

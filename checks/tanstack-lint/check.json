@@ -14,7 +14,9 @@
     "timestamp-lock.mjs",
     "unique-key.mjs"
   ],
-  "packages": ["eslint"],
+  "packages": [
+    "eslint"
+  ],
   "wiring": {
     "kind": "eslint",
     "file": "eslint.config.js",
@@ -361,6 +363,11 @@
       "probe": "src/order/order.ts"
     },
     {
+      "id": "standards/script-sql-raw",
+      "section": "7.2",
+      "probe": "scripts/seed.ts"
+    },
+    {
       "id": "standards/query-in-loop",
       "section": "7.5",
       "probe": "src/order/order-repo.ts"
@@ -417,6 +424,11 @@
     },
     {
       "id": "standards/version-in-where",
+      "section": "7.3",
+      "probe": "src/order/order-repo.ts"
+    },
+    {
+      "id": "standards/version-from-code",
       "section": "7.3",
       "probe": "src/order/order-repo.ts"
     },

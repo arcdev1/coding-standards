@@ -507,4 +507,24 @@ export const patternExamples = {
     fail: ["export default defineConfig({ schema: './db/schema.ts' })"],
     pass: ["export default defineConfig({ schema: ['./src/db/schema.ts'] })"],
   },
+  'version-from-code': {
+    file: 'src/order/order.ts',
+    fail: [
+      'tx.update(order).set({ title, version: read.version + 1 })',
+      'export function save(read) { const version = read.version + 1; return tx.update(order).set({ title, version }) }',
+    ],
+    pass: [
+      'tx.update(order).set({ title, version: sql`${order.version} + 1` })',
+      'tx.update(terms).set({ version: input.version })',
+      'settings.set({ version: read.version + 1 })',
+    ],
+  },
+  'script-sql-raw': {
+    file: 'scripts/seed.ts',
+    fail: ['await db.execute(sql.raw(`drop schema ${process.argv[2]}`))'],
+    pass: [
+      "await db.execute(sql.raw('drop schema if exists drizzle'))",
+      'await db.execute(sql`drop schema ${sql.identifier(name)}`)',
+    ],
+  },
 }

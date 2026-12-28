@@ -146,7 +146,8 @@ to `standards/<name>/`. You import it, and never edit it.
 | ------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
 | `tanstack-lint`     | ESLint rules for a TanStack Start app, on ESLint 9 or 10                                     | `eslint`                                                |
 | `postgres-schema`   | A test that reads a migrated PostgreSQL 15+ database's catalog                               | `pg`, `vitest`                                          |
-| `import-loops`      | Refuses a loop of imports between files, and an import that points up the layers             | `dependency-cruiser` 18, `typescript`, a `tsconfig.json` |
+| `import-loops`      | Refuses a loop of imports between files, an import that points up the layers, and one of another slice's repository | `dependency-cruiser` 18, `typescript`, a `tsconfig.json` |
+| `dead-code`         | Refuses a file, an export, a type or a package that nothing uses, and an export that only tests use | `knip` 6                                                |
 | `ci-workflows`      | Rules for GitHub and Gitea workflow files                                                    | `yaml` 2                                                |
 | `migrations`        | Compares Drizzle migrations with their journal, snapshots, schema, and git history, and refuses `drizzle-kit push` | `drizzle-kit` 0.x, `typescript`, the full git history   |
 | `permission-census` | A census of the guard on each server function, route handler, page and test endpoint         | `typescript`                                            |
@@ -164,7 +165,7 @@ Which checks an app gets depends on its profile:
 | Profile                      | Checks                                       |
 | ---------------------------- | -------------------------------------------- |
 | `tanstack-start`             | all of them                                  |
-| `capacitor-pwa`              | `import-loops`, `ci-workflows`, `migrations`, `agent-files`, `loosening` |
+| `capacitor-pwa`              | `import-loops`, `dead-code`, `ci-workflows`, `migrations`, `agent-files`, `loosening` |
 | `python-fastapi`             | `ci-workflows`, `agent-files`, `loosening`   |
 | `kotlin-spring`, `rust-cli`  | `agent-files`                                |
 
@@ -216,8 +217,10 @@ the sync alone is red.
 
 Two tools need a line of their own if your app uses them:
 
-- **knip** reports the vendored files and `dependency-cruiser` as unused. Add `standards/**` to its
-  `ignore`, and `dependency-cruiser` to its `ignoreDependencies`.
+- **knip**, when you also run it yourself: `pnpm exec knip --config standards/dead-code/knip.mjs` has the
+  settings of the check. The check reads no `knip.json`. It fails on a `knip` key in `package.json`,
+  because knip adds that to any settings it is given. With a `knip.json` of your own, add `standards/**`
+  to its `ignore`, and `dependency-cruiser` to its `ignoreDependencies`.
 - **`vitest --changed`** cannot see that the schema test reads files by path. Add
   `**/standards/**`, `**/.standards.json` and `**/standards-baseline.json` to
   `forceRerunTriggers`, beside your migrations.
@@ -248,6 +251,12 @@ that takes settings:
     "import-loops": {
       "sharedHomes": ["src/content"],
       "compositionRoots": ["src/lib/auth.ts"]
+    },
+    "dead-code": {
+      "entry": [
+        { "files": ["src/jobs"], "reason": "The scheduler starts each job by its file name" }
+      ],
+      "env": { "DATABASE_URL": "postgres://localhost/app_test" }
     },
     "tanstack-lint": {
       "submitHelpers": ["submitForm"],
@@ -482,8 +491,8 @@ For example: `"postgres-schema": { "off": "DynamoDB, no PostgreSQL" }`.
 
 **`import-loops` is on in every app whose profile names it.** An app may record its old loops in the
 baseline. It may never switch the check off, and the sync refuses an `off` for it. The same is true of
-`loosening` and `agent-files`. A file that has to stay over the limit of `agent-files` gets an `exempt`
-entry in the baseline.
+`dead-code`, `loosening` and `agent-files`. A file that has to stay over the limit of `agent-files`, or
+unused code that has to stay, gets an `exempt` entry in the baseline.
 
 ### The approval job
 

@@ -13,6 +13,61 @@ app records what it already has with `--baseline`, so none of its existing code 
 code is held to the check. `standards:check` still fails between the sync and that first
 `--baseline`, so both go in one pull request.
 
+## 6.7.0 — 2026-12-28
+
+Checks now hold the part of module design that a program can decide: an app has no code that nothing
+uses, none that only its tests use, and no import of another slice's repository. What a program cannot
+decide is a judgment, and the text says what the reviewer looks at and writes down.
+
+**What an app does,** in one pull request. `standards:check` fails until step 5 is done.
+
+1. Copy the new `scripts/standards-sync.mjs` into the app, then sync.
+2. Install knip: `pnpm add -D knip@6.58.0`. Without it, `standards:check` stops and prints this command.
+   When `package.json` has a `knip` key, delete it, or move it to a `knip.json` for your own runs.
+3. Run `node scripts/standards-sync.mjs --check`. When it says that a config file did not load, give the
+   missing variable a value under `env` of `dead-code` in `.standards.json`. knip only loads the file, so
+   any value that lets it load will do. Never write a real key there.
+4. Go through what it lists.
+   - A file that a framework or a tool finds by its name, and a script that people run by hand, goes under
+     `entry`, with the reason.
+   - A hook that a test cannot do without gets `@internal` and the reason, on one line of its doc comment.
+   - Delete the rest where that is quick. For most exports, only the word `export` goes.
+5. Run `node scripts/standards-sync.mjs --baseline`. It records what is left, once, and the number may
+   only shrink.
+
+The check takes about four seconds in an app with a few hundred files.
+
+Added:
+
+- `dead-code`, for `tanstack-start` and `capacitor-pwa`, which runs knip with settings of its own. No app
+  may switch it off. Its rules:
+  - `unused-file`, `unused-export` and `unused-dependency` (core §2). A type counts as an export.
+  - `test-only-export` (core §11): an export or a file under `src/` that only tests use. One that its own
+    file uses is left alone, because §4 asks for it. So is a type, because a fake needs the type of what it
+    replaces.
+  - Each run plants an unused export in every file that knip reads, in memory. It fails when knip does not
+    report them, so settings that hide the app cannot pass as a clean result.
+- `import-loops` has the rule `slice-repo-import` (core §4): a slice imports no repository of another
+  slice that has a service, except for its types. `sharedHomes` and `compositionRoots` apply to it.
+- Core §4: another slice's other files are a judgment, and so is a slice that has only a repository.
+- Core §5: four questions for each module, exported function and interface that a change adds. What does it
+  hide? Does it only pass its arguments on? Does its interface have two real implementations? Does a caller
+  need all that it offers?
+- Core §14: item 17 asks for the answers. "Code smells?" is now item 18.
+- `loosening` lists a new `entry` or `env` of `dead-code`, and each finding that the baseline gains.
+
+Changed:
+
+- Core §13: dead code, a lazy element, a middle man and speculative generality break a rule. Before, each
+  code smell was a judgment call only.
+- `tanstack-start` §10.2: the contrast functions are in `src/test/contrast.ts`, not `src/lib/contrast.ts`,
+  because only tests use them.
+- `compositionRoots` of `import-loops` may also name a file in a slice.
+
+**Not yet:** knip does not judge the members of an enum or a namespace, or a file whose exports are handed
+on together (`import * as x`, then `x` as a value). `kotlin-spring`, `python-fastapi` and `rust-cli` have no
+check for unused code, so the label of the new rules says `waiting` there.
+
 ## 6.3.0 — 2026-12-28
 
 Every rule of the standard says what holds it, in a label: a check, a judgment with its reason, or

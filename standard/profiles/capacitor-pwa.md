@@ -96,12 +96,18 @@ The five steps are these scripts: [waiting]
 `test:e2e` builds first because `vite preview` serves whatever `dist/` holds. [note] An out-of-date build
 passes scenarios against old code.
 
-**The sync copies five checks into `standards/`, beside this file.** [check: standards:check] `standards:check` runs them, and
+**The sync copies six checks into `standards/`, beside this file.** [check: standards:check] `standards:check` runs them, and
 `node scripts/standards-sync.mjs --init` prints what is still to do.
 
 - **`import-loops`** reads every import, and refuses a loop between files
   ([§4](#4-project-structure)). [check: standards:check] A workspace lists its package folders in `.standards.json`. Every app
   runs this check. An app records its old loops in the baseline and never switches the check off.
+- **`dead-code`** runs knip, and refuses what nothing uses
+  ([§2](#2-formatting-lint-and-types-automated)) and what only tests use ([§11](#11-testing)). [check: standards:check] It
+  loads the config files of the app's tools, so one that needs a variable gets a value under `env` in
+  `.standards.json`. `entry` there names, with the reason, a file that a tool finds by its name and
+  knip does not know. An app records its old findings in the baseline and never switches the check
+  off.
 - **`ci-workflows`** reads the GitHub and Gitea workflow files
   ([§12.1](#121-continuous-integration-and-deploys)). [note]
 - **`migrations`** compares the server's Drizzle migrations with their journal, their snapshots, the
@@ -312,6 +318,10 @@ The client has no HTTP edge, so a thrown error ends at the user. [note] It is sh
 <!-- /slot -->
 
 <!-- slot: 11 -->
+- **What only tests use is in one of these places:** [check: test-only-export] `src/test/`, a folder named `__tests__`,
+  `__mocks__` or `__fixtures__`, a test file, or `e2e/`, `features/`, `playwright/` or `tests/` beside
+  `src/`. The check counts scripts and config files as production, and leaves types out.
+- **Mark a hook for tests with `@internal` and the reason, on one line of its doc comment.** [check: test-only-export; judgment]
 - **Run device modules on `fake-indexeddb`**, because the shipping engine on the device is IndexedDB. [waiting]
   - It implements the IndexedDB spec under Node, and Dexie runs its real code over it. A unit test
     then exercises real indexes, transactions, and upgrades. The E2E suite runs the browser's own

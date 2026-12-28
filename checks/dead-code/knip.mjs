@@ -125,7 +125,7 @@ function configFor({ app, folder, production }) {
       ? [...byName, ...usersBeside(dir), ...usedByConfigs(dir)]
       : [
           ...byName,
-          `features/**/*.${CODE}`,
+          `{features,e2e}/**/*.${CODE}`,
           `**/*.{test,spec}{,-d}.${CODE}`,
           `*.config.${CODE}`,
         ],

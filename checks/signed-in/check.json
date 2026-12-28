@@ -1,0 +1,21 @@
+{
+  "name": "signed-in",
+  "title": "A service knows who is acting, and every role has one shell",
+  "files": [
+    "git-ignored.mjs",
+    "index.mjs",
+    "nav-permission.mjs",
+    "optional-actor.mjs",
+    "routes.mjs",
+    "second-shell.mjs",
+    "source-files.mjs"
+  ],
+  "packages": ["typescript"],
+  "wiring": { "kind": "run" },
+  "settings": [],
+  "rules": [
+    { "id": "standards/optional-actor", "section": "8" },
+    { "id": "standards/second-shell", "section": "8.1" },
+    { "id": "standards/nav-permission", "section": "8.1" }
+  ]
+}

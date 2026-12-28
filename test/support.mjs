@@ -13,10 +13,26 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { describe as nodeDescribe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 export const ESLINTS = ['eslint9', 'eslint10']
+
+/**
+ * `describe` of node:test, where an error in the set-up is a test that fails. Node 22 prints
+ * a suite that throws before its first test as `not ok`, and the run still exits with 0.
+ */
+export const describe = (name, define) =>
+  nodeDescribe(name, async () => {
+    try {
+      await define()
+    } catch (error) {
+      test('the set-up of this suite', () => {
+        throw error
+      })
+    }
+  })
 
 const made = []
 process.on('exit', () => {

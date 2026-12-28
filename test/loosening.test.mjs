@@ -5,7 +5,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
-import { describe, test } from 'node:test'
+import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
 import { parse } from 'yaml'
@@ -22,6 +22,7 @@ import { readRelease } from '../checks/loosening/release.mjs'
 import { changesBetween, treeOf } from '../checks/loosening/tree.mjs'
 import {
   commitAll,
+  describe,
   makeSource,
   ROOT,
   runner,

@@ -9,13 +9,14 @@ import {
   symlinkSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { describe, test } from 'node:test'
+import { test } from 'node:test'
 
 import { run } from '../checks/agent-files/index.mjs'
 import { rulesIn } from '../checks/agent-files/rules.mjs'
 import { run as loosened } from '../checks/loosening/index.mjs'
 import {
   commitAll,
+  describe,
   leftovers,
   makeApp,
   makeSource,

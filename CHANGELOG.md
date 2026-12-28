@@ -86,6 +86,9 @@ setting that it does not know.
 - **`other-record`** follows an id inside a nested object behind `.pick()`.
 
 **Also:** `drop-live-database` names the right line in a shell script that has comments.
+`standards:init` now names `typescript` for `tanstack-lint` and `drizzle-kit` for `postgres-schema`, which both already
+loaded. The build of this repository refuses a check's file that a shared one would write over, or that imports what an
+app does not get.
 
 ## 6.6.0 — 2026-12-28
 

@@ -569,7 +569,7 @@ driver, with no business rules. [check: query-outside-repo; judgment]
   - **`query`** holds the call's own parameters: the lookup criteria (`{ email }`) or
     the write payload (`{ id, expectedVersion, input }`). [waiting]
 - **Make owner scope a required, closed value on `context`, so that a missing scope
-  fails closed.** [check: repo-permission, optional-scope; waiting] This applies when rows belong to owners and a caller may see only its
+  fails closed.** [check: repo-permission, optional-scope, missing-scope] This applies when rows belong to owners and a caller may see only its
   own.
   - Type the scope as a closed union with no unset state: `{ kind: 'owner'; ownerId } |
     { kind: 'all' }`. The `all` case is only for a caller the service has cleared to
@@ -598,7 +598,7 @@ driver, with no business rules. [check: query-outside-repo; judgment]
       error as the cause. A service that needs other wording catches the `CONFLICT` and
       throws its own. Why: only this layer then knows the database's error codes and
       constraint names.
-- **Write an aggregate in one transaction.** [check: writes-apart; waiting] On update, **replace the child collections
+- **Write an aggregate in one transaction.** [check: writes-apart] On update, **replace the child collections
   it owns completely**: delete the rows and insert them again with new ordinals. Do not
   reconcile them in place. Child rows have no identity worth keeping, and inserting them
   again avoids reordering in place under the unique `position`.
@@ -625,7 +625,7 @@ non-null `integer` named `version`, default `0`.
 
 - **Increment in SQL, never in app code.** [check: version-increment, version-from-code; waiting] With a read-modify-write (`version: justRead +
   1`), two writers can again overwrite each other.
-- **Never use `updated_at`, or any timestamp, as the lock token.** [check: timestamp-lock, timestamp-lock-type; waiting] Postgres stores
+- **Never use `updated_at`, or any timestamp, as the lock token.** [check: timestamp-lock, timestamp-lock-type] Postgres stores
   microseconds, and a client date type may hold less (JavaScript's `Date` holds
   milliseconds). The comparison then matches zero rows, and every update conflicts.
 
@@ -633,7 +633,7 @@ non-null `integer` named `version`, default `0`.
 
 ### 7.4 Migrations
 
-**Generate migrations from the schema. Never write them by hand.** [check: migrations; waiting] Change the schema
+**Generate migrations from the schema. Never write them by hand.** [check: migrations, schema-hand-edited] Change the schema
 definition, then let the migration tool compare it and emit the SQL. Commit the
 generated migration and its metadata, but treat them as build output and do not edit
 them by hand. Why: the tool compares the schema with a snapshot. Editing the emitted
@@ -708,11 +708,11 @@ details are in the [reference files](#the-stack-these-standards-assume).
   batched query by key (`WHERE id = ANY($1)`) and map them in memory. Write many rows
   with one multi-row statement or a set-based update, never one statement per row. Why:
   with a statement per row, the request's cost grows with the data (N+1 queries).
-- **The database filters, sorts, counts, and pages. The app reads only what it shows.** [waiting]
+- **The database filters, sorts, counts, and pages. The app reads only what it shows.** [check: count-in-sql, columns-false, limit-on-join; waiting]
   Run a predicate, a sort, a count, or an existence check in SQL. Never fetch all rows
   and filter them in app code. A query selects the columns its caller uses. Why: rows
   that are fetched and discarded cost transfer, memory, and time on both ends.
-- **Page or cap a list that grows with use.** [check: list-limit, list-offset; waiting]
+- **Page or cap a list that grows with use.** [check: list-limit, list-offset, limit-without-order, cursor-precision; waiting]
   - A query over rows that users or the system keep adding carries a limit.
   - A list a person pages through uses keyset pagination on an indexed, unique ordering.
     Use an offset only for a list that stays short.
@@ -768,7 +768,7 @@ details are in the [reference files](#the-stack-these-standards-assume).
     The sum stays below the server's connection limit minus its reserved slots. Keep the
     calculation in the repository's operations notes. Why: a scale-out that exceeds the
     limit makes new connections fail under load.
-  - **Set the pool's limits.** [check: pool-options, pool-config, pool-limits; waiting; judgment: outside] An idle connection outlives the time a person spends
+  - **Set the pool's limits.** [check: pool-options, pool-config, pool-limits, pool-options-off, pool-keepalive, test-pool; waiting; judgment: outside] An idle connection outlives the time a person spends
     thinking between actions. Acquiring a connection has a deadline. No session state
     outlives a transaction when a pooler sits in between. The reference file for the
     database gives the settings. Why: a new connection costs a handshake on the next
@@ -822,7 +822,7 @@ the data-access layer. [note] It owns the rules that neither of them can.
   - An input type looks the same with that check and without it. The reviewer finds the
     check for each account id that an input type holds, and looks that each such reason is
     true. A test with the account of somebody else shows it ([§11](#11-testing)).
-- **`input` is what the client sent. `context` is what the server supplies.** [check: owner-from-request; waiting] The
+- **`input` is what the client sent. `context` is what the server supplies.** [check: owner-from-request, unvalidated-input] The
   service validates `input` and never trusts it for identity or scope. Middleware at the
   edge fills `context` with two kinds of thing:
   - **Who is acting:** [check: optional-actor] the user, the organization, the role. These are required and come
@@ -862,7 +862,7 @@ the data-access layer. [note] It owns the rules that neither of them can.
   reach other code through `context` or as an argument, never by a read inside a
   function.
 - **Enforce uniqueness with a service pre-check plus a database index, never an async
-  schema refine.** [check: async-refine; waiting] Between a check and the insert that follows it, another request can
+  schema refine.** [check: async-refine, unique-key] Between a check and the insert that follows it, another request can
   insert the same value. Only the unique index prevents duplicates. The pre-check exists
   to give a friendly error.
 - **Name a write type for the boundary it serves.** [check: schema-suffix; judgment] The concept comes first, and a
@@ -1089,10 +1089,10 @@ sets the direction.
 ### 10.2 Accessibility
 
 **Every page meets WCAG 2.2 Level AA in each theme the app ships, and the test suites
-check it.** [check: accessibility-check; waiting; judgment: people] "Every page" means each state of each page a user can reach, at every width
+check it.** [check: accessibility-check, accessibility-themes, accessibility-token-pairs, accessibility-browser-run; waiting; judgment: people] "Every page" means each state of each page a user can reach, at every width
 from 320px. Level AAA is not a target.
 
-- **Measure contrast on the design tokens.** [check: accessibility-check; waiting] A unit test reads the stylesheet the app
+- **Measure contrast on the design tokens.** [check: accessibility-check, accessibility-token-pairs, accessibility-token-test, stylesheet-rerun; waiting] A unit test reads the stylesheet the app
   ships. In each theme, it measures every token pair the app sets text or a control on.
   - Text needs 4.5:1. A control's boundary and its focus indicator need 3:1.
   - Measure a translucent token laid over the surface under it, as the browser paints
@@ -1101,7 +1101,7 @@ from 320px. Level AAA is not a target.
 
   Why: a token change that breaks contrast fails before any page opens. The browser
   check reports text over a translucent layer as undecided, not as failed.
-- **The browser suite checks every page it reaches.** [check: accessibility-check; waiting]
+- **The browser suite checks every page it reaches.** [check: accessibility-check, accessibility-browser-run, accessibility-themes, accessibility-axe, accessibility-opened-pages, accessibility-page-state, accessibility-no-script; waiting]
   - It checks after every outcome step (a `Then`, or an `And` or `But` under it) and
     after a scenario's last step.
   - It checks each open page against the WCAG 2.2 A and AA rules, in each theme, at the
@@ -1116,7 +1116,7 @@ from 320px. Level AAA is not a target.
 
   Why: the scenarios decide what is checked, so the scenario that specifies a new page
   also checks it, and each state costs one check.
-- **Keep exemptions in one file, each with its reason. The file only shrinks.** [waiting] It lists
+- **Keep exemptions in one file, each with its reason. The file only shrinks.** [check: accessibility-exemptions, loosening; waiting] It lists
   failing token pairs by theme and pair. It lists page findings by rule, narrowed by
   route, element, theme, or measured color. A listed token pair that passes fails the
   token test. The change that fixes a page finding deletes its entry.
@@ -1249,7 +1249,7 @@ from 320px. Level AAA is not a target.
   - The [`test-harness` reference](CODING_STANDARDS.test-harness.md) covers a taken
     port, how a worktree records and keeps its port, and how the prune tells a finished
     worktree from a live one.
-- **Make test databases easy to delete, and limit their number.** [check: vitest-config, playwright-config, drop-live-database; waiting] One documented scheme
+- **Make test databases easy to delete, and limit their number.** [check: vitest-config, playwright-config, drop-live-database, migrate-once; waiting] One documented scheme
   names every database a worktree or a worker creates, and a script can parse the name
   back to its owner. The app prefix, the worktree's identity, and the worker index are
   in fixed positions (for example `<app>_test[_e2e]_<worktree>[_w<N>]`). A one-off
@@ -1463,7 +1463,7 @@ reorders a CI job, or touches a label, an area, a shard, or a cache. [note]
   they are. The lanes below depend on that protection, because without it a pull request
   can merge on its push run alone. A scheduled run asks the host whether the protection
   still holds.
-- **The push lane is one job by default.** [waiting] Each job repeats its setup and, on GitHub,
+- **The push lane is one job by default.** [check: ci-stopped-check; waiting] Each job repeats its setup and, on GitHub,
   bills a whole minute. Each check is a named step that an earlier failure does not
   stop.
   - **A repository may give the browser step a job of its own** on pull requests into
@@ -1525,12 +1525,12 @@ reorders a CI job, or touches a label, an area, a shard, or a cache. [note]
     coverage. A change to the pull-request CI's own configuration runs every lane, so it
     tests itself.
   - **Gates that need the whole suite's output run on the promotion pull request and the
-    scheduled full run, never on the push run.** [waiting]
+    scheduled full run, never on the push run.** [check: ci-coverage; waiting]
   - **Promote at regular intervals, and run the scheduled full run whenever the trunk
     has new commits.** [check: ci-schedule; waiting; judgment: people] A red promotion then points at the few merges since the last
     green run. A self-hosted pool that bills no minutes removes the cost reason for a
     weekly run.
-- **A label other than the mark starts nothing and cancels nothing.** [waiting] Its run skips
+- **A label other than the mark starts nothing and cancels nothing.** [check: ci-other-label; waiting] Its run skips
   every job and has a concurrency group of its own.
 - **Decide what runs inside the workflow, never with a trigger's path filter.** [check: ci-path-filter; waiting] If a
   path filter never starts the workflow of a required check, that check waits forever. A

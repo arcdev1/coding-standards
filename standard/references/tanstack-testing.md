@@ -18,19 +18,19 @@ coverage](CODING_STANDARDS.md#111-end-to-end-coverage).
 - **List `styles.css` in `forceRerunTriggers`** in `vitest.config.ts`. [check: stylesheet-rerun] A token change then
   reruns the token test under a related-files run.
 - **Use `@axe-core/playwright` for the browser check**, with
-  `.withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'])`. [check: accessibility-check; waiting] Run it
+  `.withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'])`. [check: accessibility-check, accessibility-axe] Run it
   from an `AfterStep` hook in the shared steps file, when the step's `keywordType` is
   `'Outcome'` or the step is the scenario's last.
-- **Track every page the scenario opens with an auto fixture.** [waiting] It wraps
+- **Track every page the scenario opens with an auto fixture.** [check: accessibility-opened-pages; waiting] It wraps
   `browser.newContext` to see the contexts a step opens, and to mark one opened with
   `javaScriptEnabled: false`. The check skips that context's pages with a
   `test.info().annotations` entry.
-- **In each check:** [waiting]
+- **In each check:** [check: accessibility-page-state; waiting]
   - switch the theme the way the app's toggle does (the theme cookie and the `.dark` class)
   - hold transitions still with a constructed stylesheet, so no color is read mid-fade
   - set the viewport to 390×844 for a wider page
   - put the theme, the viewport, and the focus back
-- **Skip a page whose browser context has scripts turned off**, and have the test record the skip. [waiting] The
+- **Skip a page whose browser context has scripts turned off**, and have the test record the skip. [check: accessibility-no-script] The
   checker runs inside the page. Another scenario checks the same page with scripts on.
 
 ## 2. Worker databases in Vitest

@@ -130,7 +130,12 @@ test('67: the check runs after each outcome, at 390px, and fails the step', () =
 
 test('68: an exemption stands in the file, with its reason', () => {
   finds(
-    { 'accessibility-exemptions.json': { tokens: [], pages: [{ rule: 'region' }] } },
+    {
+      'accessibility-exemptions.json': {
+        tokens: [],
+        pages: [{ rule: 'region' }],
+      },
+    },
     'accessibility-exemptions accessibility-exemptions.json: pages {"rule":"region"}',
   )
   finds(
@@ -142,7 +147,10 @@ test('68: an exemption stands in the file, with its reason', () => {
 })
 
 test('69: the checks stand in the files that the standard names', () => {
-  finds({ 'src/test/contrast.ts': null }, 'accessibility-files src/test/contrast.ts')
+  finds(
+    { 'src/test/contrast.ts': null },
+    'accessibility-files src/test/contrast.ts',
+  )
   finds(
     {
       'src/styles.contrast.test.ts': null,
@@ -197,7 +205,10 @@ test('70: the token test reads the stylesheet as text', () => {
 
 test('71: the browser check is axe, with the tags of WCAG 2.2 A and AA', () => {
   finds(browserWith(", 'wcag22aa'", ''), `accessibility-axe ${A11Y}: tags`)
-  finds(browserWith('@axe-core/playwright', 'axe-core'), `accessibility-axe ${A11Y}`)
+  finds(
+    browserWith('@axe-core/playwright', 'axe-core'),
+    `accessibility-axe ${A11Y}`,
+  )
   finds({ [A11Y]: null, 'features/steps/fixtures.ts': null })
 })
 

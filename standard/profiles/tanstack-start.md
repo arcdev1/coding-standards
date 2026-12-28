@@ -3,7 +3,7 @@ name: tanstack-start
 title: TanStack Start
 summary: Full-stack React on TanStack Start, with Drizzle over PostgreSQL, Better Auth, shadcn/ui, Vitest and playwright-bdd.
 references: postgres, drizzle, ci, test-harness, tanstack-testing, visual-directions
-checks: tanstack-lint, postgres-schema, import-loops, dead-code, copied-code, ci-workflows, migrations, permission-census, app-config, indexed-access, text-entries, bdd-coverage, statement-counts, other-owner, test-isolation, signed-in, accessibility-suites, host-rules, client-canary, agent-files, loosening
+checks: tanstack-lint, postgres-schema, import-loops, dead-code, copied-code, ci-workflows, migrations, permission-census, app-config, indexed-access, text-entries, bdd-coverage, statement-counts, other-owner, owner-scope, test-isolation, signed-in, accessibility-suites, host-rules, client-canary, agent-files, loosening
 ---
 
 <!-- slot: stack -->
@@ -132,6 +132,8 @@ The sync copies these checks into `standards/`, beside this file: [note]
   counts.
 - **`other-owner`** refuses a server function or route handler that takes an id, when no test shows
   that it refuses the record or the account of somebody else. It ships the assertion.
+- **`owner-scope`** refuses a query on an owned table that names no owner, and an entry whose input
+  nobody checks.
 - **`bdd-coverage`** refuses a page that no scenario that runs, and no step, names.
 - **`host-rules`** makes a scheduled workflow ask the Git host for its branch rules, and fails when one
   is gone.
@@ -378,7 +380,7 @@ The schema is in `src/db/`, and Drizzle Kit is the migration tool. [check: migra
 - **For SQL the schema DSL can't express**, generate an empty, tracked migration with
   `pnpm db:generate --custom`. [check: migration-journal, migration-snapshot]
 - **Use the package scripts** (`db:generate`, `db:migrate`, `db:studio`, …), never the bare CLI,
-  `pnpm exec`, or `pnpm dlx`. [check: migration-push; waiting] No script runs `drizzle-kit push`: `db:migrate` builds a test database,
+  `pnpm exec`, or `pnpm dlx`. [check: migration-push, ci-drizzle-kit; waiting] No script runs `drizzle-kit push`: `db:migrate` builds a test database,
   so the tests run the migrations.
 <!-- /slot -->
 
@@ -577,7 +579,7 @@ The app error is `AppError`, in `src/error/app-error.ts`. [check: error-codes, e
 <!-- /slot -->
 
 <!-- slot: 10.2 -->
-These files hold the checks: [check: accessibility-check; waiting]
+These files hold the checks: [check: accessibility-check, accessibility-files]
 
 | File                                | Holds                                                                     |
 | ----------------------------------- | ------------------------------------------------------------------------- |
@@ -674,7 +676,7 @@ The suite's files have these fixed homes: [check: feature-home]
   - Each `test:e2e` shard gets a container of its own.
 - **Keep tool versions in the repository:** [check: ci-tool-version, tool-versions] Node in `.nvmrc`, and pnpm in `package.json`'s
   `packageManager`. CI reads both files and repeats neither version.
-- **Test the production build when the suite needs nothing that build omits.** [waiting] A suite that needs
+- **Test the production build when the suite needs nothing that build omits.** [check: client-canary-test-build] A suite that needs
   test-only code (fault injection, a demo mode, a stub scanner) uses a test build. The test build can
   never ship as the production image, because it:
   - writes to its own output directory

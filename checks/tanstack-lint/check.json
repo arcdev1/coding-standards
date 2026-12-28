@@ -14,9 +14,7 @@
     "timestamp-lock.mjs",
     "unique-key.mjs"
   ],
-  "packages": [
-    "eslint"
-  ],
+  "packages": ["eslint"],
   "wiring": {
     "kind": "eslint",
     "file": "eslint.config.js",
@@ -399,7 +397,7 @@
     },
     {
       "id": "standards/columns-false",
-      "section": "7.2",
+      "section": "7.5",
       "probe": "src/order/order-repo.ts"
     },
     {
@@ -504,7 +502,7 @@
     },
     {
       "id": "standards/position-in-form",
-      "section": "8",
+      "section": "10",
       "probe": "src/order/order-form.tsx"
     },
     {
@@ -574,7 +572,7 @@
     },
     {
       "id": "standards/stylesheet-rerun",
-      "section": "11",
+      "section": "10.2",
       "probe": "vitest.config.ts"
     },
     {

@@ -18,6 +18,6 @@
   "rules": [
     { "id": "standards/test-outside-host", "section": "11" },
     { "id": "standards/test-database-guard", "section": "11" },
-    { "id": "standards/drop-live-database", "section": "11.1" }
+    { "id": "standards/drop-live-database", "section": "11" }
   ]
 }

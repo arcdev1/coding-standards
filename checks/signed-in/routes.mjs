@@ -108,7 +108,8 @@ export function routeReader(reader) {
 
   /**
    * Each layout that asks for a sign-in and has a navigation, outside every other one, as
-   * { route, parts, pages }. A layout with no navigation, as for a first setup, is none.
+   * { route, parts, pages }. A layout with no navigation, as for a first setup, is none,
+   * and neither is one whose navigation is a table of contents.
    */
   const layouts = routes
     .filter((route) => asks.get(route) && route.component)
@@ -121,7 +122,10 @@ export function routeReader(reader) {
       ({ parts }) =>
         parts.some(({ node }) =>
           nodesIn(node, isTag).some((tag) => tagOf(tag) === 'Outlet'),
-        ) && parts.some(({ node }) => navigationsIn(node).length > 0),
+        ) &&
+        parts.some(({ node }) =>
+          navigationsIn(node).some((one) => !isContents(one, parts)),
+        ),
     )
   const shells = layouts.filter(
     ({ route }) => !layouts.some((other) => isAbove(other.route, route)),
@@ -143,3 +147,51 @@ export const navigationsIn = (node) =>
       (/Sidebar$/.test(tagOf(one)) ||
         (tagOf(one) === 'nav' && linksIn(one).length > 0)),
   )
+
+/** Whether a value starts with `#`: a text, a template, or a constant of the same file. */
+function isAnchor(value) {
+  if (!value) return false
+  if (ts.isJsxExpression(value)) return isAnchor(value.expression)
+  if (ts.isStringLiteralLike(value)) return value.text.startsWith('#')
+  if (ts.isTemplateExpression(value)) return value.head.text.startsWith('#')
+  if (!ts.isIdentifier(value)) return false
+  const declared = nodesIn(
+    value.getSourceFile(),
+    (one) => ts.isVariableDeclaration(one) && one.name.getText() === value.text,
+  )
+  return (
+    declared.length === 1 &&
+    Boolean(declared[0].parent.flags & ts.NodeFlags.Const) &&
+    !ts.isIdentifier(declared[0].initializer ?? value) &&
+    isAnchor(declared[0].initializer)
+  )
+}
+
+const leadsToAnchor = (link) => {
+  const { attributes } = ts.isJsxElement(link) ? link.openingElement : link
+  const addresses = attributes.properties.filter(
+    (one) =>
+      ts.isJsxSpreadAttribute(one) || /^(href|to)$/.test(one.name.getText()),
+  )
+  return (
+    addresses.length > 0 &&
+    addresses.every(
+      (one) => ts.isJsxAttribute(one) && isAnchor(one.initializer),
+    )
+  )
+}
+
+/**
+ * A `nav` whose every link leads to a place on the same page, also the links of a component
+ * inside it. `parts` holds the code that the layout leads to.
+ */
+function isContents(navigation, parts) {
+  if (tagOf(navigation) !== 'nav') return false
+  const inside = new Set(nodesIn(navigation, isTag).map(tagOf))
+  const components = parts.filter(({ node }) =>
+    inside.has(node.name?.getText()),
+  )
+  return [navigation, ...components.map(({ node }) => node)]
+    .flatMap(linksIn)
+    .every(leadsToAnchor)
+}

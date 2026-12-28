@@ -46,7 +46,8 @@ import {
 const WORKFLOW_FOLDERS = ['.github/workflows', '.gitea/workflows']
 const BUILT_IN_TOKENS = ['GITHUB_TOKEN', 'GITEA_TOKEN', 'FORGEJO_TOKEN']
 
-export function run({ app, owner }) {
+/** The workflow files of the repository, without the approval job that the standard ships. */
+export function workflowFiles(app) {
   const root = gitRoot(app)
   const files = WORKFLOW_FOLDERS.flatMap((folder) =>
     yamlFiles({ root, folder }),
@@ -55,11 +56,15 @@ export function run({ app, owner }) {
     throw new Error(
       `no workflow file in ${WORKFLOW_FOLDERS.join(' or ')} at ${root}. If CI runs on another service, such as Azure DevOps, switch this check off with that reason in .standards.json`,
     )
-  const workflows = files
-    .filter((file) => !isApprovalJob({ root, app, file }))
-    .map((file) => readWorkflow({ root, file }))
-  if (workflows.length === 0)
+  const own = files.filter((file) => !isApprovalJob({ root, app, file }))
+  if (own.length === 0)
     throw new Error(`${files[0]} is the only workflow, and it runs no gate`)
+  return { root, files: own }
+}
+
+export function run({ app, owner }) {
+  const { root, files } = workflowFiles(app)
+  const workflows = files.map((file) => readWorkflow({ root, file }))
   const actions = localActions({ root, workflows })
   const appFolder = relative(root, app) || '.'
   const findings = [

@@ -164,9 +164,12 @@ const SCANNER =
   /\b(gitleaks["']?\s+(\S+\s+)*?(git|dir|detect|protect)\b|trufflehog["']?\s+(\S+\s+)*?(git|github|filesystem)\b|ggshield\s+secret\s+scan|detect-secrets\s+scan|git\s+secrets\s+--scan)/
 const SCANNER_ACTION = /(^|\/)(gitleaks-action|trufflehog)@/
 
+const AUDIT = /\bnode\s+(?:\S*\/)?standards\/ci-workflows\/zizmor\.mjs\b/
+
 /** Whether the line runs a tool of the gate, whose lost failure `gates` reports. */
 export const runsGate = ({ line, names }) =>
   SCANNER.test(line) ||
+  AUDIT.test(line) ||
   Object.keys(TOOLS).some(
     (name) => names.includes(name) || TOOLS[name].test(line),
   )
@@ -255,7 +258,17 @@ export function gates({ workflows, actions, root, app, appFolder }) {
     missing:
       'no step that a pull request starts scans its commits for secrets. Add one that runs gitleaks: gitleaks git --redact --log-opts="$BASE_SHA..$HEAD_SHA", after a checkout with fetch-depth: 0.',
   })
-  return [...gate, ...scan]
+  const audit = judge({
+    rule: 'ci-workflow-audit',
+    name: 'workflow audit',
+    finds: ({ lines }) =>
+      lines
+        .filter(({ line }) => AUDIT.test(line))
+        .map(({ forgiven }) => forgiven),
+    missing:
+      'no step that a pull request starts looks for the known attacks on a workflow. After the package install, add a step that runs `node standards/ci-workflows/zizmor.mjs`.',
+  })
+  return [...gate, ...scan, ...audit]
 }
 
 // ---- time limits ----

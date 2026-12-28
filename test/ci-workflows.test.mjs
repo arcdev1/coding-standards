@@ -14,6 +14,8 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { run } from '../checks/ci-workflows/index.mjs'
+import { readWorkflow } from '../checks/ci-workflows/read.mjs'
+import { judge } from '../checks/ci-workflows/zizmor.mjs'
 import {
   leftovers,
   makeApp,
@@ -63,7 +65,8 @@ concurrency:
   job: 'runs-on: ubuntu-24.04',
   limit: 'timeout-minutes: 5',
   steps: `- uses: actions/checkout@${SHA} # v7.0.1
-- run: gitleaks git --redact`,
+- run: gitleaks git --redact
+- run: node standards/ci-workflows/zizmor.mjs`,
   jobs: '',
 }
 
@@ -576,7 +579,8 @@ const SCRIPTS = {
   verify:
     'pnpm check && pnpm lint && pnpm typecheck && pnpm test && pnpm standards:check',
 }
-const SCAN = '- run: gitleaks git --redact'
+const AUDIT = '- run: node standards/ci-workflows/zizmor.mjs'
+const SCAN = `${'- run: gitleaks git --redact'}\n${AUDIT}`
 const steps = (...lines) => [SCAN, ...lines].join('\n')
 const GATE = Object.fromEntries(
   ['check', 'lint', 'typecheck', 'test', 'standards:check'].map((name) => [
@@ -690,6 +694,7 @@ test('a gate step that is gone, or cannot fail the run, is refused', () => {
   const whole = (name) => [
     ...Object.keys(GATE).map((gate) => `ci-gate-step ${gate} ${name}`),
     `ci-secret-scan secret scan ${name}`,
+    `ci-workflow-audit workflow audit ${name}`,
   ]
   for (const job of ['if: false', 'continue-on-error: true'])
     assert.deepEqual(
@@ -711,7 +716,10 @@ test('a gate that no commit of a pull request starts is refused', () => {
 
 test('a pull request with no secret scan is refused', () => {
   const scan = (step) =>
-    foundIn({ [CI]: workflow({ steps: step }), 'ci/scan.sh': 'gitleaks dir .' })
+    foundIn({
+      [CI]: workflow({ steps: `${step}\n${AUDIT}` }),
+      'ci/scan.sh': 'gitleaks dir .',
+    })
   const NONE = 'ci-secret-scan secret scan'
   for (const [step, ...expected] of [
     ['- run: \'"$RUNNER_TEMP/gitleaks" git --no-banner --redact\''],
@@ -729,6 +737,99 @@ test('a pull request with no secret scan is refused', () => {
     ],
   ])
     assert.deepEqual(scan(step), expected, step)
+})
+
+test('a pull request with no audit of the workflows is refused', () => {
+  const audit = (step) =>
+    foundIn({ [CI]: workflow({ steps: `- run: gitleaks git\n${step}` }) })
+  const NONE = 'ci-workflow-audit workflow audit'
+  assert.deepEqual(audit(AUDIT), [])
+  assert.deepEqual(audit('- run: zizmor .github'), [NONE])
+  assert.deepEqual(audit(`${AUDIT} || true`), [`${NONE} cannot fail`])
+  assert.deepEqual(audit(`${AUDIT}\n  continue-on-error: true`), [
+    `${NONE} cannot fail`,
+  ])
+})
+
+/** What stays of one finding of zizmor in the job `a`, in its form of 1.33.1. */
+function audited({ text, ident, expression, index = 0, ...rest }) {
+  const root = repo({ [CI]: text, ...rest.files })
+  const route = [{ Key: 'jobs' }, { Key: 'a' }, { Key: 'steps' }]
+  return judge({
+    report: [
+      {
+        ident,
+        desc: 'a fault',
+        locations: [
+          { symbolic: { kind: 'Hidden' } },
+          {
+            symbolic: {
+              kind: 'Primary',
+              key: { Local: { verbatim_path: join(root, CI) } },
+              annotation: 'here',
+              route: { route: [...route, { Index: index }] },
+              feature_kind: expression
+                ? { Subfeature: { after: 0, fragment: { Raw: expression } } }
+                : 'Normal',
+            },
+            concrete: { location: { start_point: { row: 7, column: 0 } } },
+          },
+        ],
+      },
+    ],
+    workflows: [readWorkflow({ root, file: CI })],
+    root,
+    app: root,
+    isGitea: rest.isGitea ?? false,
+  }).map(({ file, line, audit }) => `${file}:${line} ${audit}`)
+}
+
+const jobA = (steps, more = '') =>
+  `on: push\njobs:\n  a:\n${indent(more, 4)}\n    steps:\n${indent(steps, 6)}\n`
+
+test('zizmor’s findings stay, but for those that the workflow shows to be right', () => {
+  const injection = (expression, matrix) =>
+    audited({
+      ident: 'template-injection',
+      expression,
+      text: jobA('- run: x', `strategy: { matrix: ${matrix} }`),
+    })
+  const FOUND = [`${CI}:8 template-injection`]
+  assert.deepEqual(injection('github.head_ref', '{ shard: [1] }'), FOUND)
+  assert.deepEqual(
+    injection(
+      'matrix.shard',
+      '{ shard: "${{ fromJSON(needs.b.outputs.x) }}" }',
+    ),
+    FOUND,
+  )
+  assert.deepEqual(injection('matrix.other', '{ shard: [1, 2] }'), FOUND)
+  assert.deepEqual(injection('matrix.shard', '{ shard: [1, 2] }'), [])
+  assert.deepEqual(
+    injection('matrix.on.image', '{ include: [{ on: { image: a } }] }'),
+    [],
+  )
+  assert.deepEqual(injection('strategy.job-total', '{ shard: [1, 2] }'), [])
+
+  // The checkout may leave its login only for a job that uses it.
+  const login = (step, files) =>
+    audited({
+      ident: 'artipacked',
+      text: jobA(`- uses: actions/checkout@${SHA}\n${step}`),
+      files,
+    })
+  assert.deepEqual(login('- run: pnpm test'), [`${CI}:8 artipacked`])
+  assert.deepEqual(login('- run: git log'), [`${CI}:8 artipacked`])
+  assert.deepEqual(login('- run: git push origin "$tag"'), [])
+  assert.deepEqual(
+    login('- run: ci/tag.sh', { 'ci/tag.sh': 'git -C . fetch origin\n' }),
+    [],
+  )
+
+  // Gitea has no environments that could hold a secret.
+  const secret = { ident: 'secrets-outside-env', text: jobA('- run: x') }
+  assert.deepEqual(audited(secret), [`${CI}:8 secrets-outside-env`])
+  assert.deepEqual(audited({ ...secret, isGitea: true }), [])
 })
 
 // ---- ci-smoke-check ----

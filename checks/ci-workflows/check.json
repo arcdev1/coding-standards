@@ -7,6 +7,8 @@
     "commands.mjs",
     "gates.mjs",
     "patterns.mjs",
+    "zizmor.mjs",
+    "zizmor.yml",
     "ready-mark.mjs",
     "git-ignored.mjs"
   ],
@@ -38,6 +40,7 @@
     { "id": "standards/ci-last-job", "section": "12.1" },
     { "id": "standards/ci-report-only", "section": "12.1" },
     { "id": "standards/ci-deploy-paths", "section": "12.1" },
-    { "id": "standards/ci-schedule", "section": "12.1" }
+    { "id": "standards/ci-schedule", "section": "12.1" },
+    { "id": "standards/ci-workflow-audit", "section": "12.1" }
   ]
 }

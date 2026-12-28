@@ -499,7 +499,9 @@ test('git ignores the generated tree, and the check reads it all the same', asyn
         )
         .join(''),
     // What only this machine has uses nothing, and nobody judges it.
-    'out/old.js': `import '../src/lib/kept.ts'\nexport const x = 1\n`,
+    'out/old.js': `import { kept } from '../src/lib/kept.ts'\nkept\n`,
+    'src/lib/kept.ts': 'export const kept = 1\n',
+    'src/lib/kept.test.ts': `import { kept } from './kept'\nkept\n`,
     ...Object.fromEntries(
       routes.map((name) => [`src/try/${name}.ts`, 'export const x = 1\n']),
     ),
@@ -520,7 +522,10 @@ test('git ignores the generated tree, and the check reads it all the same', asyn
   const { findings } = await run({ app })
   assert.deepEqual(
     findings.map(({ rule, at }) => `${rule} ${at}`).sort(),
-    routes.map((name) => `${EXPORT} src/lib/${name}.ts#old`).sort(),
+    [
+      `${TEST_ONLY} src/lib/kept.ts`,
+      ...routes.map((name) => `${EXPORT} src/lib/${name}.ts#old`),
+    ].sort(),
   )
 })
 
@@ -536,18 +541,18 @@ test('what a package script runs is production, unless the script is a test', ()
         ...PACKAGE,
         scripts: {
           ...PACKAGE.scripts,
-          worker: 'node src/worker.ts',
+          worker: 'node --env-file .env src/worker.ts',
           'db:migrate':
             'NODE_ENV=production node --import=./src/db/env.ts ./src/db/migrate.ts && echo done',
           mail: 'tsx watch mail.ts',
           'test:load': 'node src/load.ts',
           'unit-test': 'node src/load.ts',
-          coverage:
-            'node --test src/lib/e.test.ts && vitest run src/lib/e.test.ts',
+          coverage: 'node --test src/load.ts && vitest run src/lib/e.test.ts',
           check:
             'prettier --check src/lib/e.ts && node scripts/seed.ts src/load.ts',
         },
       },
+      '.env': 'A=1\n',
       'src/worker.ts': using('a'),
       'src/db/migrate.ts': using('b'),
       'src/db/env.ts': using('c'),
@@ -714,12 +719,17 @@ test('in a workspace, each package that the settings name is judged', async () =
           },
         }),
       },
-      'package.json': pkg('root'),
+      'package.json': {
+        ...pkg('root'),
+        scripts: { seed: 'node apps/web/src/seed.ts' },
+      },
       'pnpm-workspace.yaml': 'packages: [apps/*, packages/*, tools/*]\n',
-      'apps/web/package.json': pkg('web', {
-        kit: 'workspace:*',
-        'left-pad': '*',
-      }),
+      'apps/web/package.json': {
+        ...pkg('web', { kit: 'workspace:*', 'left-pad': '*' }),
+        scripts: { jobs: 'node src/jobs.ts' },
+      },
+      'apps/web/src/seed.ts': 'export {}\n',
+      'apps/web/src/jobs.ts': 'export {}\n',
       'apps/web/src/index.ts': `import { used } from 'kit'\nused\n`,
       'apps/web/src/old.ts': 'export {}\n',
       'packages/kit/package.json': { ...pkg('kit'), exports: './src/kit.ts' },
@@ -791,7 +801,7 @@ test('a package that is left out uses the others, also where it is not installed
       '.standards.json': {
         checks: only({
           'import-loops': {
-            packages: ['packages/shop.com'],
+            packages: ['packages/shop.js'],
             leftOut: [{ folders: ['tools/w'], reason: 'on its own' }],
           },
         }),
@@ -799,25 +809,25 @@ test('a package that is left out uses the others, also where it is not installed
       'package.json': {
         ...pkg('root'),
         // Names a folder, and no file.
-        scripts: { dev: 'cd packages/shop.com && node packages/shop.com' },
+        scripts: { dev: 'cd packages/shop.js && node packages/shop.js' },
       },
       'pnpm-workspace.yaml': 'packages: [packages/*]\n',
-      'packages/shop.com/package.json': pkg('shop'),
-      'packages/shop.com/src/index.ts': `import { a } from './a'\na\n`,
-      'packages/shop.com/src/a.ts':
+      'packages/shop.js/package.json': pkg('shop'),
+      'packages/shop.js/src/index.ts': `import { a } from './a'\na\n`,
+      'packages/shop.js/src/a.ts':
         'export const a = 1\nexport const b = 1\nexport const c = 1\n',
-      'packages/shop.com/src/dead.ts': 'export {}\n',
+      'packages/shop.js/src/dead.ts': 'export {}\n',
       'tools/w/package.json': pkg('w', { vite: '*' }),
       'tools/w/vite.config.ts': `import { defineConfig } from 'vite'\nexport default defineConfig({})\n`,
-      'tools/w/src/job.ts': `import { b } from '../../../packages/shop.com/src/a'\nb\n`,
-      'tools/w/tests/x.test.ts': `import { c } from '../../../packages/shop.com/src/a'\nc\n`,
+      'tools/w/src/job.ts': `import { b } from '../../../packages/shop.js/src/a'\nb\n`,
+      'tools/w/tests/x.test.ts': `import { c } from '../../../packages/shop.js/src/a'\nc\n`,
     },
   })
   useRealKnip(app)
   const { findings } = await run({ app })
   assert.deepEqual(findings.map(({ rule, at }) => `${rule} ${at}`).sort(), [
-    `${TEST_ONLY} packages/shop.com/src/a.ts#c`,
-    `${FILE} packages/shop.com/src/dead.ts`,
+    `${TEST_ONLY} packages/shop.js/src/a.ts#c`,
+    `${FILE} packages/shop.js/src/dead.ts`,
   ])
 })
 

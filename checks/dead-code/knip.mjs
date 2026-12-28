@@ -135,11 +135,17 @@ export function areRoutesNamed({ app, folder }) {
 // The router reads no file or folder whose name starts with a dash.
 const ROUTES = [`src/routes/**/*.${CODE}!`, '!src/routes/**/-*']
 
-/** The folders beside src/ whose code uses the app's, such as scripts/ and server/. */
-const usersBeside = (dir) =>
-  readdirSync(dir, { withFileTypes: true })
+/**
+ * The folders beside src/ whose code uses the app's, such as scripts/ and server/. One that
+ * git ignores, such as the output of a build, is only on this machine.
+ */
+function usersBeside({ app, folder }) {
+  const { ignores } = gitIgnored(app)
+  return readdirSync(join(app, folder), { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && !NO_USER.test(entry.name))
     .map(({ name }) => `${name}/**/*.${CODE}!`)
+    .filter((path) => !ignores(posix.join(folder, path)))
+}
 
 /**
  * The files of the app that its tools' config files import. In production mode knip counts
@@ -182,7 +188,7 @@ function startsIn({ app, folder, production }) {
     ...named,
   ]
   return production
-    ? [...byName, ...usersBeside(dir), ...usedByConfigs(dir)]
+    ? [...byName, ...usersBeside({ app, folder }), ...usedByConfigs(dir)]
     : [
         ...byName,
         `{features,e2e}/**/*.${CODE}`,
@@ -206,7 +212,6 @@ function configFor({ app, folder, production }) {
     project: [
       `**/*.{${EXTENSIONS},css}!`,
       ...not(NOT_SOURCE),
-      ...not(onlyHere({ app, folder })),
       ...(production ? not(TESTS) : []),
     ],
   }
@@ -222,14 +227,7 @@ const startsWhereOffered = ({ app, production }) =>
         .map((pattern) => posix.join(folder, pattern.replace(/!$/, ''))),
     )
 
-/**
- * What git ignores at the top of a package, such as the output of a build. knip does not ask git itself,
- * because it would pass over a file that git tracks and .gitignore names.
- */
-function onlyHere({ app, folder }) {
-  const { ignores } = gitIgnored(app)
-  return readdirSync(join(app, folder), { withFileTypes: true })
-    .map((entry) => (entry.isDirectory() ? `${entry.name}/**` : entry.name))
+/**` : entry.name))
     .filter((path) => ignores(posix.join(folder, path)))
 }
 

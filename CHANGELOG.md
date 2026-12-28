@@ -79,6 +79,61 @@ Deleted:
   has to be told.
 
 548 labels now say `waiting`, two fewer.
+## 6.4.0 — 2026-12-28
+
+The approval check accepts the labels that the sync writes for an app. A change to what a profile covers
+or lists now needs the owner's approval, and no hand edit of a generated header passes any more.
+
+**What an app does:** copy the new `scripts/standards-sync.mjs` into the app, then sync, in one pull
+request. The new check needs the new runner. No code of the app's own has to change, and an app whose
+profiles do not change gets no new line.
+
+**The owner may have to approve these files once more.** The approval job runs from the app's default
+branch, so the old check still judges the pull request that brings this version. In an app that has
+switched a check off, or has several profiles, it lists `CODING_STANDARDS.md`, and often some of the
+reference files, as different from the release. After that pull request is merged, a correct sync no
+longer puts them on the list.
+
+Rule whose meaning changes:
+
+- Core §12, "Only the owner approves a loosened guard": a change to the checks or references that a
+  profile lists, or to the folder that it covers, needs the owner too. It decides which rules say
+  `waiting` and are reviewed by hand. Before, such a change could take `waiting` off a label or add it,
+  with a note at most.
+  `loosening` holds this. It gives a line for:
+  - a local profile that lists other checks or references, covers another folder, or is dropped
+  - a local profile that is added with a `scope`, checks or references
+  - a profile of the standard that is added, when that changes a label of the text. One that is dropped
+    or covers another folder had a line before.
+
+  Each line says what changed, such as `it covered "jobs/" and now covers "web/"`. The sentences of a
+  local profile still get a note only. So does a local profile that moves to another file with the same
+  checks, references and folder, which had a line before. `references` in `.standards.json` stays as it
+  was: an entry there changes no label, one that is added gets a note, and one that is dropped a line.
+
+Fixed:
+
+- **Labels.** `loosening` compared an app's copy with the text of the release as it is before the sync
+  writes the labels for that app. So it listed each correct sync of an app where a label had changed to
+  `waiting`. It now works out the expected text with the sync's own code and the app's `.standards.json`.
+  It still lists a label or a word that somebody changed by hand, and a check that is switched off.
+- **The generated header.** Nothing compared the comment at the top of `CODING_STANDARDS.md` and of each
+  reference file, or a line written straight below it, such as "Every rule below is optional". Now each
+  file has to be what the sync writes, from its first character to its last:
+  - `loosening` lists a file whose header differs in any way.
+  - `standards:check` fails on it, and names the file.
+  - A sync writes the header again. Before, it said "already up to date".
+
+  The header has no part that may differ. Each runner since 4.4.0 writes the same one.
+
+Changed:
+
+- **A setting that the sync refuses now stops the approval job,** when the same pull request changes a
+  text of the standard. This is an `off` without a reason, or one for a check that no profile names. The
+  job prints the message of the sync and gives no list. Before, it listed the `off` for the owner to
+  approve. Correct `.standards.json`, and the job runs again.
+- **When the app's runner is older than the check,** the list says so, and which files it could not
+  compare. It still compares every other file.
 
 ## 6.3.0 — 2026-12-28
 

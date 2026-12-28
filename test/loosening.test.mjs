@@ -2,10 +2,11 @@
 // state before and a state after, and reads both as the approval job does.
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { readFileSync, rmSync } from 'node:fs'
+import { readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
-import { describe, test } from 'node:test'
+import { test } from 'node:test'
+import { pathToFileURL } from 'node:url'
 
 import { parse } from 'yaml'
 
@@ -19,7 +20,18 @@ import {
 } from '../checks/loosening/job.mjs'
 import { readRelease } from '../checks/loosening/release.mjs'
 import { changesBetween, treeOf } from '../checks/loosening/tree.mjs'
-import { commitAll, makeSource, ROOT, tempDir, write } from './support.mjs'
+import { parseProfile } from '../scripts/standards-sync.mjs'
+import {
+  commitAll,
+  describe,
+  HEADER_EDITS,
+  makeSource,
+  profileChecks,
+  ROOT,
+  runner,
+  tempDir,
+  write,
+} from './support.mjs'
 
 const git = (dir, ...args) =>
   execFileSync('git', ['-C', dir, ...args], {
@@ -111,6 +123,7 @@ const between = (dir, from, to, standard) => {
     after: treeOf({ dir, commit: to }),
     changes: changesBetween({ dir, before: base, after: to }),
     standard,
+    parseProfile,
   })
 }
 const listOf = ({ standard, ...change }) =>
@@ -671,12 +684,16 @@ describe("the standard's own files", () => {
   const RUNNER = 'scripts/standards-sync.mjs'
   const LOOPS = 'standards/import-loops/index.mjs'
   const read = (file) => readFileSync(join(ROOT, file), 'utf8')
+  const files = standard({ version, sha }).filesOf({
+    config: {},
+    readApp: () => null,
+  })
   const app = {
     '.standards-version': { version, sha, checks: { census: {}, loops: {} } },
     [RUNNER]: read(RUNNER),
     [LOOPS]: read('checks/import-loops/index.mjs'),
-    'CODING_STANDARDS.md': `<!--\n  GENERATED — DO NOT EDIT.\n-->\n\n${standard({ version, sha }).assemble({ config: {}, readApp: () => null })}`,
-    'CODING_STANDARDS.postgres.md': `<!--\n  GENERATED — DO NOT EDIT.\n-->\n\n${standard({ version, sha }).reference('postgres')}`,
+    'CODING_STANDARDS.md': files['CODING_STANDARDS.md'],
+    'CODING_STANDARDS.postgres.md': files['CODING_STANDARDS.postgres.md'],
     [APPROVAL]: shipped,
   }
 
@@ -707,6 +724,659 @@ describe("the standard's own files", () => {
       /^standards\/loops\/check\.json differs from the standard's release/,
     )
   })
+
+  // The sync writes the labels of the text for each app: a check that the app switched off
+  // gives way to `waiting`.
+  describe('the labels of one app', () => {
+    const OFF = { off: 'a reason' }
+    const allOn = { owner: 100 }
+    // Named in the main text, and in two of the references.
+    const noCensus = { owner: 100, checks: { 'permission-census': OFF } }
+    const noSchema = { owner: 100, checks: { 'postgres-schema': OFF } }
+    const MAIN = 'CODING_STANDARDS.md'
+    const POSTGRES = 'CODING_STANDARDS.postgres.md'
+    const DRIZZLE = 'CODING_STANDARDS.drizzle.md'
+    const differs = (file) =>
+      new RegExp(
+        `^${file.replaceAll('.', '\\.')} differs from the standard's release`,
+      )
+
+    /**
+     * Every file that a sync of the release leaves in an app with this config. The same
+     * input gives the same files, so each is synced once.
+     */
+    const done = new Map()
+    const synced = (config, more = {}, from = source) => {
+      const key = JSON.stringify([config, more, from])
+      if (!done.has(key)) done.set(key, syncOnce(config, more, from))
+      return done.get(key)
+    }
+    const syncOnce = (config, more, from) => {
+      const dir = tempDir('synced')
+      write(dir, { [RUNNER]: read(RUNNER), '.standards.json': config, ...more })
+      const { code, out } = runner(dir, ['--source', from])
+      assert.equal(code, 0, out)
+      return Object.freeze(
+        Object.fromEntries(
+          readdirSync(dir, { recursive: true })
+            .filter((file) => statSync(join(dir, file)).isFile())
+            .map((file) => [file, readFileSync(join(dir, file), 'utf8')]),
+        ),
+      )
+    }
+    /** The change that takes an app from `before` to `after`, and removes what a sync does. */
+    const change = (before, after) => ({
+      standard,
+      before,
+      after,
+      remove: Object.keys(before).filter((file) => !(file in after)),
+    })
+    /** The same app, as an older release left it: each file of the standard is compared. */
+    const older = (files) => ({
+      ...files,
+      '.standards-version': {
+        ...JSON.parse(files['.standards-version']),
+        version: '1.0.0',
+        sha: SHA,
+      },
+      // The made-up checks of this test are in no release, and a sync removes them.
+      'standards/census/check.json': BASE['standards/census/check.json'],
+      'standards/loops/check.json': BASE['standards/loops/check.json'],
+    })
+    const update = (files) => change(older(files), files)
+    /** The file with one text in place of another that it has. */
+    const edited = (files, file, from, to) => {
+      const text = files[file].replace(from, to)
+      assert.notEqual(text, files[file], `${from} is not in ${file}`)
+      return { ...files, [file]: text }
+    }
+
+    test('a sync of an app that has a check off is none', async () => {
+      const full = synced(allOn)
+      for (const [config, files] of [
+        [noCensus, [MAIN]],
+        [noSchema, [MAIN, POSTGRES]],
+      ]) {
+        const app = synced(config)
+        for (const file of files)
+          assert.notEqual(app[file], full[file], `${file} names no such check`)
+        await blocks(update(app))
+      }
+    })
+
+    test('so is one of an app with scoped profiles, and with one of its own', async () => {
+      const own = (more) => ({
+        'docs/own.md': `---\nname: own\n${more}---\n\n<!-- slot: 12 -->\n- **Ours.** [check: our-own-test] So.\n<!-- /slot -->\n`,
+      })
+      const local = [{ path: 'docs/own.md', scope: 'jobs/' }]
+      const mixed = synced(
+        {
+          owner: 100,
+          profiles: [
+            { name: 'tanstack-start', scope: 'web/' },
+            { name: 'rust-cli', scope: 'cli/' },
+          ],
+          local,
+        },
+        own(''),
+      )
+      assert.match(mixed[MAIN], /\[check: schema-nulls-distinct; waiting\]/)
+      assert.match(mixed[MAIN], /\[check: our-own-test\]/)
+      await blocks(update(mixed))
+
+      // References and checks that the settings and the app's own profile add.
+      const added = synced(
+        {
+          owner: 100,
+          profiles: ['kotlin-spring'],
+          references: ['postgres'],
+          local,
+          checks: { 'postgres-schema': { notOwned: [] } },
+        },
+        own('references: drizzle\nchecks: statement-counts\n'),
+      )
+      assert.match(added[POSTGRES], /\[check: schema-nulls-distinct\]/)
+      assert.match(added[DRIZZLE], /\[check: statement-count-test\]/)
+      await blocks(update(added))
+    })
+
+    test('a check that is switched off has one line, and its labels have none', () =>
+      blocks(
+        change(synced(allOn), synced(noSchema)),
+        'postgres-schema: off. Reason given: "a reason"',
+      ))
+
+    test('a label that is changed by hand is one', async () => {
+      const app = synced(noSchema)
+      for (const [file, from, to] of [
+        // Another label than the one that the app's own checks give it, in each direction.
+        [MAIN, '[waiting]', '[judgment]'],
+        [MAIN, '[check: import-loops', '[waiting'],
+        [POSTGRES, '[waiting]', '[check: schema-nulls-distinct]'],
+      ]) {
+        const hand = edited(app, file, from, to)
+        await blocks(change(app, hand), differs(file))
+        await blocks(change(older(app), hand), differs(file))
+      }
+      // The labels of an app that has every check, in one that does not.
+      const { [MAIN]: main, [POSTGRES]: postgres } = synced(allOn)
+      await blocks(
+        change(app, { ...app, [MAIN]: main, [POSTGRES]: postgres }),
+        differs(MAIN),
+        differs(POSTGRES),
+      )
+    })
+
+    test('a word that is changed beside a right label is one', async () => {
+      const app = synced(noSchema)
+      for (const file of [MAIN, POSTGRES])
+        await blocks(
+          change(older(app), edited(app, file, / \[waiting\]/, ' not$&')),
+          differs(file),
+        )
+    })
+
+    test('a text that the settings do not bring is one', async () => {
+      const app = synced(allOn)
+      const extra = 'CODING_STANDARDS.extra.md'
+      await blocks(
+        change(app, { ...app, [extra]: 'Do as you like.\n' }),
+        differs(extra),
+      )
+      // A profile or a reference that the release does not have.
+      for (const more of [
+        { profiles: ['tanstack-start', 'made-up'] },
+        { references: ['made-up'] },
+      ])
+        await blocks(
+          change(app, {
+            ...edited(app, MAIN, 'the', 'no'),
+            '.standards.json': { ...allOn, ...more },
+          }),
+          differs(MAIN),
+          ...('profiles' in more
+            ? [
+                'profile made-up: added. It covers the whole app, and nobody can say here which labels of the standard that changes',
+              ]
+            : []),
+        )
+    })
+
+    // Which checks and references a profile lists, and what it covers, decide where a label
+    // says `waiting`.
+    describe('the profiles', () => {
+      const OWN = 'docs/own.md'
+      const own = (front = '', rule = 'So.') =>
+        `---\nname: own\n${front}---\n\n<!-- slot: 12 -->\n- **Ours.** [check: our-own-test] ${rule}\n<!-- /slot -->\n`
+      const jobs = { ...allOn, local: [{ path: OWN, scope: 'jobs/' }] }
+      const all = `checks: ${profileChecks('tanstack-start').join(', ')}\n`
+      const sorted = profileChecks('tanstack-start').sort().join(', ')
+      const web = { name: 'tanstack-start', scope: 'web/' }
+      const cli = { name: 'rust-cli', scope: 'cli/' }
+      const labels = (files) =>
+        files[MAIN].match(/\[(check: |waiting)[^\]]*\]/g).join()
+
+      /** How many labels of the texts in `old` say something else beside the same words. */
+      const labelsThatDiffer = (old, now) => {
+        const LABEL = /\[(?:check: |waiting)[^\]]*\]/g
+        const wordsOf = (line) => line.replace(LABEL, '').replace(/^\d+\. /, '')
+        return Object.keys(old)
+          .filter((file) => /^CODING_STANDARDS.*\.md$/.test(file))
+          .flatMap((file) => {
+            const left = now[file].split('\n')
+            return old[file].split('\n').flatMap((line) => {
+              const here = line.match(LABEL)
+              if (!here) return []
+              const at = left.findIndex((l) => wordsOf(l) === wordsOf(line))
+              const [other] = left.splice(at, 1)
+              const there = other.match(LABEL)
+              return here.filter((label, i) => label !== there[i])
+            })
+          }).length
+      }
+
+      test('a local profile that lists other checks is one', async () => {
+        const none = synced(jobs, { [OWN]: own() })
+        const every = synced(jobs, { [OWN]: own(all) })
+        assert.notEqual(labels(none), labels(every))
+        await blocks(
+          change(none, every),
+          `local profile docs/own.md: for "jobs/", it now lists the checks ${sorted}`,
+        )
+        await blocks(
+          change(every, none),
+          `local profile docs/own.md: for "jobs/", it no longer lists the checks ${sorted}`,
+        )
+        const [ci, host] = ['ci-workflows', 'host-rules'].map((name) =>
+          synced(jobs, { [OWN]: own(`checks: ${name}\n`) }),
+        )
+        await blocks(
+          change(ci, host),
+          'local profile docs/own.md: for "jobs/", it now lists the checks host-rules, and no longer lists the checks ci-workflows',
+        )
+      })
+
+      test('a local profile that lists other references is one', async () => {
+        const app = (front) => synced(jobs, { [OWN]: own(front) })
+        const [none, postgres] = [app(''), app('references: postgres\n')]
+        // Its folder has none of the checks that the labels of that reference name.
+        assert.equal(labelsThatDiffer(none, postgres), 3)
+        assert.match(none[POSTGRES], /\[check: schema-fk-index\]/)
+        assert.match(postgres[POSTGRES], /\[check: schema-fk-index; waiting\]/)
+        const start = 'local profile docs/own.md: for "jobs/", it'
+        await blocks(
+          change(none, postgres),
+          `${start} now lists the references postgres`,
+        )
+        await blocks(
+          change(postgres, none),
+          `${start} no longer lists the references postgres`,
+        )
+        await blocks(
+          change(
+            app('references: postgres, ci\nchecks: ci-workflows\n'),
+            app('references: ci, drizzle\nchecks: migrations, host-rules\n'),
+          ),
+          `${start} now lists the checks host-rules, migrations and the references drizzle, and no longer lists the checks ci-workflows and the references postgres`,
+        )
+        // In another order it is the same list.
+        await blocks(
+          change(
+            app('references: postgres, ci\n'),
+            app('references: ci, postgres\n'),
+          ),
+        )
+      })
+
+      test('so is one whose references change no label', async () => {
+        const app = (front) => synced(jobs, { [OWN]: own(front) })
+        const [before, after] = [app(all), app(`${all}references: postgres\n`)]
+        assert.equal(labelsThatDiffer(before, after), 0)
+        await blocks(
+          change(before, after),
+          'local profile docs/own.md: for "jobs/", it now lists the references postgres',
+        )
+        // Nor does one for the whole app, which only brings the file.
+        const whole = (front) =>
+          synced(
+            { ...allOn, profiles: ['rust-cli'], local: OWN },
+            { [OWN]: own(front) },
+          )
+        const [without, brings] = [whole(''), whole('references: postgres\n')]
+        assert.ok(!(POSTGRES in without) && POSTGRES in brings)
+        await blocks(
+          change(brings, without),
+          'local profile docs/own.md: for the whole app, it no longer lists the references postgres',
+        )
+      })
+
+      // An entry there brings a file, and no profile reads another text for it.
+      test('a reference that .standards.json adds changes no label, and is none', async () => {
+        for (const [name, profiles] of [
+          ['postgres', ['kotlin-spring', cli]],
+          ['drizzle', ['python-fastapi', cli]],
+          // The profile brings it already.
+          ['postgres', ['tanstack-start', cli]],
+        ]) {
+          const app = (more) =>
+            synced(
+              { ...jobs, profiles, ...more },
+              { [OWN]: own('references: ci\n') },
+            )
+          const [before, after] = [app({}), app({ references: [name] })]
+          assert.equal(labelsThatDiffer(before, after), 0)
+          const { blocked, notes } = await listOf(change(before, after))
+          assert.deepEqual(blocked, [])
+          assert.deepEqual(notes, [
+            `references in .standards.json: added "${name}"`,
+          ])
+          await blocks(
+            change(after, before),
+            `references in .standards.json: dropped "${name}"`,
+          )
+        }
+      })
+
+      test('a local profile that is added with a folder, checks or references is one', async () => {
+        const app = synced(allOn)
+        const front = { [OWN]: '---\nname: own\n---\n' }
+        const added = synced(jobs, front)
+        assert.notEqual(labels(app), labels(added))
+        await blocks(
+          change(app, added),
+          'local profile docs/own.md: added. It covers "jobs/", and lists no checks and no references',
+        )
+        await blocks(
+          change(
+            app,
+            synced(
+              { ...allOn, local: OWN },
+              { [OWN]: own('checks: migrations\n') },
+            ),
+          ),
+          'local profile docs/own.md: added. It covers the whole app, and lists the checks migrations and no references',
+        )
+        await blocks(
+          change(
+            app,
+            synced(
+              { ...allOn, local: OWN },
+              { [OWN]: own('references: postgres\n') },
+            ),
+          ),
+          'local profile docs/own.md: added. It covers the whole app, and lists no checks and the references postgres',
+        )
+        // Rules for the whole app, and nothing else, are its own sentences.
+        const { blocked, notes } = await listOf(
+          change(app, synced({ ...allOn, local: OWN }, { [OWN]: own() })),
+        )
+        assert.deepEqual(blocked, [])
+        assert.ok(
+          notes.includes(
+            'local profile docs/own.md: added, and this program does not judge its text',
+          ),
+          notes.join('\n'),
+        )
+      })
+
+      test('a local profile that covers something else, or is dropped, is one', async () => {
+        const text = { [OWN]: own() }
+        const app = synced(jobs, text)
+        const covers = (scope) =>
+          synced({ ...allOn, local: [{ path: OWN, scope }] }, text)
+        await blocks(
+          change(app, covers('web/')),
+          'local profile docs/own.md: it covered "jobs/" and now covers "web/"',
+        )
+        await blocks(
+          change(app, covers(undefined)),
+          'local profile docs/own.md: it covered "jobs/" and now covers the whole app',
+        )
+        // Nobody can write a folder that reads as the whole app.
+        await blocks(
+          change(covers(undefined), covers('the whole app')),
+          'local profile docs/own.md: it covered the whole app and now covers "the whole app"',
+        )
+        await blocks(
+          change(app, synced(allOn, text)),
+          'local profile docs/own.md: dropped, with its rules and checks',
+        )
+      })
+
+      test('a local profile that nobody can read stops nothing', async () => {
+        const slot =
+          '<!-- slot: 12 -->\n- **Ours.** [waiting] So.\n<!-- /slot -->\n'
+        const files = (text) => ({
+          ...standards({ census: CENSUS }, { local: jobs.local }),
+          [OWN]: text,
+        })
+        const twice = files(`${own('checks: ci-workflows\n')}\n${slot}`)
+        // It is on the main branch, and another change has nothing to do with it.
+        await blocks({
+          before: twice,
+          after: { 'src/b.ts': 'export const b = 3\n' },
+        })
+        // The repair has a line, which the owner can approve, and each content its own.
+        const line =
+          /^local profile docs\/own\.md: for "jobs\/", nobody can say whether it lists other checks or references: profile own fills slot "12" twice \(content [0-9a-f]{16}\)$/
+        const repairs = ['ci-workflows', 'migrations'].map((name) => ({
+          before: twice,
+          after: files(own(`checks: ${name}\n`)),
+        }))
+        for (const repair of repairs) await blocks(repair, line)
+        const [one, other] = await Promise.all(repairs.map(listOf))
+        assert.notDeepEqual(one.blocked, other.blocked)
+        await blocks(
+          { after: twice },
+          /^local profile docs\/own\.md: added\. It covers "jobs\/", and nobody can say which checks and references it lists: profile own fills slot "12" twice \(content [0-9a-f]{16}\)$/,
+        )
+      })
+
+      test('its own sentences, and a move with the same lists and folder, are none', async () => {
+        const front = 'references: ci\nchecks: ci-workflows\n'
+        const app = synced(jobs, { [OWN]: own(front) })
+        const notesOf = async (after, before = app) => {
+          const { blocked, notes } = await listOf(change(before, after))
+          assert.deepEqual(blocked, [])
+          return notes.join('\n')
+        }
+        assert.match(
+          await notesOf(synced(jobs, { [OWN]: own(front, 'Now so.') })),
+          /docs\/own\.md changed, and this program does not judge its text/,
+        )
+        const at = (path) => ({ ...allOn, local: [{ path, scope: 'jobs/' }] })
+        const moved = 'docs/rules/jobs.md'
+        assert.match(
+          await notesOf(synced(at(moved), { [moved]: own(front, 'Now so.') })),
+          /local profile docs\/rules\/jobs\.md: it was docs\/own\.md, and this program does not judge its text/,
+        )
+        // Written in another form, it is the same profile.
+        assert.equal(
+          await notesOf({
+            ...app,
+            '.standards.json': { ...at('./docs/own.md') },
+          }),
+          '',
+        )
+        await blocks(
+          change(app, synced(at(moved), { [moved]: own() })),
+          'local profile docs/rules/jobs.md: for "jobs/", it no longer lists the checks ci-workflows and the references ci',
+        )
+        // Another text at another place takes no profile's place.
+        await blocks(
+          change(app, synced(at(moved), { [moved]: `---\n${front}---\n` })),
+          'local profile docs/own.md: dropped, with its rules and checks',
+          'local profile docs/rules/jobs.md: added. It covers "jobs/", and lists the checks ci-workflows and the references ci',
+        )
+      })
+
+      test('a profile of the standard that is added is one when it changes a label', async () => {
+        const app = synced(allOn)
+        const both = synced({ ...allOn, profiles: ['tanstack-start', cli] })
+        assert.notEqual(labels(app), labels(both))
+        const line =
+          /^profile rust-cli: added\. It covers "cli\/", and brings the checks agent-files\. That changes (\d+) labels of the standard, such as \[check: [^\]]+\] to \[check: [^\]]*waiting[^\]]*\]$/
+        await blocks(change(app, both), line)
+        const { blocked } = await listOf(change(app, both))
+        assert.ok(Number(blocked[0].match(line)[1]) > 10, blocked[0])
+
+        // With a check that it brings and the app switches off.
+        const rust = synced({ ...allOn, profiles: ['rust-cli'] })
+        await blocks(
+          change(rust, synced({ ...noSchema, profiles: ['rust-cli', web] })),
+          'postgres-schema: off. Reason given: "a reason"',
+          /^profile tanstack-start: added\. It covers "web\/", and brings the checks (?!.*postgres-schema)/,
+        )
+        // The line counts each label of the texts that the app had, and none of a new text.
+        const more = synced({ ...allOn, profiles: ['rust-cli', web] })
+        const { blocked: one } = await listOf(change(rust, more))
+        assert.equal(
+          Number(one[0].match(/changes (\d+) labels/)[1]),
+          labelsThatDiffer(rust, more),
+        )
+        // This one brings no new check, and reads the PostgreSQL reference without having
+        // the check that holds its labels.
+        const [three, four] = [[], ['python-fastapi']].map((extra) =>
+          synced({
+            ...allOn,
+            profiles: [
+              'tanstack-start',
+              'capacitor-pwa',
+              'kotlin-spring',
+              ...extra,
+            ],
+          }),
+        )
+        await blocks(
+          change(three, four),
+          /^profile python-fastapi: added\. .* That changes 3 labels of the standard, such as \[check: schema-fk-index\] to \[check: schema-fk-index; waiting\]$/,
+        )
+        // Both bring one check, and the same one.
+        await blocks(
+          change(
+            rust,
+            synced({ ...allOn, profiles: ['rust-cli', 'kotlin-spring'] }),
+          ),
+        )
+      })
+
+      test('an app that takes the standard for the first time changes no profile', async () => {
+        const app = synced(
+          { ...jobs, profiles: ['python-fastapi', cli] },
+          { [OWN]: own(all) },
+        )
+        await blocks(
+          {
+            standard,
+            after: Object.fromEntries(
+              Object.entries(app).map(([file, text]) => [`api/${file}`, text]),
+            ),
+          },
+          'api/ owner in .standards.json: was not set and is 100',
+        )
+      })
+
+      test('one that covers something else, or is dropped, is one', async () => {
+        const app = synced({ ...allOn, profiles: [web, cli] })
+        await blocks(
+          change(
+            app,
+            synced({ ...allOn, profiles: [web, { ...cli, scope: 'tool/' }] }),
+          ),
+          'profile rust-cli: it covered "cli/" and now covers "tool/"',
+        )
+        await blocks(
+          change(app, synced({ ...allOn, profiles: [web] })),
+          'profile rust-cli: dropped, with its rules and checks',
+        )
+        // Written in another form, it is the same profile.
+        await blocks(
+          change(synced(allOn), {
+            ...synced(allOn),
+            '.standards.json': {
+              ...allOn,
+              profiles: [{ name: 'tanstack-start' }],
+            },
+          }),
+        )
+      })
+
+      test('a sync to a later release changes no profile of the app', async () => {
+        const later = tempDir('later')
+        git(later, 'clone', '-q', source, 'std')
+        const std = join(later, 'std')
+        write(std, {
+          VERSION: '99.0.0\n',
+          'standard/core.md': readFileSync(
+            join(std, 'standard/core.md'),
+            'utf8',
+          ).replace('Before you write', 'Each time before you write'),
+          // The standard gives one of its profiles another check, and that is no change here.
+          'standard/profiles/rust-cli.md': readFileSync(
+            join(std, 'standard/profiles/rust-cli.md'),
+            'utf8',
+          ).replace(/^checks: .*$/m, '$&, ci-workflows'),
+        })
+        commitAll(std)
+        git(std, 'tag', 'v99.0.0')
+        const config = {
+          ...allOn,
+          profiles: [web, cli],
+          local: jobs.local,
+        }
+        const text = {
+          [OWN]: own('references: postgres\nchecks: ci-workflows\n'),
+        }
+        const [before, after] = [source, std].map((from) =>
+          synced(config, text, from),
+        )
+        assert.notEqual(labels(before), labels(after))
+        const { blocked, notes } = await listOf({
+          ...change(
+            {
+              ...before,
+              // The made-up checks of this test, which a sync removes.
+              'standards/census/check.json':
+                BASE['standards/census/check.json'],
+              'standards/loops/check.json': BASE['standards/loops/check.json'],
+            },
+            after,
+          ),
+          standard: (meta) => readRelease({ ...meta, dir: std, main: 'HEAD' }),
+        })
+        assert.deepEqual([...blocked, ...notes], [])
+      })
+
+      test('without a release to read, an added profile is printed or listed', async () => {
+        const app = synced(allOn)
+        const both = synced({ ...allOn, profiles: ['tanstack-start', cli] })
+        const start = 'profile rust-cli: added. It covers "cli/"'
+        const { blocked, notes } = await listOf({
+          ...change(app, both),
+          standard: undefined,
+        })
+        assert.deepEqual(blocked, [])
+        assert.ok(
+          notes.includes(
+            `${start}, and only the approval job says which labels of the standard that changes`,
+          ),
+          notes.join('\n'),
+        )
+        const lines = (
+          await listOf({
+            ...change(app, both),
+            standard: async () => ({ problem: 'no such release' }),
+          })
+        ).blocked
+        assert.ok(
+          lines.includes(
+            `${start}, and nobody can say here which labels of the standard that changes`,
+          ),
+          lines.join('\n'),
+        )
+      })
+    })
+
+    describe('the generated header', () => {
+      const app = synced(noSchema)
+      const texts = { [MAIN]: 'standard/ (core + tanstack-start)' }
+      texts[POSTGRES] = 'standard/references/postgres.md'
+
+      // Every runner since 4.4.0 writes this. An app's old check lists each text once when
+      // it changes, so the changelog has to say so.
+      test('is the one that each runner writes', () => {
+        for (const [file, from] of Object.entries(texts))
+          assert.equal(
+            app[file].slice(0, app[file].indexOf('\n# ') + 1),
+            `<!--
+  GENERATED — DO NOT EDIT.
+  Source: arcdev1/coding-standards · ${from}
+  Version: ${version} · commit: ${sha.slice(0, 7)}
+  Edit upstream (arcdev1/coding-standards)${file === MAIN ? ", or this repo's local profile," : ''} and re-run
+  \`pnpm standards:sync\`. Local edits here are overwritten on the next sync.
+-->
+
+`,
+          )
+      })
+
+      for (const [what, tamper] of Object.entries(HEADER_EDITS))
+        test(`${what} is one`, async () => {
+          for (const file of Object.keys(texts)) {
+            const hand = { ...app, [file]: tamper(app[file]) }
+            assert.notEqual(hand[file], app[file])
+            await blocks(change(app, hand), differs(file))
+            await blocks(change(older(app), hand), differs(file))
+          }
+        })
+
+      test('with the line ends of Windows is none', () =>
+        blocks(
+          change(app, { ...app, [MAIN]: app[MAIN].replaceAll('\n', '\r\n') }),
+        ))
+    })
+  })
+
   test('a job or a runner that is gone, and a lower version', async () => {
     await blocks(
       { standard, before: app, remove: [APPROVAL, RUNNER] },
@@ -748,6 +1418,46 @@ describe("the standard's own files", () => {
       /no version and commit/,
     )
   })
+  test('a runner that is older than this check leaves only the texts uncompared', async () => {
+    const dir = tempDir('older-runner')
+    write(dir, {
+      ...Object.fromEntries(
+        ['release', 'tree'].map((name) => [
+          `standards/loosening/${name}.mjs`,
+          read(`checks/loosening/${name}.mjs`),
+        ]),
+      ),
+      [RUNNER]: read(RUNNER).replace('export function filesFor', 'function no'),
+    })
+    const { readRelease: older } = await import(
+      pathToFileURL(join(dir, 'standards/loosening/release.mjs')).href
+    )
+    const standard = (meta) =>
+      older({
+        dir: source,
+        main: 'main',
+        version: meta.version,
+        sha: meta.sha,
+      })
+    const byHand = { [LOOPS]: '// edited\n', [APPROVAL]: `${shipped}# more\n` }
+    await blocks(
+      {
+        standard,
+        before: app,
+        after: { ...byHand, 'CODING_STANDARDS.md': 'Do as you like.\n' },
+      },
+      /^scripts\/standards-sync\.mjs on the default branch is older than/,
+      /^CODING_STANDARDS\.md cannot be compared with a release \(content /,
+      /^standards\/import-loops\/index\.mjs differs from the standard's release/,
+      /^\.github\/workflows\/standards-approval\.yml differs from the standard's release/,
+    )
+    // Without a text among them, nothing is left out.
+    await blocks(
+      { standard, before: app, after: { [LOOPS]: '// edited\n' } },
+      /^standards\/import-loops\/index\.mjs differs from the standard's release/,
+    )
+    assert.match(standard({ version: '7.0.0', sha }).problem, /no tag v7\.0\.0/)
+  })
   test('without a release to read, it says what it did not compare', async () => {
     const { blocked, notes } = await listOf({
       before: app,
@@ -762,8 +1472,7 @@ describe('ways round the list', () => {
   const ownFile = (text) => ({ 'scripts/standards-sync.mjs': text })
   const release = (files) => async () => ({
     read: (file) => files[file] ?? null,
-    reference: () => null,
-    assemble: () => null,
+    filesOf: () => null,
   })
   const linesOf = async (change) => (await listOf(change)).blocked
   /** Asserts that two changes give no line in common, so a yes to one covers no other. */
@@ -803,9 +1512,9 @@ describe('ways round the list', () => {
           profiles: [{ name: 'tanstack-start', scope: 'the web app' }],
         }),
       },
-      'local in .standards.json: dropped "docs/own.md"',
+      'local profile docs/own.md: dropped, with its rules and checks',
       'references in .standards.json: dropped "postgres"',
-      /^profile tanstack-start: was "tanstack-start" and is \{.*"scope":"the web app"/,
+      'profile tanstack-start: it covered the whole app and now covers "the web app"',
     )
   })
 
@@ -1691,8 +2400,7 @@ describe('a file that takes over from another one', () => {
       {
         standard: async () => ({
           read: () => null,
-          reference: () => null,
-          assemble: () => null,
+          filesOf: () => null,
         }),
         before: { 'docs/example.txt': 'export const x = 1\n' },
         move: [['docs/example.txt', 'standards/loops/more.mjs']],
@@ -1786,9 +2494,13 @@ describe('which commits it compares', () => {
 })
 
 describe('on a developer machine', () => {
-  const printed = async (dir) => {
+  const printed = async (dir, more) => {
     const lines = []
-    const result = await run({ app: dir, print: (line) => lines.push(line) })
+    const result = await run({
+      app: dir,
+      print: (line) => lines.push(line),
+      ...more,
+    })
     assert.deepEqual(result, { findings: [] })
     return lines.join('\n')
   }
@@ -1802,6 +2514,27 @@ describe('on a developer machine', () => {
     assert.match(out, /is now `eslint .* \|\| true`: its failure is ignored/)
     assert.match(out, /No approval job here: ask the owner/)
     assert.equal(git(dir, 'status', '--porcelain'), status)
+  })
+  test('a local profile is read with the reader of the runner, and without it only its folder', async () => {
+    const dir = repository({
+      after: {
+        ...standards(
+          { census: CENSUS },
+          { local: [{ path: 'docs/own.md', scope: 'jobs/' }] },
+        ),
+        'docs/own.md': '---\nname: own\nchecks: ci-workflows\n---\n',
+      },
+    })
+    git(dir, 'update-ref', 'refs/remotes/origin/main', 'main')
+    const start = 'local profile docs/own.md: added. It covers "jobs/"'
+    const read = await printed(dir, { parseProfile })
+    assert.ok(
+      read.includes(
+        `${start}, and lists the checks ci-workflows and no references\n`,
+      ),
+    )
+    // A runner from before 6.4 gives none.
+    assert.ok((await printed(dir)).includes(`${start}\n`))
   })
   test('the variables that a git hook sets lead it nowhere else', async () => {
     const dir = repository({ after: scripts({ lint: 'eslint . || true' }) })
@@ -2070,6 +2803,22 @@ describe('the job from end to end', () => {
     assert.ok(summary.includes('a ```` b <b>'))
     assert.ok(fence.length > '````text'.length)
     assert.ok(asked.every((request) => request.startsWith('GET ')))
+  })
+  test('it lists a change of the checks that a local profile lists', async () => {
+    const local = standards({ census: CENSUS }, { local: 'docs/own.md' })
+    const own = (checks) => ({
+      ...local,
+      'docs/own.md': `---\nname: own\n${checks}---\n`,
+    })
+    const { code, out } = await host({
+      before: own(''),
+      after: own('checks: ci-workflows\n'),
+    })
+    assert.equal(code, 1, out)
+    assert.match(
+      out,
+      /1 \[[0-9a-f]{12}\] local profile docs\/own\.md: for the whole app, it now lists the checks ci-workflows\n/,
+    )
   })
   test("it is green after the owner's review, also on the second page", async () => {
     const { code, out } = await host({

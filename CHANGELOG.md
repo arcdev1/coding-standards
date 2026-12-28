@@ -71,7 +71,11 @@ setting that it does not know.
 - **`absence-only`:** a step that fails on an empty page. Its matcher needs the element, as `not.toHaveText('a')` does,
   or it acts on an element first, itself or in a function that it calls. Also a step that reads no page.
 - **`ci-long-lived-credential`:** a stored key in a workflow of Gitea, which gives a job no identity token before
-  version 29. The check prints a note that names the key.
+  version 29. The check prints a note that names the key. From version 29 on, `id-token: write` works where the
+  cloud can reach the Gitea.
+- **`duplicate-code`:** the app's one function that reads the code and the constraint from the error's `cause`, in any
+  file. **`global-middleware`:** an error handler in `requestMiddleware` under another name.
+- **`second-shell`:** a `nav` that links only to places on its own page, which is a table of contents.
 - **`client-canary-test-build`:** a test script that calls the build script, such as `"build:e2e": "DEMO=1 pnpm build"`.
 - **`ci-smoke-check`:** an upload of a test report with `aws s3 cp` or `sync`.
 
@@ -85,7 +89,8 @@ setting that it does not know.
   `if` of the step, of its job and of the jobs that this one needs.
 - **`other-record`** follows an id inside a nested object behind `.pick()`.
 
-**Also:** `drop-live-database` names the right line in a shell script that has comments.
+**Also:** the lint rules that look for a name of the app now say which setting holds it, such as `duplicateModule`.
+`drop-live-database` names the right line in a shell script that has comments.
 `standards:init` now names `typescript` for `tanstack-lint` and `drizzle-kit` for `postgres-schema`, which both already
 loaded. The build of this repository refuses a check's file that a shared one would write over, or that imports what an
 app does not get.

@@ -7,6 +7,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { sourceFiles } from './app-names.mjs'
 import { bare, functionsAround, isFunction, variableOf } from './nodes.mjs'
 
 const APP = join(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -225,12 +226,11 @@ function assertionOf(call, context) {
   return { matcher, isNegated, isAbsence }
 }
 
-/** The body of the function that a call names, in this file or in one it imports. */
-function bodyOfCalled({ callee }, context) {
-  if (callee.type !== 'Identifier') return undefined
-  const [definition] = variableOf(callee, context)?.defs ?? []
-  if (definition?.type === 'FunctionName') return definition.node.body
-  if (definition?.type === 'Variable') return definition.node.init?.body
+/** What a name stands for, in this file or in one it imports: a function, or a value. */
+function definedAs(name, context) {
+  const [definition] = variableOf(name, context)?.defs ?? []
+  if (definition?.type === 'FunctionName') return definition.node
+  if (definition?.type === 'Variable') return definition.node.init ?? undefined
   const file =
     definition?.type === 'ImportBinding' &&
     fileOf(definition.parent.source.value, context)
@@ -241,13 +241,64 @@ function bodyOfCalled({ callee }, context) {
     sourceType: 'module',
     range: true,
   })
-  const name = definition.node.imported?.name
+  const wanted = definition.node.imported?.name
+  if (!wanted) return undefined
   for (const { declaration } of ast.body) {
-    if (declaration?.id?.name === name && name) return declaration.body
+    if (declaration?.id?.name === wanted) return declaration
     for (const { id, init } of declaration?.declarations ?? [])
-      if (id.name === name) return init?.body
+      if (id.name === wanted) return init ?? undefined
   }
   return undefined
+}
+
+/** The body of the function that a call names. */
+const bodyOfCalled = ({ callee }, context) =>
+  callee.type === 'Identifier' ? definedAs(callee, context)?.body : undefined
+
+/** True for `src/start.ts` whose request middleware catches what fails after it. */
+export function hasErrorHandler(program, context) {
+  const catches = (node) =>
+    [...within(node, context)].some(
+      ({ type, block, handler }) =>
+        type === 'TryStatement' &&
+        handler &&
+        [...within(block, context)].some(
+          (n) => n.type === 'CallExpression' && calleeName(n) === 'next',
+        ),
+    )
+  return [...within(program, context)].some(
+    ({ type, key, value }) =>
+      type === 'Property' &&
+      key.name === 'requestMiddleware' &&
+      value.type === 'ArrayExpression' &&
+      value.elements.some((element) => {
+        const made =
+          element?.type === 'Identifier' && definedAs(element, context)
+        return made && catches(made)
+      }),
+  )
+}
+
+/** True for the app's one function that reads the constraint from the error's `cause`. */
+function isOnlyHelper(node, context) {
+  const work = functionsAround(node).at(-1)
+  if (!work) return false
+  const reads = (name) =>
+    [...within(work, context)].some(
+      ({ type, property, properties }) =>
+        (type === 'MemberExpression' && property.name === name) ||
+        (type === 'ObjectPattern' &&
+          properties.some(({ key }) => key?.name === name)),
+    )
+  return (
+    reads('cause') &&
+    reads('constraint') &&
+    ![...sourceFiles(APP)].some(
+      (file) =>
+        join(APP, file) !== context.filename &&
+        /['"`]23505['"`]/.test(readFileSync(join(APP, file), 'utf8')),
+    )
+  )
 }
 
 const MAY_NOT_RUN =
@@ -341,7 +392,6 @@ function failsWithoutPage(node, context) {
 const isTypeOnly = ({ specifiers }) =>
   specifiers?.length > 0 && specifiers.every((s) => s.exportKind === 'type')
 
-/** By rule: `(node, context)` is true for a match that is right. */
 /** Whether `orderBy` stands after the call in the same chain. Its place changes nothing. */
 function isOrderedLater(node) {
   for (let at = node; at?.parent?.type === 'MemberExpression';) {
@@ -352,7 +402,9 @@ function isOrderedLater(node) {
   return false
 }
 
+/** By rule: `(node, context)` is true for a match that is right. */
 export const accepts = {
+  'duplicate-code': isOnlyHelper,
   'absence-only': failsWithoutPage,
   'limit-without-order': isOrderedLater,
   're-export': isTypeOnly,

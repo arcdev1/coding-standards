@@ -15,8 +15,12 @@ export const patternExamples = {
     file: 'src/start.ts',
     fail: [
       'export const startInstance = createStart(() => ({ requestMiddleware: [csrf], functionMiddleware: [errorMiddleware] }))',
+      // It catches what fails, and covers no request.
+      "import { unhandled } from './error/unhandled'\nexport const startInstance = createStart(() => ({ requestMiddleware: [csrf], functionMiddleware: [unhandled] }))",
+      "import { csrf } from './error/unhandled'\nexport const startInstance = createStart(() => ({ requestMiddleware: [csrf] }))",
     ],
     pass: [
+      "import { unhandled } from './error/unhandled'\nexport const startInstance = createStart(() => ({ requestMiddleware: [unhandled, csrf] }))",
       'export const startInstance = createStart(() => ({ requestMiddleware: [requestErrorMiddleware, csrf], functionMiddleware: [errorMiddleware] }))',
     ],
   },
@@ -145,8 +149,16 @@ export const patternExamples = {
   },
   'duplicate-code': {
     file: 'src/order/order-repo.ts',
-    fail: ["if (error.cause.code === '23505') throw e"],
-    pass: ["if (duplicateOf(error) === 'order_no_uq') throw e"],
+    fail: [
+      "if (error.cause.code === '23505') throw e",
+      // It reads no cause, or no constraint.
+      "function duplicateOf(error) { if (error.code === '23505') return error.constraint }",
+      "function isDuplicate(error) { return error.cause.code === '23505' }",
+    ],
+    pass: [
+      "if (duplicateOf(error) === 'order_no_uq') throw e",
+      "function duplicateOf(error) { for (let cause = error; cause; cause = cause.cause) if (cause.code === '23505') return cause.constraint }",
+    ],
   },
   'cursor-precision': {
     file: 'src/order/order.ts',

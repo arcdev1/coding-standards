@@ -4,7 +4,7 @@
 // hand edit. index.mjs makes a rule of each entry. `selectors` takes the app's names
 // from app-names.mjs. `accept` turns down a match that other code shows to be right.
 
-import { accepts } from './accepts.mjs'
+import { accepts, hasErrorHandler } from './accepts.mjs'
 
 /** A transaction: db.transaction(…) and the helper inTransaction(…). */
 const TX =
@@ -24,12 +24,15 @@ const any = (names) => `/^(${names.join('|')})$/`
 /** No entry of a list: a selector that never matches keeps the rule's name known. */
 const when = (names, selectors) => (names.length > 0 ? selectors : [])
 
+/** Where the app says that its code has another name. */
+const elsewhere = (setting) =>
+  ` When the app has it under another name, write that name under "${setting}" of tanstack-lint in .standards.json.`
+
 const PATTERNS = [
   {
     name: 'random-source',
     files: (s) => [s.randomModule],
-    message:
-      'Draw from the platform: `crypto.getRandomValues`, or `randomBytes` and `randomInt` of node:crypto (§8).',
+    message: `Draw from the platform: \`crypto.getRandomValues\`, or \`randomBytes\` and \`randomInt\` of node:crypto (§8).${elsewhere('randomModule')}`,
     selectors: () => [
       'Program:not(:has(ImportDeclaration[source.value=/^(node:)?crypto$/])):not(:has(MemberExpression[property.name="getRandomValues"]))',
     ],
@@ -37,8 +40,13 @@ const PATTERNS = [
   {
     name: 'global-middleware',
     files: ['src/start.ts'],
-    message:
-      'Register this middleware in `requestMiddleware`: it covers every request there, and nowhere else (§9).',
+    message: (s) =>
+      `Register ${s.requestMiddleware.map((name) => `\`${name}\``).join(' and ')} in \`requestMiddleware\`: it covers every request there, and nowhere else (§9).${elsewhere('requestMiddleware')}`,
+    // An app that names its own middleware has to have each one there.
+    acceptFor: (s) =>
+      s.requestMiddleware.join() === 'requestErrorMiddleware'
+        ? hasErrorHandler
+        : undefined,
     selectors: (s) =>
       s.requestMiddleware.map(
         (name) =>
@@ -184,9 +192,10 @@ const PATTERNS = [
   {
     name: 'duplicate-code',
     ...APP,
+    accept: accepts['duplicate-code'],
     ignores: (s) => [...TEST, s.duplicateModule],
-    message:
-      'Use the one helper that recognizes a duplicate by 23505 and the constraint, from the error’s `cause` (§7.2).',
+    message: (s) =>
+      `Use the one helper that recognizes a duplicate by 23505 and the constraint, from the error’s \`cause\` (§7.2). It is looked for in ${s.duplicateModule}. When the app has it in another file, write that file under "duplicateModule" of tanstack-lint in .standards.json.`,
     selectors: () => ['Literal[value="23505"]'],
   },
   {
@@ -269,7 +278,7 @@ const PATTERNS = [
       ...s.transportModules,
     ],
     message:
-      'Take the transport from `context`, so a test can catch what it sends (§8).',
+      'Take the transport from `context`, so a test can catch what it sends (§8). The module that makes the transport goes under "transportModules" of tanstack-lint in .standards.json.',
     selectors: (s) =>
       when(s.transports.modules, [
         `ImportDeclaration[importKind!="type"][source.value=${any(s.transports.modules.map((m) => m.replaceAll('/', '\\/')))}]`,
@@ -303,8 +312,8 @@ const PATTERNS = [
   {
     name: 'error-middleware-first',
     files: ['src/start.ts'],
-    message:
-      'Put the error middleware first: it catches only what runs after it (§9).',
+    message: (s) =>
+      `Put \`${s.errorMiddleware}\` first: it catches only what runs after it (§9).${elsewhere('errorMiddleware')}`,
     selectors: (s) => [
       `Property[key.name="functionMiddleware"] > ArrayExpression > .elements:first-child:not([name="${s.errorMiddleware}"])`,
     ],
@@ -394,7 +403,7 @@ const PATTERNS = [
     name: 'absence-only',
     ...STEPS,
     message:
-      'First assert that the right page is on screen: an empty page also lacks this (§11.1).',
+      'First assert that the right page is on screen, or that the answer holds what it should: an empty one also lacks this (§11.1).',
     accept: accepts['absence-only'],
     selectors: () => {
       const negated =
@@ -591,8 +600,10 @@ const given = (value, names) =>
 
 /** The patterns with the app's names filled in: [{ name, files, ignores, message, selector }]. */
 export const patternsFor = (names) =>
-  PATTERNS.map(({ files, ignores, selectors, ...pattern }) => ({
+  PATTERNS.map(({ files, ignores, selectors, acceptFor, ...pattern }) => ({
     ...pattern,
+    accept: acceptFor ? acceptFor(names) : pattern.accept,
+    message: given(pattern.message, names),
     files: given(files, names),
     ignores: given(ignores, names),
     // Empty when the app has none of the names: the rule is there and finds nothing.

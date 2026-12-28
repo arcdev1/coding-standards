@@ -131,7 +131,7 @@ export function run({ app, owner, settings = {} }) {
   const stored = findings.filter(isStoredOnGitea)
   if (stored.length > 0)
     console.log(
-      `ci-workflows: a deploy on Gitea signs in with a stored key, which works until somebody takes it back: ${stored.map(({ at }) => at).join(', ')}. Gitea gives a job no identity token before version 29. From then on, sign in with id-token: write in the job.`,
+      `ci-workflows: a deploy on Gitea signs in with a stored key, which works until somebody takes it back: ${stored.map(({ at }) => at).join(', ')}. Gitea gives a job no identity token before version 29. From version 29 on, id-token: write works where the cloud can reach the Gitea.`,
     )
   return {
     findings: findings.filter((finding) => !isStoredOnGitea(finding)),

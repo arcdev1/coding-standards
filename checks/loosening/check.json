@@ -4,10 +4,12 @@
   "required": true,
   "files": [
     "ci.mjs",
+    "claude-rules.mjs",
     "code.mjs",
     "comment-kinds.mjs",
     "comments.mjs",
     "compare.mjs",
+    "deny-rules.mjs",
     "entry-changes.mjs",
     "gate-commands.mjs",
     "hook-changes.mjs",

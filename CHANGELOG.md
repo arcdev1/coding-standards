@@ -29,9 +29,11 @@ decide is a judgment, and the text says what the reviewer looks at and writes do
    any value that lets it load will do. Never write a real key there.
 4. Run `node standards/dead-code/index.mjs`, and go through what it lists. `standards:check` does not list
    it before the first `--baseline`.
-   - A file that a framework or a tool finds by its name goes under `entry`, with the reason. So does a
-     script that people run by hand and that `package.json` does not name.
-   - A hook that a test cannot do without gets `@internal` and the reason, on one line of its doc comment.
+   - A file that people run by hand gets a script in `package.json`.
+   - A file that a framework or a tool finds by its name goes under `entry`, with the reason.
+   - Pass in what a test has to control through `context`. Where that is not possible, the hook gets
+     `/** @internal the reason */` right above its export.
+   - The owner approves each `entry` and each hook, so keep them few.
    - Delete the rest where that is quick. For most exports, only the word `export` goes.
 5. Run `node scripts/standards-sync.mjs --baseline`. It records what is left, once, and the number may
    only shrink.
@@ -50,14 +52,17 @@ Added:
     more than a tenth of the files that it should judge, and more than five. Settings that hide the app
     then do not pass as a clean result.
 - `import-loops` has the rule `slice-repo-import` (core §4): a slice imports no repository of another
-  slice that has a service, except for its types. `sharedHomes` and `compositionRoots` apply to it.
+  slice that has a service, except for its types. A folder that `sharedHomes` names is no slice. No other
+  setting lets such an import through.
 - Core §4: a slice that has only a repository has no service to call, so the logic of other slices may call
   that repository. An import of any other file of another slice is a judgment.
 - Core §5: four questions for each module, exported function and interface that a change adds. What does it
   hide? Does it only pass its arguments on? Does its interface have two real implementations? Does a caller
   need all that it offers?
 - Core §14: item 17 asks for the answers. "Code smells?" is now item 18.
-- `loosening` lists a new `entry` or `env` of `dead-code`, and each finding that the baseline gains.
+- `loosening` lists, for the owner's approval, each way past these checks: a new `entry` or `env` of
+  `dead-code`, an `exempt` entry, a finding that the baseline gains, and each new hook for tests, with its
+  file and its reason. A changed reason is a new line.
 
 Changed:
 
@@ -65,11 +70,12 @@ Changed:
   code smell was a judgment call only.
 - `tanstack-start` §10.2: the contrast functions are in `src/test/contrast.ts`, not `src/lib/contrast.ts`,
   because only tests use them.
-- `compositionRoots` of `import-loops` may also name a file in a slice.
+- Core §5.3: only the project owner accepts an exception. Before, the reviewer could accept one where no
+  compliant code was possible.
 
 **Not yet:** knip does not judge the members of an enum or a namespace, or a file whose exports are handed
-on together (`import * as x`, then `x` as a value). In an app whose route tree is not in git, the check
-does not judge what a route file exports. `kotlin-spring`, `python-fastapi` and `rust-cli` have no
+on together (`import * as x`, then `x` as a value). Where the generated route tree is not on the disk, the
+check does not judge what a route file exports. `kotlin-spring`, `python-fastapi` and `rust-cli` have no
 check for unused code, so the label of the new rules says `waiting` there.
 
 ## 6.3.0 — 2026-12-28

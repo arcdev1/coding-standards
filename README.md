@@ -218,10 +218,10 @@ the sync alone is red.
 Two tools need a line of their own if your app uses them:
 
 - **knip**: `node standards/dead-code/index.mjs` lists all that the check `dead-code` finds, also what the
-  baseline allows. `pnpm exec knip --config standards/dead-code/knip.mjs` runs knip itself with the
-  settings of the check. The check reads no `knip.json`. It fails on a `knip` key in `package.json`,
-  because knip adds that to any settings it is given. With a `knip.json` of your own, add `standards/**`
-  to its `ignore`, and `dependency-cruiser` to its `ignoreDependencies`.
+  baseline allows. The check reads no `knip.json`, and a line in `.gitignore` or a comment hides nothing
+  from it, except `/** @internal the reason */` above an export that a test needs. It fails on a `knip`
+  key in `package.json`, because knip adds that to any settings it is given. With a `knip.json` of your
+  own, add `standards/**` to its `ignore`, and `dependency-cruiser` to its `ignoreDependencies`.
 - **`vitest --changed`** cannot see that the schema test reads files by path. Add
   `**/standards/**`, `**/.standards.json` and `**/standards-baseline.json` to
   `forceRerunTriggers`, beside your migrations.
@@ -493,12 +493,12 @@ For example: `"postgres-schema": { "off": "DynamoDB, no PostgreSQL" }`.
 **`import-loops` is on in every app whose profile names it.** An app may record its old loops in the
 baseline. It may never switch the check off, and the sync refuses an `off` for it. The same is true of
 `dead-code`, `loosening` and `agent-files`. A file that has to stay over the limit of `agent-files`, or
-unused code that has to stay, gets an `exempt` entry in the baseline.
+unused code that has to stay, gets an `exempt` entry in the baseline, and the owner approves it.
 
 ### The approval job
 
 Only the owner approves a loosened guard (core §12). The check `loosening` lists what a change loosens:
-a higher count, a new exemption, a changed setting, a gate command that is gone or narrower, a vendored
+a higher count, a new exemption, a changed setting, a new hook for tests, a gate command that is gone or narrower, a vendored
 file that differs from its release, a test setting that allows more, a change of which tests run, or a
 new config that a tool may load in place of the old one. For CI it compares the workflow folder that each
 host reads. `standards:check` prints the list and fails nothing for it. The job `standards-approval` fails until the owner has approved each line.

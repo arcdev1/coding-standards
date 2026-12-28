@@ -374,24 +374,27 @@ a constraint the types do not show. Comments describe the current state
   - a type suppression (`@ts-expect-error`, `@ts-ignore`, a cast that silences the
     checker)
   - an entry in an allowlist or exemption file
+  - a hook that is there for the tests ([§11](#11-testing))
   - a "deviations kept" line
-- **If compliant code could avoid a deviation, only the project owner's decision settles
-  it.** [check: loosening; judgment: people] Record the decision in an ADR or the local profile, and link it from the pull
-  request. Why: the author who declares a deviation is the one asking for it.
+- **Only the project owner accepts one.** [check: loosening; judgment: people] The reviewer never does so in the
+  owner's place, also when no compliant code is possible. The approval job lists each one
+  that the shipped checks offer ([§12](#12-local-gate)). For any other, record the decision
+  in an ADR or the local profile, and link it from the pull request. Why: the author who
+  declares a deviation is the one asking for it.
 - **Never merge a `TODO` or `FIXME`.** [check: no-todo; waiting] Open an issue for the work and delete the
   comment. Why: an issue is assigned and closed, and nothing tracks a comment.
 - **An entry that excuses code from a rule is an exemption. An entry that records a fact
   is not.** [judgment] A list that classifies each table, or a list of the functions that use a
   given guard, records facts. An entry for a tool's false positive says why the tool is
-  wrong. It needs no rewrite, since the code already complies.
+  wrong. It needs no rewrite, since the code already complies, but it does need the owner.
 - **The change that first adopts a check may fill its exemption file with what the first
   run finds.** [check: standards:check; waiting] Every entry added after that change must meet the rules above. Why: the
   check can start guarding new code before the old findings are fixed.
 - **`standards-baseline.json` is the exemption file of the shipped checks.** [check: standards:check] Its seeded
   entries only shrink, and each `exempt` entry gives its reason.
 - **A suppression or an exemption entry with no reason fails the gate**, wherever the
-  stack's linter, or the test that reads the exemption file, can check it. [check: suppression-reason, standards:check] Why: a
-  reviewer can judge a stated reason, and a missing one is easy to overlook.
+  stack's linter, or the test that reads the exemption file, can check it. [check: suppression-reason, standards:check] Why: the
+  owner decides from the stated reason, and a missing one is easy to overlook.
 - **A module doc comment is optional.** [judgment] Write one only where the module's name, place,
   and exports leave its purpose unclear. First consider a rename or a restructure. Why:
   a module that needs a paragraph to explain it often has the wrong name or does two
@@ -1123,8 +1126,9 @@ from 320px. Level AAA is not a target.
 - **Nothing in the app is there for the tests alone.** [check: test-only-export; judgment] Delete a function that only tests
   call, together with those tests. An export that its own file uses is not one of these: its
   test may import it ([§4](#4-project-structure)). What helps the tests is with the tests,
-  in the folders that the stack rules name. A hook that a test cannot do without, such as
-  one that holds a queue, says why in its marker. In review, name the test that needs it.
+  in the folders that the stack rules name. Pass in what a test has to control, such as a
+  clock, through `context`. Where that is not possible, a hook in the code says why in its
+  marker, and only the owner accepts it ([§5.3](#53-comments)).
 - **A test must fail when the behavior it names breaks.** [check: require-assertions, forbid-only; judgment] Suppose you delete the code
   under test, or invert its result. A test that still passes proves nothing, and it
   still bills a run on every push. Delete it or rewrite it:
@@ -1372,9 +1376,9 @@ describes.
   script, or a changed rule of the CI job. Making a guard tighter needs nobody. No agent
   ever submits a review with the owner's account. Why: a guard that its own author can
   loosen guards nothing.
-- **A kept deviation blocks the merge when compliant code exists**, unless the owner's
-  recorded decision settles it ([§5.3](#53-comments)). [judgment] Why: the compliant version costs
-  least in the change that needs it.
+- **A kept deviation blocks the merge** until the owner accepts it
+  ([§5.3](#53-comments)). [judgment] Why: the compliant version costs least in the change that
+  needs it.
 
 <!-- profile: 12 -->
 
@@ -1610,9 +1614,9 @@ too. Then read the diff against the other rules labelled `[waiting]` in the sect
 touches.
 
 1. **Gate green, and its exceptions true?** Do not review again what it catches
-   ([§2](#2-formatting-lint-and-types-automated)). Read the reason of every exemption,
-   suppression, setting and test hook that the change adds. Each one is unavoidable or
-   links the owner's decision ([§5.3](#53-comments)).
+   ([§2](#2-formatting-lint-and-types-automated)). For every exemption, suppression, setting
+   and test hook that the change adds, look for code that complies. You never accept one:
+   only the owner does ([§5.3](#53-comments)).
 2. **Stack-first?** No hand-written version of a framework primitive, and no edited
    generated code ([§0](#0-first-principle-idiomatic-stack-first)).
 3. **Right permission?** A check sees that a guard is there. You see whether it asks for

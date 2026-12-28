@@ -98,7 +98,8 @@ The sync copies these checks into `standards/`, beside this file: [note]
   and an import of another slice's repository.
 - **`dead-code`** runs knip, and refuses what nothing uses and what only tests use. It loads the config
   files of the app's tools, so one that needs a variable gets a value under `env` in `.standards.json`.
-  `entry` there names, with the reason, a file that a tool finds by its name and knip does not know.
+  `entry` there names, with the reason, a file that a tool finds by its name and knip does not know,
+  and the owner approves each one.
 - **`ci-workflows`** reads the GitHub and Gitea workflow files.
 - **`migrations`** compares the Drizzle migrations with their journal, their snapshots, the schema,
   and the base branch, and refuses `drizzle-kit push`.
@@ -574,7 +575,8 @@ The mechanics of both checks are in
   named `__tests__`, `__mocks__` or `__fixtures__`, a test file, or `features/`, `e2e/`, `playwright/`
   or `tests/` beside `src/`. The check counts scripts and config files as production. It leaves types
   out, because a fake needs the type of what it replaces.
-- **Mark a hook for tests with `@internal` and the reason, on one line of its doc comment.** [check: test-only-export; judgment]
+- **Mark a hook for tests with `@internal` and the reason, in a doc comment right above the export.** [check: test-only-export, loosening]
+  The approval job lists each hook, and only the owner accepts it.
 
   ```ts
   /** @internal A test holds the queue until every request is in it. */

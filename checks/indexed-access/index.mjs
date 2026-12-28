@@ -58,7 +58,7 @@ export async function run({ app }) {
     findings.push({
       rule: 'standards/index-assertion',
       // An exemption is for this code, and the owner reads it in the list.
-      at: `${file}#${text}`,
+      at: `${file}#${withoutLayout(text)}`,
       message: `${file}:${line} \`${text}\` takes undefined and null out of the type, and nothing tests for them. Test the item, then use it, and go through a list with for … of (§2)`,
     })
   return {
@@ -66,6 +66,10 @@ export async function run({ app }) {
     explain: (fresh) => fresh.map((f) => `${f.rule}: ${f.message}`),
   }
 }
+
+/** The code as it stays when a formatter moves it: no space beside a sign, no last comma. */
+const withoutLayout = (code) =>
+  code.replace(/ ?([^\w$ ]) ?/g, '$1').replace(/,(?=[)\]}])/g, '')
 
 /**
  * TypeScript turns strict on by itself from version 6. In a `broken` config, the file that

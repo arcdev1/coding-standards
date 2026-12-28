@@ -59,8 +59,8 @@ Added:
 - **Only the owner accepts an exception.** `standards:check` fails on an option that is switched off again
   and on a new `!`, and `loosening` lists each way around that: a baseline entry that comes back or grows,
   an exemption, another reason for one, and the check switched off. An exemption for a `!` names the file
-  and the code, as in `src/order/order.ts#rows[0]!`, so it lets no other code in that file through. No
-  comment hides a finding.
+  and the code, as in `src/order/order.ts#rows[0]!`, and counts only for a `!` with the same code in that
+  file. No comment hides a finding.
 
 **Not a check:** a cast, as in `rows[0] as Order`. Only the types tell whether it hides a missing row, so a
 reviewer looks for it.

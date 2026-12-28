@@ -496,6 +496,22 @@ test('the message is also true for an item whose type declares null', async () =
   assert.doesNotMatch(message, /missing/)
 })
 
+test('the place stays the same when only the layout changes', async () => {
+  const at = [
+    `index-assertion ${FILE}#(await rows.filter((r)=>r.open,1)).at(0)!`,
+  ]
+  assert.deepEqual(
+    await inCode('(await rows.filter((r) => r.open, 1)).at(0)!'),
+    at,
+  )
+  assert.deepEqual(
+    await inCode(
+      '(\n  await rows\n    .filter(\n      (r) => r.open,\n      1,\n    )\n)\n  .at(0)!',
+    ),
+    at,
+  )
+})
+
 test('no comment hides one', async () => {
   for (const comment of [
     '// eslint-disable-next-line',

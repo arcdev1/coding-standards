@@ -13,7 +13,7 @@ app records what it already has with `--baseline`, so none of its existing code 
 code is held to the check. `standards:check` still fails between the sync and that first
 `--baseline`, so both go in one pull request.
 
-## 6.3.2 — 2026-12-28
+## 6.4.1 — 2026-12-28
 
 Two rules are deleted, with the owner's yes (core §5.4). A tool could decide each of them, and neither is
 worth a check.

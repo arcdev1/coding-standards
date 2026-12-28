@@ -57,8 +57,12 @@ function branchOf(dir, ref) {
   try {
     return ask(dir, ['symbolic-ref', '-q', ref])
   } catch (err) {
-    // Git before 2.44 stops with 128 and this message where a newer one answers 1.
-    if (err.status === 1 || /No such ref/.test(err.message)) return null
+    if (err.status === 1) return null
+    // Without a merge, git before 2.44 stops with this message on MERGE_HEAD, where a newer
+    // one answers 1. It says the same of a damaged branch, and that one has its file.
+    const file = () => ask(dir, ['rev-parse', '--git-path', ref])
+    if (/No such ref/.test(err.message) && !existsSync(resolve(dir, file())))
+      return null
     throw err
   }
 }

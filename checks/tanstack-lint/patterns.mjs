@@ -519,6 +519,7 @@ const PATTERNS = [
     ...APP,
     message:
       'Order by a unique key too: without an order, each page can show other rows (Drizzle §5).',
+    accept: accepts['limit-without-order'],
     selectors: () => [
       'CallExpression[callee.property.name="limit"][arguments.0.value!=1]:has(CallExpression[callee.property.name="from"]):not(:has(CallExpression[callee.property.name="orderBy"]))',
     ],

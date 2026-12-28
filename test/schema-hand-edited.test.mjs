@@ -36,7 +36,7 @@ export const task = pgTable('task', {
   state: state('state').default('open').notNull(),
   tags: text('tags').array(),
   made: timestamp('made', { withTimezone: true }).defaultNow().notNull(),
-}, (t) => [index('task_team').on(t.teamId).where(sql\`\${t.state} = 'open'\`), check('id_positive', sql\`\${t.id} > 0\`), unique('u').on(t.teamId, t.id)])
+}, (t) => [index('task_state').on(t.state).concurrently(), index('task_team').on(t.teamId).where(sql\`\${t.state} = 'open'\`), check('id_positive', sql\`\${t.id} > 0\`), unique('u').on(t.teamId, t.id)])
 const audit = pgSchema('audit')
 export const log = audit.table('log', { id: integer('id').primaryKey(), taskId: integer('task_id').references(() => task.id) })
 `,
@@ -50,7 +50,7 @@ export const log = audit.table('log', { id: integer('id').primaryKey(), taskId: 
     f.endsWith('.sql'),
   )
   // Drizzle Kit makes no schema that the code does not export, so an app writes it.
-  sql = `CREATE SCHEMA audit;\n${readFileSync(join(app, 'drizzle', file), 'utf8')}`
+  sql = `CREATE SCHEMA audit;\n${readFileSync(join(app, 'drizzle', file), 'utf8').replace('INDEX CONCURRENTLY', 'INDEX')}`
 })
 after(() => postgres?.stop())
 

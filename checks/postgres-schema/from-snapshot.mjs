@@ -115,7 +115,10 @@ export async function differencesFromSnapshot({ client, app, settings = {} }) {
   const build = statements
     .filter((s) => !/^\s*(CREATE|ALTER) ROLE/i.test(s))
     .map((s) =>
-      s.replace(/^\s*CREATE SCHEMA (?!IF)/, 'CREATE SCHEMA IF NOT EXISTS '),
+      s
+        .replace(/^\s*CREATE SCHEMA (?!IF)/, 'CREATE SCHEMA IF NOT EXISTS ')
+        // Not possible in a transaction, and the index is the same without it.
+        .replace(/^(\s*CREATE (?:UNIQUE )?INDEX) CONCURRENTLY/i, '$1'),
     )
   // One text is one transaction, on one connection of a pool, also when a statement fails.
   const results = await client.query(

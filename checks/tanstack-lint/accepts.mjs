@@ -195,7 +195,18 @@ const isTypeOnly = ({ specifiers }) =>
   specifiers?.length > 0 && specifiers.every((s) => s.exportKind === 'type')
 
 /** By rule: `(node, context)` is true for a match that is right. */
+/** Whether `orderBy` stands after the call in the same chain. Its place changes nothing. */
+function isOrderedLater(node) {
+  for (let at = node; at?.parent?.type === 'MemberExpression';) {
+    if (at.parent.object !== at) return false
+    if (at.parent.property.name === 'orderBy') return true
+    at = at.parent.parent
+  }
+  return false
+}
+
 export const accepts = {
+  'limit-without-order': isOrderedLater,
   're-export': isTypeOnly,
   'secret-marker': isMarkedBelow,
   'catch-all-result': onlyParses,

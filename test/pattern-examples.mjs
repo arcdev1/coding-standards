@@ -255,6 +255,8 @@ export const patternExamples = {
       'db.select({ a }).from(line).innerJoin(order, and(eq(line.orderId, order.id), eq(order.status, s))).orderBy(line.id).limit(20)',
       'db.select({ a }).from(order).leftJoin(line, on).limit(1)',
       'db.select({ a }).from(order).orderBy(order.id).limit(20)',
+      'db.select({ a }).from(order).limit(20).orderBy(order.id)',
+      'db.select({ a }).from(order).limit(20).offset(0).orderBy(order.id)',
       'db.select({ a }).from(line).innerJoin(order, eq(line.orderId, order.id)).orderBy(line.id).limit(20)',
       'db.select({ a }).from(order).leftJoin(line, eq(line.orderId, order.id)).groupBy(order.id).orderBy(order.id).limit(20)',
     ],

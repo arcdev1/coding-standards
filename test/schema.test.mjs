@@ -254,8 +254,8 @@ test('every shipped rule has an example it accepts and one it refuses', () => {
     rules.map((r) => r.id).sort(),
     Object.keys(examples)
       .map((name) => `standards/${name}`)
-      // It reads the database and no table, and has tests of its own.
-      .concat('standards/schema-timeouts')
+      // Neither reads a table by itself, and each has tests of its own.
+      .concat('standards/schema-timeouts', 'standards/schema-hand-edited')
       .sort(),
   )
 })

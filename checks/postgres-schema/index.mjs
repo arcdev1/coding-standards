@@ -9,6 +9,9 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { editedWithoutVersion } from './edited.mjs'
+import { differencesFromSnapshot } from './from-snapshot.mjs'
+
 const HERE = dirname(fileURLToPath(import.meta.url))
 // This file is <app>/standards/postgres-schema/index.mjs.
 const APP = resolve(HERE, '../..')
@@ -26,6 +29,8 @@ const FIXES = {
     'Two rows that share a null both pass this unique key: declare it NULLS NOT DISTINCT, or add WHERE <column> IS NOT NULL when a row without the value is outside the rule (§7.1).',
   'standards/schema-version':
     'A lock column is `version integer NOT NULL DEFAULT 0` (§7.3).',
+  'standards/schema-hand-edited':
+    'The SQL of a migration differs from what Drizzle Kit generates. Correct it with a new migration that `pnpm db:generate --custom` starts (§7.4).',
   'standards/schema-fk-index':
     'Add an index that starts with the foreign key columns, or with those of them that are unique in the parent table (§7.5).',
   'standards/schema-state-values':
@@ -94,7 +99,20 @@ export async function assertSchemaStandard({ client }) {
       'The database has no tables: run this test against the migrated test database.',
     )
   const notOwned = notOwnedTables(tables)
-  const found = rows.filter(
+  const { checks = {} } = readJson('.standards.json')
+  const more = [
+    ...(await editedWithoutVersion({
+      client,
+      edited: checks['postgres-schema']?.edited ?? [],
+      existing: tables,
+    })),
+    ...(await differencesFromSnapshot({
+      client,
+      app: APP,
+      settings: checks.migrations ?? {},
+    })),
+  ]
+  const found = [...rows, ...more].filter(
     (r) => r.rule !== 'table' && !notOwned.has(r.table_name),
   )
 

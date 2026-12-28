@@ -29,7 +29,10 @@ export const line = pgTable('line', { id: integer('id').primaryKey(), orderId: i
 const IMPORTS =
   "import { and, conn, db, eq, inTransaction, line, lt, order, sql, type Tx } from './tables'\n"
 
-/** `count(code)`: how often `find` reports on the code. */
+/**
+ * `count(code)`: how often `find` reports on the code of a data-access module. With
+ * `files`, the code is a service that brings its own imports.
+ */
 export function linter(find) {
   const app = tempDir('data-rule')
   mkdirSync(join(app, 'node_modules'))
@@ -72,9 +75,10 @@ export function linter(find) {
     },
   })
   let made = 0
-  return async (code) => {
-    const file = `src/a${++made}-repo.ts`
-    write(app, { [file]: IMPORTS + code })
+  return async (code, files = {}) => {
+    const isService = Object.keys(files).length > 0
+    const file = `src/a${++made}${isService ? '' : '-repo'}.ts`
+    write(app, { ...files, [file]: (isService ? '' : IMPORTS) + code })
     const [{ messages }] = await eslint.lintFiles([file])
     const other = messages.find((m) => m.message !== 'found')
     if (other) throw new Error(other.message)

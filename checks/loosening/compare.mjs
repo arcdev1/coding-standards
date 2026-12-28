@@ -95,20 +95,58 @@ function readApp({ tree, folder }) {
 // ---- the baseline ----
 
 const PLACE = / -> |#/
+// A place that ends in `/` is a folder. The files there that an agent loads count together.
+// A `.claude` or a `rules` without more is a link.
+const AGENT_FILE =
+  /^(|.*?\/)(?:(?:\.claude\/)?(?:AGENTS|CLAUDE)\.md|CLAUDE\.local\.md|\.claude(?:\/rules(?:\/.*)?)?)$/
+const agentFolderOf = (file) => AGENT_FILE.exec(file)?.[1]
+
+/** The path from the root of the repository. The app's own folder is `./`. */
+const inRepository = (folder, path) => folder + (path === './' ? '' : path)
+
+/**
+ * The folder that moved to `now` whole: `now` holds each agent file it had, and no other. New
+ * text beside a file that moved brings no entry, so the owner sees it.
+ */
+function folderBefore({ now, renamed, trees }) {
+  const agentFiles = ({ files }, folder) =>
+    files.filter((file) => agentFolderOf(file) === folder)
+  const here = agentFiles(trees.after, now)
+  const old = agentFolderOf(renamed.get(here[0]) ?? '')
+  if (old === undefined) return undefined
+  const there = agentFiles(trees.before, old)
+  const isWhole =
+    there.length === here.length &&
+    here.every((file) => there.includes(renamed.get(file)))
+  return isWhole ? old : undefined
+}
+
+/** The name that `path`, a file or a folder of the app, had before the change. */
+function nameBefore({ path, folder, renamed, trees }) {
+  const now = inRepository(folder, path)
+  const old = path.endsWith('/')
+    ? folderBefore({ now, renamed, trees })
+    : renamed.get(now)
+  return old?.startsWith(folder) ? old.slice(folder.length) || './' : path
+}
 
 /** `at` with each file it names put back to the name it had before the change. */
-function placeBefore({ at, folder, renamed }) {
+function placeBefore({ at, ...change }) {
   const [file] = at.split('#')
   const name = at.slice(file.length)
   return (
     file
       .split(' -> ')
-      .map((path) => {
-        const old = renamed.get(folder + path)
-        return old?.startsWith(folder) ? old.slice(folder.length) : path
-      })
+      .map((path) => nameBefore({ path, ...change }))
       .join(' -> ') + name
   )
+}
+
+/** True when the change gives new content to `path`, or to an agent file of that folder. */
+function isEdited({ path, folder, changed }) {
+  const now = inRepository(folder, path)
+  if (!path.endsWith('/')) return changed.has(now)
+  return [...changed].some((file) => agentFolderOf(file) === now)
 }
 
 /** { rule: { place: count } } of one side. A rename can put two places in one. */
@@ -125,10 +163,10 @@ function allowed({ seeded, place }) {
   )
 }
 
-function baselineChanges({ before, after, folder, changes }) {
+function baselineChanges({ before, after, folder, changes, trees }) {
   const same = (at) => ({ key: at })
   const mapped = (at) => ({
-    key: placeBefore({ at, folder, renamed: changes.renamed }),
+    key: placeBefore({ at, folder, renamed: changes.renamed, trees }),
   })
   const was = allowed({ seeded: before.seeded, place: same })
   const is = allowed({ seeded: after.seeded, place: mapped })
@@ -141,7 +179,7 @@ function baselineChanges({ before, after, folder, changes }) {
       if (more <= 0) continue
       const edited = at
         .split(PLACE)
-        .some((path) => changes.changed.has(folder + path))
+        .some((path) => isEdited({ path, folder, changed: changes.changed }))
       if (isNew && !(edited && /(^|\/)src\//.test(folder + at))) continue
       lines.push(
         `${rule}: ${at}, ${more} more${isNew ? ' (a new rule, in a file that this change edits)' : ''}`,

@@ -196,6 +196,60 @@ describe('the baseline', () => {
     )
   })
 
+  // agent-files counts the files of a folder together, at the folder.
+  test('a folder that moves whole keeps its entry, and no other one brings it', async () => {
+    const lines = (word) => `${word} one\n${word} two\n${word} three\n`
+    /** `move` takes the 2 of src/ui/ to `count` of src/views/. */
+    const moved = ({ files, move, count = 2, more = {}, held = {} }) => ({
+      before: {
+        ...Object.fromEntries(files.map((file) => [file, lines(file)])),
+        'standards-baseline.json': baseline({ 'src/ui/': 2, ...held }),
+      },
+      move,
+      after: {
+        ...more,
+        'standards-baseline.json': baseline({ 'src/views/': count }),
+      },
+    })
+    const agents = ['src/ui/AGENTS.md', 'src/views/AGENTS.md']
+    const rule = ['src/ui/.claude/rules/a.md', 'src/views/.claude/rules/a.md']
+    const [file, ruleFile] = [agents[0], rule[0]]
+    const both = { files: [file, ruleFile], move: [agents, rule] }
+
+    await passes(moved(both))
+    await passes(moved({ files: [ruleFile], move: [rule] }))
+    await passes(
+      moved({ files: [file], move: [[file, 'src/views/CLAUDE.md']] }),
+    )
+    // A folder keeps its own entry when a file of another folder comes in.
+    const own = 'src/views/CLAUDE.md'
+    const held = { 'src/views/': 2 }
+    await passes(moved({ files: [file, own], move: [agents], held }))
+    await blocks(
+      moved({ ...both, count: 3 }),
+      'standards/old: src/views/, 1 more',
+    )
+
+    const text = lines('new')
+    for (const change of [
+      // A new file beside the ones that came, or a new link.
+      { ...both, more: { 'src/views/CLAUDE.md': text } },
+      { ...both, more: { 'src/views/CLAUDE.local.md': text } },
+      { files: [file], move: [agents], more: { 'src/views/.claude': text } },
+      // A file that stays behind, or goes.
+      { files: [file, ruleFile], move: [rule] },
+      { ...both, move: [rule], more: { [file]: 'x\n', [agents[1]]: text } },
+      // Files of two folders, and files that are no agent file of the folder.
+      {
+        files: [file, 'src/db/CLAUDE.md'],
+        move: [agents, ['src/db/CLAUDE.md', 'src/views/CLAUDE.md']],
+      },
+      { files: ['src/ui/b.ts'], move: [['src/ui/b.ts', 'src/views/b.ts']] },
+      { files: [file], move: [[file, 'src/views/more/AGENTS.md']] },
+    ])
+      await blocks(moved(change), 'standards/old: src/views/, 2 more')
+  })
+
   test('a rule taken out of the file is a loosening, since it is seeded anew', () =>
     blocks(
       {
@@ -264,6 +318,36 @@ describe('adopting a release', () => {
       },
       'standards/fresh: src/b.ts, 1 more (a new rule, in a file that this change edits)',
     ))
+
+  test('they do in a folder whose agent files the same change edits', async () => {
+    const after = (file) =>
+      adoption({ 'standards/fresh': { 'src/ui/': 4 } }, { [file]: 'new\n' })
+    for (const file of [
+      'AGENTS.md',
+      'CLAUDE.local.md',
+      '.claude/CLAUDE.md',
+      '.claude/rules/a.md',
+    ])
+      await blocks(
+        { after: after(`src/ui/${file}`) },
+        'standards/fresh: src/ui/, 4 more (a new rule, in a file that this change edits)',
+      )
+    for (const file of ['src/ui/b.ts', 'src/ui/more/AGENTS.md', 'AGENTS.md'])
+      await passes({ after: after(file) })
+    // The app's own folder is `./`, also for an app below a src/ of the repository.
+    const inApp = (files) =>
+      Object.fromEntries(
+        Object.entries(files).map(([path, content]) => [
+          `src/web/${path}`,
+          content,
+        ]),
+      )
+    const own = adoption({ 'standards/fresh': { './': 4 } })
+    await blocks(
+      { before: inApp(BASE), after: inApp({ ...own, 'AGENTS.md': 'new\n' }) },
+      /standards\/fresh: \.\/, 4 more \(a new rule/,
+    )
+  })
 
   test('an old rule that finds more is always a loosening', () =>
     blocks(

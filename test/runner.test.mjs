@@ -32,8 +32,9 @@ const sync = (app, from = source) => {
   assert.equal(code, 0, out)
   return out
 }
-const RULES = [...Object.keys(WIRED), 'import-loops'].flatMap((name) =>
-  readJson(source, `checks/${name}/check.json`).rules.map((r) => r.id),
+const RULES = [...Object.keys(WIRED), 'import-loops', 'agent-files'].flatMap(
+  (name) =>
+    readJson(source, `checks/${name}/check.json`).rules.map((r) => r.id),
 )
 const CLEAN = {
   adopted: Object.fromEntries(RULES.map((id) => [id, 0])),
@@ -837,12 +838,19 @@ for (const [profile, names] of Object.entries({
     'statement-counts',
     'host-rules',
     'client-canary',
+    'agent-files',
     'loosening',
   ],
-  'capacitor-pwa': ['import-loops', 'ci-workflows', 'migrations', 'loosening'],
-  'python-fastapi': ['ci-workflows', 'loosening'],
-  'kotlin-spring': [],
-  'rust-cli': [],
+  'capacitor-pwa': [
+    'import-loops',
+    'ci-workflows',
+    'migrations',
+    'agent-files',
+    'loosening',
+  ],
+  'python-fastapi': ['ci-workflows', 'agent-files', 'loosening'],
+  'kotlin-spring': ['agent-files'],
+  'rust-cli': ['agent-files'],
 }))
   test(`${profile}: a sync brings its checks, and --init names their packages`, () => {
     assert.deepEqual(profileChecks(profile), names)
@@ -872,6 +880,7 @@ for (const profile of ['kotlin-spring', 'rust-cli'])
       files: { '.standards.json': { profiles: [profile] } },
     })
     sync(app)
+    assert.equal(runner(app, ['--baseline']).code, 0)
     assertCheck(app)
   })
 

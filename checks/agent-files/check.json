@@ -1,0 +1,10 @@
+{
+  "name": "agent-files",
+  "title": "An agent starts to work with at most 5,000 characters of instructions",
+  "required": true,
+  "files": ["index.mjs", "git-ignored.mjs", "rules.mjs"],
+  "packages": [],
+  "wiring": { "kind": "run" },
+  "settings": [],
+  "rules": [{ "id": "standards/agent-file-size", "section": "5.4" }]
+}

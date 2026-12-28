@@ -23,8 +23,10 @@ const COMPUTED = 'standards/computed-import'
 const HOME = 'standards/shared-home-import'
 const REPO = 'standards/repo-layer-import'
 const LOGIC = 'standards/slice-logic-import'
+// Every app runs agent-files too.
+const SIZE = 'standards/agent-file-size'
 const ADOPTED = Object.fromEntries(
-  [RULE, INDIRECT, COMPUTED, HOME, REPO, LOGIC].map((rule) => [rule, 0]),
+  [RULE, INDIRECT, COMPUTED, HOME, REPO, LOGIC, SIZE].map((rule) => [rule, 0]),
 )
 const source = makeSource()
 

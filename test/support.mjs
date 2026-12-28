@@ -103,7 +103,7 @@ export function only(settings) {
   }
 }
 
-/** The checks an app has to wire in. import-loops runs beside them in every app. */
+/** The checks an app has to wire in. import-loops and agent-files run beside them in every app. */
 export const WIRED = { 'tanstack-lint': {}, 'postgres-schema': {} }
 
 const ESLINT_CONFIG = `import parser from '@typescript-eslint/parser'

@@ -288,11 +288,14 @@ The sync copies these checks into `standards/`, beside this file:
   is gone ([§12.1](#121-continuous-integration-and-deploys)).
 - **`client-canary`** builds the app in CI with a marker in each server variable, and looks for the
   markers in the client files ([§6](#6-server--client-boundary)).
+- **`agent-files`** counts the characters of `AGENTS.md`, `CLAUDE.md` and the rules that an agent
+  loads ([§5.4](#54-agent-instructions)).
 - **`loosening`** lists what a change loosens in these guards, for the owner's approval
   ([§12](#12-version-control-and-workflow)).
 
-You wire in the first two. `standards:check` runs the others itself. Every app runs `import-loops`
-and `loosening`, and never switches one of them off. An app records its old loops in the baseline.
+You wire in the first two. `standards:check` runs the others itself. Every app runs `import-loops`,
+`agent-files` and `loosening`, and never switches one of them off. An app records its old loops, and
+how far its agent files are over the limit, in the baseline.
 
 Spread the lint rules last in the config, after the app's own blocks:
 
@@ -627,8 +630,17 @@ of date when the code changes.
   reader can apply it to a case it does not name.
 - **State each rule in one place.** An instruction file links to this standard, a
   convention, or an ADR, and never copies from it.
-- **The root file holds what every task needs.** Anything else goes in another file. The
-  root names that file and the kind of change that calls for it.
+- **`AGENTS.md` and `CLAUDE.md` load at most 5,000 characters at the start of a
+  session.** The two root files count together, with a `CLAUDE.local.md` that is in git,
+  with the rules in `.claude/rules/` that have no `paths`, and with every file that these
+  import. Those of another folder have the same limit on their own. The folder of a
+  skill, `skills/<name>/`, has no limit. A rule with `paths` has none either, because it
+  loads only for the files it names.
+  - The root file holds what every task needs, and a table that says which page to read
+    for which work. Details go on those pages, which an agent reads only when it needs
+    them.
+  - Finished work adds to those pages or to the developer guide, never to this file. Why:
+    every session pays for this file, and it would grow with each ticket.
 - **Existing files change when they are edited.** A change that edits an instruction
   applies these rules to that instruction.
 
@@ -1580,9 +1592,10 @@ The mechanics of both checks are in
 - **No test depends on the order tests run in.** Each test builds the state it reads, or
   a `beforeEach` resets what tests change. A `beforeAll` holds only state that no test
   changes. The unit and integration runner shuffles test order on every run and prints
-  the seed, so a failure replays with that seed (Vitest `sequence.shuffle`,
-  pytest-randomly, JUnit `MethodOrderer.Random`). Why: a suite that passes only in file
-  order hides tests that read another test's writes.
+  the seed (Vitest `sequence.shuffle`, pytest-randomly, JUnit `MethodOrderer.Random`).
+  The seed replays the order of the tests inside a file only. Files run in parallel, so
+  which of them overlap can differ. Why: a suite that passes only in file order hides
+  tests that read another test's writes.
 - **Isolate parallel work without hardcoding.** Derive the test-database name and the
   port of each app server, dev or test, deterministically from the worktree's identity
   (for example, a hash of its path). Many worktrees or checkouts can then run at once.

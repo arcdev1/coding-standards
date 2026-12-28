@@ -3,6 +3,7 @@ name: rust-cli
 title: Rust command-line tool
 summary: A Rust binary that people and agents run from a shell, on Cargo and std, with cargo-deny, rustfmt, clippy, cargo test and Gherkin features run against the built binary.
 references: ci, test-harness
+checks: agent-files
 ---
 
 <!-- slot: stack -->
@@ -66,6 +67,10 @@ The five steps are cargo commands:
 `.githooks/pre-commit` runs `check`, `lint` and `test` in that order. Enable it in each clone
 with `git config core.hooksPath .githooks`. With no CI, the hook is the gate, and whoever
 merges runs `test:e2e` first.
+
+**The sync copies one check into `standards/`, beside this file.** `standards:check` runs it, and it
+needs Node and git alone. **`agent-files`** counts the characters of `AGENTS.md`, `CLAUDE.md` and the
+rules that an agent loads ([§5.4](#54-agent-instructions)). No app switches it off.
 <!-- /slot -->
 
 <!-- slot: 3 -->

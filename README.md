@@ -149,6 +149,7 @@ to `standards/<name>/`. You import it, and never edit it.
 | `bdd-coverage`      | Refuses a page that no scenario that runs, and no step, names                                | `typescript`                                            |
 | `host-rules`        | Asks GitHub or Gitea, on a schedule, whether the branch rules still hold                     | `yaml`                                                  |
 | `client-canary`     | Looks for server values in the client build, in CI                                           | `yaml`                                                  |
+| `agent-files`       | Refuses over 5,000 characters of `AGENTS.md`, `CLAUDE.md` and rules that an agent loads     | git                                                     |
 | `loosening`         | Lists what a change loosens in the guards of the standard, for the owner's approval         | `yaml`                                                  |
 
 Which checks an app gets depends on its profile:
@@ -156,9 +157,9 @@ Which checks an app gets depends on its profile:
 | Profile                      | Checks                                       |
 | ---------------------------- | -------------------------------------------- |
 | `tanstack-start`             | all of them                                  |
-| `capacitor-pwa`              | `import-loops`, `ci-workflows`, `migrations`, `loosening` |
-| `python-fastapi`             | `ci-workflows`, `loosening`                  |
-| `kotlin-spring`, `rust-cli`  | none                                         |
+| `capacitor-pwa`              | `import-loops`, `ci-workflows`, `migrations`, `agent-files`, `loosening` |
+| `python-fastapi`             | `ci-workflows`, `agent-files`, `loosening`   |
+| `kotlin-spring`, `rust-cli`  | `agent-files`                                |
 
 A check reaches your app in one of three ways, named by `wiring.kind` in its `check.json`:
 
@@ -220,7 +221,8 @@ violation fails lint or the schema test, and so does an entry whose code was fix
   counts may never add up to more.
 - `seeded` holds what is left of them, by file for a lint rule and by table, column or
   key for the schema, by import (`src/a.ts -> src/b.ts`) for a loop, and by file and name
-  (`src/order/order-fns.ts#placeOrderFn`) for most of the others.
+  (`src/order/order-fns.ts#placeOrderFn`) for most of the others. For `agent-files` it is the
+  number of characters over the limit, by folder, with `./` for the app's own.
 - `exempt` is written by hand, for a violation that has to stay:
   `{ "rule": "standards/named-export", "at": "src/plugin.ts", "count": 1, "reason": "…" }`.
   An entry with no reason fails `standards:check`.
@@ -381,6 +383,49 @@ that takes settings:
 - **`ci-workflows`** has no settings of its own. An app whose full run starts by a label needs `owner`,
   and a first job that runs `standards/ci-workflows/ready-mark.mjs`. That step takes the label off at a
   new commit, and refuses a label that the pull request's author gave.
+- **`agent-files`** has no settings, because the limit is the same in every app. The `AGENTS.md`, the
+  `CLAUDE.md` and the rules at the app's root count together, and so do those of each other folder.
+  - **It counts what a session loads.** A file behind a symlink counts once. A file that an `@path`
+    import brings in counts too, by
+    [the rules of Claude Code](https://code.claude.com/docs/en/memory#import-additional-files): from
+    the folder of the file that holds it, for four hops. The two files in `.claude/` count with the
+    folder that holds it, and so does a `CLAUDE.local.md` that git does not ignore.
+  - **Code hides an import in two forms only:** a fence at the left margin below a blank line, and a code
+    span on one line of a paragraph. An import counts in these forms too, although a session does not
+    load it:
+    - in a fence in a list or a quote, in one that is indented or has no end, and in one straight below a
+      line of text
+    - in any fence further down than one of those, than `<pre>`, or than a comment over more than one line
+    - in an indented code block, in a code span over two lines, and in a span of a list or beside a
+      backtick without a pair
+    - in a comment or an HTML block
+
+    Put such a path in quotes to keep it out of the count, as in `curl -d "@docs/a.json"`.
+  - **A rule in `.claude/rules/` counts when it has no `paths`,** also from a folder below, because it
+    loads at the start of every session. With `paths` it loads only for matching files, and has no
+    limit. Write each pattern in quotes, as in
+    [Claude Code's docs](https://code.claude.com/docs/en/memory#path-specific-rules):
+
+    ```yaml
+    ---
+    paths:
+      - "src/db/**"
+    ---
+    ```
+
+    A pattern in a list that starts with `*` or `{` and has no quotes is not valid YAML. Claude Code then
+    loads the rule every time, so it counts. So does one whose `paths` are empty or only `"**"`, and one
+    whose front matter has an unusual form, such as a list in a list. What a rule imports counts in every
+    case, because Claude Code loads an import at once.
+  - **It leaves out** the folder of a skill, which is `skills/<name>/` with a `SKILL.md`,
+    `node_modules`, what git ignores, and another repository inside the app. It leaves out each file
+    outside the repository, such as an import from the home folder or a link that leads out. In an app
+    that is not at the root of its repository, it also leaves out the files above the app, unless the
+    app's own files import them.
+  - **A file over the limit may wait in the baseline.** It may shrink there, and never grow. Run
+    `--baseline` again after each change that makes it smaller. An `exempt` entry has the folder as its
+    `at`, such as `./`, and the number of characters as its `count`. In an app that has `loosening`, the
+    owner approves that entry and every higher count.
 
 **In a workspace, `import-loops` needs the list of package folders,** because each package has its
 own aliases. Without `packages` it reads the app as one package.
@@ -428,7 +473,8 @@ For example: `"postgres-schema": { "off": "DynamoDB, no PostgreSQL" }`.
 
 **`import-loops` is on in every app whose profile names it.** An app may record its old loops in the
 baseline. It may never switch the check off, and the sync refuses an `off` for it. The same is true of
-`loosening`.
+`loosening` and `agent-files`. A file that has to stay over the limit of `agent-files` gets an `exempt`
+entry in the baseline.
 
 ### The approval job
 
@@ -483,6 +529,31 @@ In CI the list needs the history: give the checkout of that step `fetch-depth: 0
   agents' reach.
 - A pull request's own CI files can report a green result under the job's name. That does not open the
   merge while the real job is red. The job lists a new right to write a status as a loosening.
+
+### Take 6.1 in an app that has 6.0
+
+Do this in one pull request. An app that still has 5.1 does the steps of
+[the next section](#take-52-in-an-app-that-has-51) in the same one, with the 6.1 runner.
+
+1. Copy the 6.1 `scripts/standards-sync.mjs` into the app, then run it with no arguments to sync. The
+   older runner stops with "Maximum call stack size exceeded" when a file is far over the limit and grows.
+2. **On `kotlin-spring` and `rust-cli`** this is the first check. Add a CI step that runs
+   `node scripts/standards-sync.mjs --check`. If a formatter reads Markdown or JavaScript in the app, let
+   it leave alone the files that `node scripts/standards-sync.mjs --init` lists. In an app without a
+   `package.json`, the step for that file does not apply, and `--init` keeps printing it as "to do".
+3. Run `node scripts/standards-sync.mjs --baseline`, with the test database running if the app has
+   `postgres-schema`. It records how many characters each folder's files are over the limit.
+4. Commit `standards-baseline.json` with the sync.
+
+**Then bring each file under the limit,** in the same pull request or in one of its own:
+
+1. Keep what every task needs. Move the rest to pages, one for each kind of work. Text that belongs to
+   certain files can go in a rule in `.claude/rules/` with `paths`.
+2. Add a table that says which page to read for which work. Write each path without an `@`: an import
+   loads at once, so it counts. An import of `CODING_STANDARDS.md` alone is far over the limit.
+3. Tell your agents, where they read how to finish a ticket, to add to those pages or to the developer
+   guide.
+4. Run `--baseline` again, and commit the file.
 
 ### Take 5.2 in an app that has 5.1
 

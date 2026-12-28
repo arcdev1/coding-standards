@@ -16,6 +16,7 @@ import {
   sameCommand,
   toolText,
 } from './gate-commands.mjs'
+import { denyChanges } from './deny-rules.mjs'
 import { entryChanges } from './entry-changes.mjs'
 import { hookChanges } from './hook-changes.mjs'
 import { ignoreListChanges } from './ignore-lists.mjs'
@@ -895,6 +896,7 @@ export async function compare({
   results.push(
     commentChanges({ trees, changes, isWritten: writtenIn(folders) }),
     ignoreListChanges({ trees, changes }),
+    denyChanges({ trees }),
   )
 
   // A script whose own text changed is told above. Here both sides read the old text, so

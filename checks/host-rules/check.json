@@ -5,6 +5,7 @@
     "index.mjs",
     "secrets.mjs",
     "agent-rules.mjs",
+    "claude-rules.mjs",
     "host.mjs",
     "schedule.mjs",
     "workflows.mjs"

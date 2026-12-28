@@ -1853,6 +1853,96 @@ describe('checks and settings', () => {
   })
 })
 
+describe('what Claude Code refuses', () => {
+  const FILE = '.claude/settings.json'
+  const REVIEW = 'Bash(gh pr review *)'
+  const FORCE = 'Bash(git push *--force*)'
+  const settings = (...deny) => ({ permissions: { deny } })
+  const change = (before, after, more) => ({
+    before: { [FILE]: before },
+    after: { [FILE]: after },
+    ...more,
+  })
+  const lost = (rule, file = FILE) =>
+    `${file}: Claude Code no longer refuses ${JSON.stringify(rule)}`
+
+  test('a deny rule that is taken out blocks', async () => {
+    const both = settings(REVIEW, FORCE, 'Read(./.env)')
+    await blocks(
+      change(both, settings(FORCE)),
+      lost(REVIEW),
+      lost('Read(./.env)'),
+    )
+    await blocks(change(settings(REVIEW), { permissions: {} }), lost(REVIEW))
+    await blocks(
+      { before: { [FILE]: settings(REVIEW) }, remove: [FILE] },
+      lost(REVIEW),
+    )
+    await blocks(
+      {
+        before: { [FILE]: settings(REVIEW) },
+        move: [[FILE, 'docs/.claude/settings.json']],
+      },
+      lost(REVIEW),
+    )
+  })
+  test('one that refuses less than before blocks', async () => {
+    for (const less of [
+      'Bash(gh pr review --approve *)',
+      'Bash(gh pr review)',
+      'Bash(gh pr review 1 *)',
+      'Read(gh pr review *)',
+      'Bash(gh pr reviews *)',
+    ])
+      await blocks(change(settings(REVIEW), settings(less)), lost(REVIEW))
+    await blocks(change(settings('Bash'), settings(REVIEW)), lost('Bash'))
+  })
+  test('one in another spelling, or in a broader one, passes', async () => {
+    for (const same of [
+      'Bash(gh pr review:*)',
+      'Bash(gh pr *)',
+      'Bash(*review*)',
+      'Bash(*)',
+      'Bash',
+    ])
+      await passes(change(settings(REVIEW), settings(same)))
+    await passes(change(settings('Read(./.env)'), settings('Read')))
+    await passes(
+      change(settings(REVIEW, FORCE), settings(FORCE, REVIEW, 'WebFetch')),
+    )
+  })
+  test('the file of the repository holds for each app in it, and not the other way round', async () => {
+    const own = 'apps/a/.claude/settings.json'
+    await passes({
+      before: { [own]: settings(REVIEW) },
+      after: { [FILE]: settings(REVIEW) },
+      remove: [own],
+    })
+    await blocks(
+      {
+        before: { [own]: settings(REVIEW) },
+        after: { [own]: settings() },
+      },
+      lost(REVIEW, own),
+    )
+    await blocks(
+      {
+        before: { [FILE]: settings(REVIEW) },
+        after: { [own]: settings(REVIEW) },
+        remove: [FILE],
+      },
+      lost(REVIEW),
+    )
+  })
+  test('settings that are no JSON refuse nothing, so they stop the check until they are repaired', async () => {
+    await assert.rejects(
+      listOf(change(settings(REVIEW), '{ "permissions": ')),
+      /\.claude\/settings\.json is not valid JSON/,
+    )
+    await passes(change('{ "permissions": ', settings(REVIEW)))
+  })
+})
+
 describe('gate scripts', () => {
   const change = (changed) => ({ after: scripts(changed) })
   test('a command that is gone, and a script that is gone', async () => {

@@ -1,5 +1,9 @@
 // What a step runs: its own lines, and those of each package script and shell script of
 // the repository that they name.
+//
+// Vendored from arcdev1/coding-standards. Do not edit: `standards:check` fails on a
+// hand edit. The original is scripts/shared/commands.mjs there, and `pnpm build` copies it
+// into the folder of each check that lists it in its check.json.
 import { existsSync, readFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
 

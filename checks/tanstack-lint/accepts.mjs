@@ -7,6 +7,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { sourceFiles } from './app-names.mjs'
 import { bare, functionsAround, isFunction, variableOf } from './nodes.mjs'
 
 const APP = join(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -200,10 +201,23 @@ function onlyParses(node, context) {
 // list they pass there, as an empty page has none of its texts.
 const NEEDS_ELEMENT =
   /^(toHave(Attribute|Text|Class|CSS|Id|Values?|Role|JSProperty|AccessibleName|AccessibleDescription)|toContain(Text|Class)|toBe(Checked|Disabled|Enabled|Editable|Empty|Focused)|toMatchAriaSnapshot)$/
-const PRESENCE = /^(toBe(Visible|Attached|InViewport)|toHave(Count|URL|Title))$/
+const TAKES_LIST = /^to(Have|Contain)(Text|Class)$/
+const PRESENCE =
+  /^(toBe(Visible|Hidden|Attached|InViewport)|toHave(Count|URL|Title))$/
 // Playwright waits for the element before each of these.
 const ACTION =
   /^(click|dblclick|tap|fill|check|uncheck|selectOption|hover|setInputFiles)$/
+
+/** True for a text or a pattern, also through a `const` or a value typed `string`. */
+function isOneText(expression, context) {
+  const node = expression && valueOf(expression, context)
+  if (node?.type !== 'Identifier')
+    return /^(Literal|TemplateLiteral)$/.test(node?.type)
+  const [definition] = variableOf(node, context)?.defs ?? []
+  return (
+    definition?.name.typeAnnotation?.typeAnnotation.type === 'TSStringKeyword'
+  )
+}
 
 /** What `expect(…)` asserts in a call, as { matcher, isNegated, isAbsence }, or null. */
 function assertionOf(call, context) {
@@ -217,20 +231,20 @@ function assertionOf(call, context) {
   if (!isExpect) return null
   const matcher = property.name
   const [first] = call.arguments
-  const isList = first && valueOf(first, context)?.type === 'ArrayExpression'
   const isAbsence = isNegated
-    ? !NEEDS_ELEMENT.test(matcher) || (isList && matcher !== 'toHaveValues')
+    ? // `not.toBeHidden()` needs an element that shows.
+      !(NEEDS_ELEMENT.test(matcher) || matcher === 'toBeHidden') ||
+      (TAKES_LIST.test(matcher) && !isOneText(first, context))
     : matcher === 'toBeHidden' ||
       (matcher === 'toHaveCount' && first?.value === 0)
   return { matcher, isNegated, isAbsence }
 }
 
-/** The body of the function that a call names, in this file or in one it imports. */
-function bodyOfCalled({ callee }, context) {
-  if (callee.type !== 'Identifier') return undefined
-  const [definition] = variableOf(callee, context)?.defs ?? []
-  if (definition?.type === 'FunctionName') return definition.node.body
-  if (definition?.type === 'Variable') return definition.node.init?.body
+/** What a name stands for, in this file or in one it imports: a function, or a value. */
+function definedAs(name, context) {
+  const [definition] = variableOf(name, context)?.defs ?? []
+  if (definition?.type === 'FunctionName') return definition.node
+  if (definition?.type === 'Variable') return definition.node.init ?? undefined
   const file =
     definition?.type === 'ImportBinding' &&
     fileOf(definition.parent.source.value, context)
@@ -241,13 +255,64 @@ function bodyOfCalled({ callee }, context) {
     sourceType: 'module',
     range: true,
   })
-  const name = definition.node.imported?.name
+  const wanted = definition.node.imported?.name
+  if (!wanted) return undefined
   for (const { declaration } of ast.body) {
-    if (declaration?.id?.name === name && name) return declaration.body
+    if (declaration?.id?.name === wanted) return declaration
     for (const { id, init } of declaration?.declarations ?? [])
-      if (id.name === name) return init?.body
+      if (id.name === wanted) return init ?? undefined
   }
   return undefined
+}
+
+/** The body of the function that a call names. */
+const bodyOfCalled = ({ callee }, context) =>
+  callee.type === 'Identifier' ? definedAs(callee, context)?.body : undefined
+
+/** True for `src/start.ts` whose request middleware catches what fails after it. */
+export function hasErrorHandler(program, context) {
+  const catches = (node) =>
+    [...within(node, context)].some(
+      ({ type, block, handler }) =>
+        type === 'TryStatement' &&
+        handler &&
+        [...within(block, context)].some(
+          (n) => n.type === 'CallExpression' && calleeName(n) === 'next',
+        ),
+    )
+  return [...within(program, context)].some(
+    ({ type, key, value }) =>
+      type === 'Property' &&
+      key.name === 'requestMiddleware' &&
+      value.type === 'ArrayExpression' &&
+      value.elements.some((element) => {
+        const made =
+          element?.type === 'Identifier' && definedAs(element, context)
+        return made && catches(made)
+      }),
+  )
+}
+
+/** True for the app's one function that reads the constraint from the error's `cause`. */
+function isOnlyHelper(node, context) {
+  const work = functionsAround(node).at(-1)
+  if (!work) return false
+  const reads = (name) =>
+    [...within(work, context)].some(
+      ({ type, property, properties }) =>
+        (type === 'MemberExpression' && property.name === name) ||
+        (type === 'ObjectPattern' &&
+          properties.some(({ key }) => key?.name === name)),
+    )
+  return (
+    reads('cause') &&
+    reads('constraint') &&
+    ![...sourceFiles(APP)].some(
+      (file) =>
+        join(APP, file) !== context.filename &&
+        /['"`]23505['"`]/.test(readFileSync(join(APP, file), 'utf8')),
+    )
+  )
 }
 
 const MAY_NOT_RUN =
@@ -305,43 +370,43 @@ function needsPage({ node, context, until, follow, isAwaited = false }) {
   return false
 }
 
-/** True when a step reads no page: a file, say, or the answer to a request. */
-function readsNoPage({ step, absences, context }) {
-  const [given] = step.params
-  const fixtures = given?.type === 'ObjectPattern' ? given.properties : []
-  return (
-    absences.every(
-      ({ matcher }) => !PRESENCE.test(matcher) && !NEEDS_ELEMENT.test(matcher),
-    ) &&
-    (given === undefined || given.type === 'ObjectPattern') &&
-    // Any other fixture can stand for a page.
-    fixtures.every(({ key }) => key?.name === 'request') &&
-    ![...within(step.body, context)].some(
-      ({ type, name }) =>
-        type === 'ThisExpression' ||
-        (type === 'Identifier' && /page|locator|^getBy[A-Z]/i.test(name)),
-    )
-  )
-}
+/** What a step that asserts an absence says is not there, as [{ matcher, call }]. */
+const absencesIn = (step, context) =>
+  [...within(step.body, context)]
+    .map((call) => ({ ...assertionOf(call, context), call }))
+    .filter(({ isAbsence }) => isAbsence)
 
-/** True when a step that asserts an absence cannot pass on an empty page, or reads none. */
+/** True when a step that asserts an absence cannot pass on an empty page. */
 function failsWithoutPage(node, context) {
   const step = node.arguments.find(isFunction)
   if (!step) return false
-  const absences = [...within(step.body, context)]
-    .map((call) => ({ ...assertionOf(call, context), call }))
-    .filter(({ isAbsence }) => isAbsence)
-  const until = Math.min(...absences.map(({ call }) => call.range[0]))
+  const starts = absencesIn(step, context).map(({ call }) => call.range[0])
+  return needsPage({
+    node: step.body,
+    context,
+    until: Math.min(...starts),
+    follow: true,
+  })
+}
+
+/** True when a step reads an answer or a file, as far as its own code shows. */
+export function readsNoPage(node, context) {
+  const step = node.arguments.find(isFunction)
   return (
-    needsPage({ node: step.body, context, until, follow: true }) ||
-    readsNoPage({ step, absences, context })
+    step !== undefined &&
+    absencesIn(step, context).every(
+      ({ matcher }) => !PRESENCE.test(matcher) && !NEEDS_ELEMENT.test(matcher),
+    ) &&
+    ![...within(step.body, context)].some(
+      ({ type, name }) =>
+        type === 'Identifier' && /page|locator|^getBy[A-Z]/i.test(name),
+    )
   )
 }
 
 const isTypeOnly = ({ specifiers }) =>
   specifiers?.length > 0 && specifiers.every((s) => s.exportKind === 'type')
 
-/** By rule: `(node, context)` is true for a match that is right. */
 /** Whether `orderBy` stands after the call in the same chain. Its place changes nothing. */
 function isOrderedLater(node) {
   for (let at = node; at?.parent?.type === 'MemberExpression';) {
@@ -352,7 +417,9 @@ function isOrderedLater(node) {
   return false
 }
 
+/** By rule: `(node, context)` is true for a match that is right. */
 export const accepts = {
+  'duplicate-code': isOnlyHelper,
   'absence-only': failsWithoutPage,
   'limit-without-order': isOrderedLater,
   're-export': isTypeOnly,

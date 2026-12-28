@@ -1,4 +1,8 @@
 // Which files of the app the census reads.
+//
+// Vendored from arcdev1/coding-standards. Do not edit: `standards:check` fails on a
+// hand edit. The original is scripts/shared/files.mjs there, and `pnpm build` copies it
+// into the folder of each check that lists it in its check.json.
 
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, posix, relative, sep } from 'node:path'

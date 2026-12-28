@@ -152,11 +152,19 @@ function rule(message, find, { takesReason = false } = {}) {
   }
 }
 
-/** A rule that refuses every node a selector matches, and `accept` turns down. */
-const refuse = (selector, message, accept = () => false) =>
+/**
+ * A rule that refuses every node a selector matches, but not one that `accept` takes.
+ * `messageFor` gives another message where the first does not fit the code.
+ */
+const refuse = (
+  selector,
+  message,
+  accept = () => false,
+  messageFor = () => undefined,
+) =>
   rule(message, ({ context, report }) => ({
     [selector](node) {
-      if (!accept(node, context)) report(node)
+      if (!accept(node, context)) report(node, messageFor(node, context))
     },
   }))
 
@@ -1358,9 +1366,11 @@ const rules = {
     queriesInLoops,
   ),
   ...Object.fromEntries(
-    patterns.map(({ name, selector, message, accept }) => [
+    patterns.map(({ name, selector, message, accept, messageFor }) => [
       name,
-      selector ? refuse(selector, message, accept) : rule(message, () => ({})),
+      selector
+        ? refuse(selector, message, accept, messageFor)
+        : rule(message, () => ({})),
     ]),
   ),
 }

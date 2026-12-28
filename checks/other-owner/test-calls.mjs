@@ -1,5 +1,9 @@
 // The calls of a shipped helper in the app's tests, read as text by the app's TypeScript and
 // never run. A call counts only when its failure fails a test that runs.
+//
+// Vendored from arcdev1/coding-standards. Do not edit: `standards:check` fails on a
+// hand edit. The original is scripts/shared/test-calls.mjs there, and `pnpm build` copies it
+// into the folder of each check that lists it in its check.json.
 
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'

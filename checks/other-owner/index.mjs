@@ -42,6 +42,7 @@ export function run({ app, settings }) {
   const findings = edges
     // The census checks that a test endpoint is closed outside tests.
     .filter(({ forTests }) => !forTests)
+    .filter((edge) => !isAuthLibrary({ ts, reader, edge }))
     .flatMap((edge) => {
       const taken = takenBy(edge)
       return Object.entries(RULES)
@@ -58,6 +59,29 @@ export function run({ app, settings }) {
         }))
     })
   return { findings, explain: (fresh) => fresh.map(explain) }
+}
+
+/**
+ * Whether all that a handler does is to hand the request to the auth library, as
+ * `({ request }) => auth.handler(request)`. No code of the app takes an id there.
+ */
+function isAuthLibrary({ ts, reader, edge: { serverFn, handler } }) {
+  if (serverFn || !handler || !ts.isFunctionLike(handler.node)) return false
+  const call = reader.returnedBy(handler.node)
+  if (!call || !ts.isCallExpression(call)) return false
+  const { expression } = call
+  if (
+    !ts.isPropertyAccessExpression(expression) ||
+    expression.name.text !== 'handler'
+  )
+    return false
+  const auth = reader.trace(expression.expression, handler.source)
+  if (!auth?.declared || !ts.isCallExpression(auth.declared)) return false
+  const made = auth.declared.expression
+  return (
+    ts.isIdentifier(made) &&
+    /^better-auth(\/|$)/.test(auth.source.imports.get(made.text)?.from ?? '')
+  )
 }
 
 function explain({ rule, at, path, line, sends, taken, lost }) {

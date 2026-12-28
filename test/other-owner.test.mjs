@@ -571,3 +571,28 @@ test('the gaps of an app go into its baseline, and a new entry needs a test', ()
   write(app, { 'src/order/order.test.ts': inTest(saveAt) })
   ok(['--check'])
 })
+
+test('a route that only hands the request to the auth library is left alone', () => {
+  const at = (made) =>
+    listed(
+      judge({
+        'src/auth/auth.ts': made,
+        'src/routes/api/auth/$.ts': `import { createFileRoute } from '@tanstack/react-router'
+import { auth } from '#/auth/auth'
+export const Route = createFileRoute('/api/auth/$')({ server: { handlers: { POST: ({ request }) => auth.handler(request) } } })\n`,
+      }),
+    )
+  assert.deepEqual(
+    at(
+      `import { betterAuth } from 'better-auth'\nexport const auth = betterAuth({})\n`,
+    ),
+    [],
+  )
+  // A handler of the app's own under the same name.
+  assert.deepEqual(
+    at(
+      `export const auth = makeAuth({ handler: (request) => load(request) })\n`,
+    ),
+    [`${RECORD} src/routes/api/auth/$.ts#POST`],
+  )
+})

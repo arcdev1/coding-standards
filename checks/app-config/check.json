@@ -9,7 +9,8 @@
     "read-config.mjs",
     "scripts.mjs",
     "tags.mjs",
-    "test-suites.mjs"
+    "test-suites.mjs",
+    "tool-settings.mjs"
   ],
   "packages": ["typescript"],
   "wiring": {
@@ -140,6 +141,22 @@
     },
     {
       "id": "standards/built-server",
+      "section": "11.1"
+    },
+    {
+      "id": "standards/import-protection",
+      "section": "4"
+    },
+    {
+      "id": "standards/dev-engines",
+      "section": "12"
+    },
+    {
+      "id": "standards/strict-port",
+      "section": "11"
+    },
+    {
+      "id": "standards/smoke-limit",
       "section": "11.1"
     }
   ]

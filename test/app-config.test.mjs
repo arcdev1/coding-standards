@@ -46,6 +46,7 @@ const PACKAGE = {
   name: 'app',
   type: 'module',
   packageManager: 'pnpm@11.0.0',
+  devEngines: { packageManager: { name: 'pnpm', onFail: 'error' } },
   imports: { '#/*': './src/*' },
   scripts: {
     check: 'prettier --check .',
@@ -1219,7 +1220,7 @@ function serve(worker: number): string {
   await refuses(
     {
       ...serves("{ command: 'tsx provision.ts && pnpm serve' }"),
-      ...scripts({ serve: 'vite dev' }),
+      ...scripts({ serve: 'vite dev --strictPort' }),
     },
     at,
   )
@@ -1273,7 +1274,7 @@ test('literal-port', async () => {
   })
   const at = (file) => `literal-port ${file}`
   await refuses(
-    scripts({ dev: 'vite dev --port 3000' }),
+    scripts({ dev: 'vite dev --strictPort --port 3000' }),
     at('package.json#scripts.dev'),
   )
   await refuses(
@@ -1374,6 +1375,128 @@ export function count(raw?: string) {
   const hash = first.split(' ').at(-1)
   await accepts(script('tsc --noEmit\n'), entry(hash))
   assert.equal((await found(script('true\n'), entry(hash))).length, 1)
+})
+
+const VITE = ({
+  start = '',
+  server = 'server: { port: port(), strictPort: true },',
+}) => `import { defineConfig } from 'vite'
+import { tanstackStart } from '@tanstack/react-start/plugin/vite'
+import { port } from './scripts/port.ts'
+const config = defineConfig(({ command }) => {
+  if (command === 'serve') port()
+  return { ${server} plugins: [tanstackStart(${start})] }
+})
+export default config
+`
+const SLICE = {
+  'src/db/index.ts': `import { Pool } from 'pg'
+export const db = new Pool({ idleTimeoutMillis: 1, connectionTimeoutMillis: 1 })
+`,
+  'src/db/schema.ts': 'export const states = []\n',
+  'src/order/order-repo.ts': 'export const readOrder = () => null\n',
+  'src/order/order.ts': 'export const order = () => null\n',
+  'src/order/order-validators.ts': 'export const isOrder = () => true\n',
+  'src/theme/theme.ts': 'export const theme = () => null\n',
+}
+
+test('import-protection', async () => {
+  const at = 'import-protection vite.config.ts#importProtection'
+  const denies = (files, more = '') => ({
+    ...SLICE,
+    'vite.config.ts': VITE({
+      start: `{ importProtection: { client: { files: ${files} } ${more} } }`,
+    }),
+  })
+  const all = "['src/db/index.ts', '**/*-repo.ts', 'src/order/order.ts']"
+  await accepts(denies(all))
+  await accepts(denies("['src/db/**', /src\\/order\\/order(-repo)?\\.ts$/]"))
+  await accepts(denies(all, ", behavior: { dev: 'mock', build: 'error' }"))
+  // Only a slice with data access has something to keep from the browser.
+  await accepts({
+    'vite.config.ts': VITE({}),
+    'src/theme/theme.ts': SLICE['src/theme/theme.ts'],
+  })
+  // The plugin set up in a file of its own.
+  await accepts({
+    ...SLICE,
+    'vite.config.ts': `import { plugins } from './vite/plugins.ts'
+export default { plugins, server: { strictPort: true } }
+`,
+    'vite/plugins.ts': `import { tanstackStart } from '@tanstack/react-start/plugin/vite'
+export const plugins = [tanstackStart({ importProtection: { client: { files: ${all} } } })]
+`,
+  })
+  await refuses({ ...SLICE, 'vite.config.ts': VITE({}) }, `${at}.client.files`)
+  await refuses(
+    denies("['src/db/**', '**/*-repo.ts']"),
+    `${at}.client.files src/order/order.ts`,
+  )
+  await refuses(denies(all, ', enabled: false'), at)
+  await refuses(denies(all, ", behavior: 'mock'"), at)
+  await refuses(denies(all, ", behavior: { build: 'mock' }"), at)
+})
+
+test('dev-engines', async () => {
+  const at = 'dev-engines package.json#devEngines'
+  const engines = (packageManager) => ({
+    'package.json': { ...PACKAGE, devEngines: { packageManager } },
+  })
+  await accepts(engines({ name: 'pnpm' }))
+  await accepts(engines([{ name: 'pnpm', version: '11', onFail: 'error' }]))
+  await refuses(engines(undefined), at)
+  await refuses(engines({ name: 'pnpm', onFail: 'warn' }), at)
+  await refuses(engines([{ name: 'pnpm' }, { name: 'npm' }]), at)
+})
+
+test('strict-port', async () => {
+  const at = 'strict-port vite.config.ts#server.strictPort'
+  const dev = (command) => scripts({ dev: command })
+  const open = { 'vite.config.ts': VITE({ server: 'server: { host: true },' }) }
+  await accepts({ 'vite.config.ts': VITE({}), ...dev('vite dev') })
+  await accepts({ ...open, ...dev('vite dev --host --strictPort') })
+  await accepts({
+    ...open,
+    ...dev('node scripts/dev.mjs'),
+    'scripts/dev.mjs': "spawn('vite', ['dev', '--strictPort'])\n",
+  })
+  // A Vite config that only the tests read.
+  await accepts({ ...open, 'scripts/build.mjs': "spawn('vite', ['build'])\n" })
+  await refuses({ ...open, ...dev('vite dev') }, at)
+  await refuses(
+    {
+      ...open,
+      ...dev('node scripts/dev.mjs'),
+      'scripts/dev.mjs': "spawn('vite', ['dev'])\n",
+    },
+    at,
+  )
+  await refuses(dev('vite dev'), at)
+  await refuses(
+    {
+      ...open,
+      ...scripts({ dev: 'vite dev --strictPort', 'dev:lan': 'vite --host' }),
+    },
+    at,
+  )
+})
+
+test('smoke-limit', async () => {
+  const at = 'smoke-limit package.json#scripts.test:smoke'
+  const smoke = (command) => scripts({ 'test:smoke': command })
+  const run = 'bddgen && playwright test --grep @smoke'
+  await accepts(smoke(`${run} --global-timeout=180000`))
+  await accepts(smoke(`${run} --global-timeout 180000`))
+  await accepts(smoke('pnpm test:e2e --grep=@smoke --global-timeout=180000'))
+  await accepts({
+    ...smoke(run),
+    ...playwrightWith({
+      config: `globalTimeout: process.env.CI ? 180_000 : 0, workers: 1, ${MOTION}`,
+    }),
+  })
+  await refuses(smoke(run), at)
+  await refuses(smoke('pnpm test:e2e --grep=@smoke'), at)
+  await refuses(smoke(`${run} --global-timeout=0`), at)
 })
 
 test('one rule can be off, with a reason', async () => {

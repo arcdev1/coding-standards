@@ -12,6 +12,8 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { queriesInLoops } from './accepts.mjs'
+import { readNames } from './app-names.mjs'
 import { gitIgnored } from './git-ignored.mjs'
 import {
   bare,
@@ -22,7 +24,7 @@ import {
 } from './nodes.mjs'
 import { writesApart } from './one-transaction.mjs'
 import { optionalScopes, requestOwners, sessionSettings } from './owner.mjs'
-import { timestampLocks } from './timestamp-lock.mjs'
+import { patternsFor } from './patterns.mjs'
 import {
   floatingPromises,
   misusedPromises,
@@ -32,6 +34,8 @@ import {
   unusedCaughtErrors,
   voidPromises,
 } from './promises.mjs'
+import { timestampLocks } from './timestamp-lock.mjs'
+import { missingUniqueKeys } from './unique-key.mjs'
 
 // This file is <app>/standards/tanstack-lint/index.mjs.
 const APP = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -65,6 +69,7 @@ function filesFrom(name, fallback) {
 }
 const clockModules = filesFrom('clockModules', 'src/context/clock.ts')
 const configModules = filesFrom('configModules', 'src/config/server-config.ts')
+const patterns = patternsFor(readNames({ app: APP, settings, parser }))
 
 /** { rule: { file: count } }: the violations standards-baseline.json allows. */
 const allowed = (() => {
@@ -1339,6 +1344,20 @@ const rules = {
     'This function writes twice, and its handle opens no transaction, so a failure of the second write leaves the first. Put both in one transaction: the one of the caller, or a new one (§7.2).',
     writesApart,
   ),
+  'unique-key': rule(
+    'No unique key stops the second of two requests that insert the same value at the same time. Add a unique index on the column. The look before it stays, for its message (§8).',
+    missingUniqueKeys,
+  ),
+  'query-in-loop': rule(
+    'Never run a query in a loop: load or write all rows with one statement (§7.5).',
+    queriesInLoops,
+  ),
+  ...Object.fromEntries(
+    patterns.map(({ name, selector, message, accept }) => [
+      name,
+      selector ? refuse(selector, message, accept) : rule(message, () => ({})),
+    ]),
+  ),
 }
 
 const plugin = { meta: { name: 'arcnovus-standards' }, rules }
@@ -1651,4 +1670,9 @@ export default [
     ignores: TEST_CODE,
     names: ['timestamp-lock-type', 'writes-apart'],
   }),
+  block({ files: [SOURCE], ignores: TEST_CODE, names: ['unique-key'] }),
+  block({ files: [SOURCE], ignores: TEST_CODE, names: ['query-in-loop'] }),
+  ...patterns.map(({ name, files, ignores }) =>
+    block({ files, ignores, names: [name] }),
+  ),
 ]

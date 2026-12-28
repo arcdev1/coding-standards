@@ -2359,6 +2359,32 @@ export const stop = (client) => client.query('RESET ROLE')
       ],
     ],
   },
+  'unique-key': {
+    pass: [
+      [
+        'src/unique/a.ts',
+        `import { findKeyed, insertKeyed } from './taken-repo'
+export async function add(query: { email: string }) {
+  const taken = await findKeyed({ query })
+  if (taken.length > 0) throw new AppError('CONFLICT', 'Taken.')
+  await insertKeyed({ query })
+}
+`,
+      ],
+    ],
+    fail: [
+      [
+        'src/unique/b.ts',
+        `import { findPlain, insertPlain } from './taken-repo'
+export async function add(query: { email: string }) {
+  const taken = await findPlain({ query })
+  if (taken.length > 0) throw new AppError('CONFLICT', 'Taken.')
+  await insertPlain({ query })
+}
+`,
+      ],
+    ],
+  },
   // Their own tests, with the types of Drizzle: timestamp-lock.test.mjs and
   // one-transaction.test.mjs.
   'timestamp-lock-type': {

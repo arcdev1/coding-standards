@@ -1,0 +1,289 @@
+// What shows that a match of a pattern is right, for patterns.mjs.
+//
+// Vendored from arcdev1/coding-standards. Do not edit: `standards:check` fails on a
+// hand edit.
+
+import { existsSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import { bare, functionsAround, isFunction, variableOf } from './nodes.mjs'
+
+const APP = join(dirname(fileURLToPath(import.meta.url)), '../..')
+
+/** Every node inside `node`, itself included. */
+export function* within(node, context) {
+  yield node
+  for (const key of context.sourceCode.visitorKeys[node.type] ?? [])
+    for (const child of [node[key]].flat())
+      if (child) yield* within(child, context)
+}
+
+const calleeName = ({ callee }) => {
+  const called = bare(callee)
+  return called.property?.name ?? called.name ?? ''
+}
+
+const isTransaction = (node) =>
+  node.type === 'CallExpression' &&
+  /^(transaction|inTransaction)$/.test(calleeName(node))
+
+const WRITES =
+  /^(insert|update|delete|remove|save|write|create|add|set|replace|upsert|record|mark|move|apply|store|execute|put|archive|revoke)/i
+
+/** True when the transaction wrote nothing before this line, so nothing is committed. */
+function hasWrittenNothing(node, context) {
+  const work = functionsAround(node).find((fn) => isTransaction(fn.parent))
+  if (!work) return false
+  for (const inner of within(work.body, context))
+    if (
+      inner.type === 'CallExpression' &&
+      inner.range[1] <= node.range[0] &&
+      WRITES.test(calleeName(inner))
+    )
+      return false
+  return true
+}
+
+/** The calls of a chain, last one first: `db.select().from(a).limit(1)`. */
+function* chainOf(call) {
+  for (let node = call; node; node = bare(node.callee?.object))
+    if (node.type === 'CallExpression') yield node
+}
+
+/** True when each join adds one row at most, or the limit counts groups. */
+function keepsRows(call) {
+  const calls = [...chainOf(call)]
+  if (calls.some((c) => calleeName(c) === 'groupBy')) return true
+  return calls
+    .filter((c) => /^(left|right|inner|full)Join$/.test(calleeName(c)))
+    .every(({ arguments: [table, on] }) =>
+      // `eq(line.orderId, order.id)`: the id of the joined table names one row.
+      on?.arguments?.some((side) => {
+        const { object, property } = bare(side)
+        return property?.name === 'id' && object.name === table.name
+      }),
+    )
+}
+
+/** True when the transaction does more than its one line shows. */
+function sendsMore(node, context) {
+  const work = node.type === 'BlockStatement' ? node.parent : node
+  const [handle] = context.sourceCode.getDeclaredVariables(work)
+  const uses = handle?.references ?? []
+  return (
+    uses.length > 1 ||
+    uses.some(({ identifier }) => functionsAround(identifier)[0] !== work)
+  )
+}
+
+/** True for a function that a package gives, such as `findUp` or `listFiles`. */
+function isFromPackage(call, context) {
+  const callee = bare(call.callee)
+  if (callee.type !== 'Identifier') return false
+  const [definition] = variableOf(callee, context)?.defs ?? []
+  return (
+    definition?.type === 'ImportBinding' &&
+    !/^([#@~]|\.{1,2})\//.test(definition.parent.source.value)
+  )
+}
+
+const QUERY =
+  /^(select|selectDistinct|insert|update|delete|execute|findMany|findFirst)$/
+
+/** True when each call that looks like a query is a function of a package. */
+function onlyCallsPackages(node, context) {
+  const calls = [...within(node.body, context)].filter(
+    (inner) =>
+      inner.type === 'CallExpression' &&
+      (QUERY.test(calleeName(inner)) ||
+        (inner.callee.type === 'Identifier' &&
+          /^(find|list|insert|update|delete)[A-Z]/.test(inner.callee.name))),
+  )
+  return calls.every((call) => isFromPackage(call, context))
+}
+
+/** True for a function only handed to other calls, or whose last value is an object. */
+function hasGivenShape(node, context) {
+  const last = node.params.at(-1)?.left ?? node.params.at(-1)
+  const named =
+    last?.type === 'ObjectPattern' || /^(options|opts)$/.test(last?.name)
+  const count = node.params.filter((p) => p.name !== 'this').length
+  if (count - (named ? 1 : 0) <= 2) return true
+  const owner = node.type === 'FunctionDeclaration' ? node : node.parent
+  const uses = context.sourceCode
+    .getDeclaredVariables(owner)
+    .filter(({ name }) => name === owner.id.name)
+    .flatMap(({ references }) => references)
+    .filter(({ init }) => !init)
+    .map(({ identifier }) => identifier)
+  return (
+    uses.length > 0 &&
+    uses.every(
+      (use) =>
+        use.parent.type === 'CallExpression' &&
+        use.parent.arguments.includes(use),
+    )
+  )
+}
+
+const isTypeOnly = ({ specifiers }) =>
+  specifiers?.length > 0 && specifiers.every((s) => s.exportKind === 'type')
+
+/** By rule: `(node, context)` is true for a match that is right. */
+export const accepts = {
+  're-export': isTypeOnly,
+  'transaction-result': hasWrittenNothing,
+  'limit-on-join': keepsRows,
+  'stylesheet-rerun': () => !existsSync(join(APP, 'src/styles.css')),
+  'query-per-item': onlyCallsPackages,
+  'one-statement-transaction': sendsMore,
+  'positional-parameters-inside': hasGivenShape,
+}
+
+// ---- query-in-loop ----
+
+const LOOP = /^(ForOf|ForIn|For|While|DoWhile)Statement$/
+const HANDLE = /^(db|tx|trx|sp|conn|handle|dbClient)$/
+
+/** True for a query on a connection, as `tx.insert(…)` or `db.query.order.findMany(…)`. */
+function isQuery(node) {
+  const callee = bare(node.callee)
+  if (callee.type !== 'MemberExpression') return false
+  const object = bare(callee.object)
+  if (/^(findMany|findFirst)$/.test(callee.property.name))
+    return bare(object.object)?.property?.name === 'query'
+  return (
+    /^(insert|update|delete|select|selectDistinct|execute)$/.test(
+      callee.property.name,
+    ) &&
+    (HANDLE.test(object.name) || bare(object.callee)?.name === 'conn')
+  )
+}
+
+/** The nearest loop whose body holds a node, also through a function in that body. */
+function loopAround(node) {
+  for (let n = node; n.parent; n = n.parent)
+    if (LOOP.test(n.parent.type) && n.parent.body === n) return n.parent
+  return undefined
+}
+
+/** The end of the chain that a query starts: `tx.select().from(a).for('update')`. */
+function wholeOf(query) {
+  let node = query
+  while (
+    (node.parent.type === 'MemberExpression' && node.parent.object === node) ||
+    (node.parent.type === 'CallExpression' && node.parent.callee === node)
+  )
+    node = node.parent
+  return node
+}
+
+/** The value of a `const`, or the node itself. */
+function valueOf(expression, context) {
+  const node = bare(expression)
+  if (node?.type !== 'Identifier') return node
+  const [definition] = variableOf(node, context)?.defs ?? []
+  return definition?.type === 'Variable' && definition.parent.kind === 'const'
+    ? bare(definition.node.init)
+    : node
+}
+
+/** True for a list put in order: `ids.sort()`, `[...ids].toSorted()`, also through a `const`. */
+function isSorted(expression, context) {
+  let node = valueOf(expression, context)
+  while (node?.type === 'CallExpression') {
+    if (/^(sort|toSorted|sortBy|orderBy)$/.test(calleeName(node))) return true
+    // `ids.toSorted().map(keyOf)` keeps the order.
+    node = valueOf(node.callee.object, context)
+  }
+  return false
+}
+
+/** True for a statement that only takes a lock. */
+function takesLock(query, context) {
+  const whole = wholeOf(query)
+  if ([...chainOf(whole)].some((call) => calleeName(call) === 'for'))
+    return calleeName(query).startsWith('select')
+  const text = context.sourceCode.getText(whole)
+  return (
+    calleeName(query) === 'execute' &&
+    (/\bpg_advisory_xact_lock(_shared)?\s*\(/i.test(text) ||
+      /\bfor\s+(no\s+key\s+)?(update|share)\b/i.test(text)) &&
+    !/\b(insert\s+into|delete\s+from|update\s+\S+\s+set)\b/i.test(text)
+  )
+}
+
+/** True for a loop over a list: `for (const a of list)`, `for (…; i < list.length; …)`. */
+const isOverList = (loop, context) =>
+  /^For(Of|In)Statement$/.test(loop.type) ||
+  (loop.type === 'ForStatement' &&
+    loop.test !== null &&
+    /\.(length|size)\b/.test(context.sourceCode.getText(loop.test)))
+
+/** The names that a query's answer gets: `const [found] = await …`, `taken = (await …).length > 0`. */
+function answerOf(query, context) {
+  let node = wholeOf(query)
+  while (
+    !isFunction(node.parent) &&
+    !/^(VariableDeclarator|AssignmentExpression|\w+Statement)$/.test(
+      node.parent.type,
+    )
+  )
+    node = node.parent
+  const target = node.parent.id ?? node.parent.left
+  return target && !isFunction(node.parent)
+    ? [...within(target, context)]
+        .filter(({ type }) => type === 'Identifier')
+        .map(({ name }) => name)
+    : []
+}
+
+/** True when what the query found ends the loop, as a search for a free name does. */
+function endsLoop({ query, loop, context }) {
+  const names = answerOf(query, context)
+  const reads = (test) =>
+    [...within(test, context)].some(
+      (n) => n === query || (n.type === 'Identifier' && names.includes(n.name)),
+    )
+  if (loop.test && loop.type !== 'ForStatement' && reads(loop.test)) return true
+  const leaves = (branch) =>
+    branch &&
+    [...within(branch, context)].some(
+      (n) =>
+        /^(ReturnStatement|BreakStatement)$/.test(n.type) &&
+        loopAround(n) === loop,
+    )
+  return [...within(loop.body, context)].some(
+    (n) =>
+      n.type === 'IfStatement' &&
+      reads(n.test) &&
+      (leaves(n.consequent) || leaves(n.alternate)),
+  )
+}
+
+/** A query for each turn of a loop, but not a lock in order and not a search. */
+export function queriesInLoops({ context, report }) {
+  return {
+    CallExpression(node) {
+      if (!isQuery(node)) return
+      const loop = loopAround(node)
+      if (!loop) return
+      if (
+        loop.type === 'ForOfStatement' &&
+        takesLock(node, context) &&
+        isSorted(loop.right, context)
+      )
+        return
+      if (
+        !isOverList(loop, context) &&
+        /^(select|selectDistinct|execute|findMany|findFirst)$/.test(
+          calleeName(node),
+        ) &&
+        endsLoop({ query: node, loop, context })
+      )
+        return
+      report(node)
+    },
+  }
+}

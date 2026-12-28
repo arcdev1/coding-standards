@@ -1,0 +1,26 @@
+{
+  "name": "indexed-access",
+  "title": "The compiler says when a looked-up item may be missing",
+  "files": [
+    "index.mjs",
+    "git-ignored.mjs",
+    "lookups.mjs",
+    "projects.mjs",
+    "scripts.mjs"
+  ],
+  "packages": ["typescript"],
+  "wiring": {
+    "kind": "run"
+  },
+  "settings": [],
+  "rules": [
+    {
+      "id": "standards/index-option",
+      "section": "2"
+    },
+    {
+      "id": "standards/index-assertion",
+      "section": "2"
+    }
+  ]
+}

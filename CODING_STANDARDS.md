@@ -267,6 +267,21 @@ with another, the step keeps its name and runs the combined command.
 **TypeScript** compiles with `strict`, `noUnusedLocals`, `noUnusedParameters`,
 `noFallthroughCasesInSwitch`, `noUncheckedSideEffectImports`, and `verbatimModuleSyntax`. [check: typescript-flags]
 
+**Every `tsconfig` that compiles the app's source or its tests turns on `noUncheckedIndexedAccess`.** [check: index-option]
+`rows[0]`, `byKey[key]` and the `row` of `const [row] = rows` may then be `undefined`. Test the row,
+then use it:
+
+```ts
+const [found] = await findOrderById({ context, query: { id } })
+if (!found) throw new AppError('NOT_FOUND', 'This order no longer exists.')
+return found
+```
+
+**Never write `found!`, or cast the row to its type, in place of the test.** [check: index-assertion; judgment] Each one is a
+suppression ([§5.3](#53-comments)). It hides the missing row from the compiler, and a person then gets
+a server error where the page should say "not found". No check sees the cast, so in review look for `as`
+on a looked-up value and name the line. In a test, `assert(found)` from Vitest is the test of the row.
+
 **ESLint** starts from the framework's shared config (for this stack,
 `@tanstack/eslint-config`). [check: framework-rule, stated-value, lint-warnings, floating-promise, misused-promise; waiting; judgment] A rule that the framework's config turns on stays on. `.standards.json`
 lists each one that the app lowers, with the reason. Four style rules are off for every app, because
@@ -289,6 +304,8 @@ The sync copies these checks into `standards/`, beside this file: [note]
 - **`app-config`** reads the configuration files, the package scripts, and the file names. It runs no
   config except ESLint's, which ESLint resolves. A value that only a run could tell is stated in
   `.standards.json` with its reason.
+- **`indexed-access`** reads each `tsconfig` with what it extends and refers to, and finds a `!` on a
+  looked-up item.
 - **`text-entries`** reads the app's own texts and the step code. Legal text is quoted in the step, no
   text is empty, and every legal text is listed in `.standards.json`.
 - **`statement-counts`** ships a counter that a test calls, and refuses a listed request that no test

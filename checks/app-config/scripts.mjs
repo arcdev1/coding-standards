@@ -1,5 +1,9 @@
 // Reads the commands of a package script: which program each one runs, and what the
 // shell does after it.
+//
+// Vendored from arcdev1/coding-standards. Do not edit: `standards:check` fails on a
+// hand edit. The original is scripts/shared/scripts.mjs there, and `pnpm build` copies it
+// into the folder of each check that lists it in its check.json.
 
 const PIECE =
   /"(?:\\.|[^"\\])*"|'[^']*'|\d?>&\d?|&>>?|&&|\|\||[;|&\n]|\s+|[^\s;|&"']+/g

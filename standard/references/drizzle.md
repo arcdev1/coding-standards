@@ -176,6 +176,7 @@ const [row] = await tx
   .set({ ...fields, version: sql`${order.version} + 1` })
   .where(and(eq(order.id, id), eq(order.version, expectedVersion)))
   .returning({ id: order.id, version: order.version })
+if (!row) throw new AppError('CONFLICT', 'Someone else changed this order.')
 ```
 
 To replace an owned collection

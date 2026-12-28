@@ -13,6 +13,51 @@ app records what it already has with `--baseline`, so none of its existing code 
 code is held to the check. `standards:check` still fails between the sync and that first
 `--baseline`, so both go in one pull request.
 
+## 6.6.0 — 2026-12-28
+
+Every TypeScript app turns on the compiler's `noUncheckedIndexedAccess`, and a check holds it. With the
+option on, the type of `rows[0]` and of the `row` in `const [row] = rows` includes `undefined`, so the code
+has to say what happens when there is no such row. With it off, the framework's lint refuses that test as
+unnecessary and accepts the code that leaves it out. A missing record is then a server error, and not "not
+found".
+
+**What an app does,** in one pull request:
+
+1. Copy the new `scripts/standards-sync.mjs` into the app, then sync.
+2. Run `node scripts/standards-sync.mjs --baseline`, and commit the file. It records each `tsconfig` that
+   does not have the option yet, and each `!` on a looked-up item. `standards:check` fails until then.
+
+**Then turn the option on,** in the same pull request or in one of its own:
+
+1. Set `"noUncheckedIndexedAccess": true` in the `tsconfig` that the others extend, or in each one.
+2. Run `typecheck`, and fix what the compiler shows: test the row, then use it. Turn the option on before
+   you write these tests, because until then the lint refuses them.
+3. Run `--baseline` again. It removes the entry. An entry never comes back by itself, and one that somebody
+   writes back needs the owner's approval.
+
+Added:
+
+- `tanstack-start` §2 and `capacitor-pwa` §2: the rule, how to write the lookup, and that `!` and a cast are
+  no answer.
+- `indexed-access`, for both profiles, with two rules. It needs `typescript` and no settings.
+  - `index-option` reads each `tsconfig` that compiles the app's source or its tests: those named
+    `tsconfig*.json` in any folder, those that a script of the app's `package.json` gives to `tsc`, and those
+    that a project reference reaches. It judges what holds in the end, after `extends`, so an option that
+    one project turns off again is a finding. So is `strictNullChecks` that is off, because the option then
+    does nothing. A config that others extend, and nothing compiles with, does not count.
+  - `index-assertion` finds a `!` on an item that was looked up by its place or its key: `rows[0]!`,
+    `rows.at(0)!`, `byKey[key]!`, and `row!` after `const [row] = rows` or `const row = rows[0]`. It also reads
+    the tests. It leaves out generated files, `components/ui/`, and what a hook or `Promise.all` returns.
+- **Switching the option off again needs the owner.** `standards:check` fails on it, and `loosening` lists
+  each way around that: a baseline entry that comes back, an exemption, and the check switched off.
+
+**Not a check:** a cast, as in `rows[0] as Order`. Only the types tell whether it hides a missing row, so a
+reviewer looks for it.
+
+Changed:
+
+- `drizzle` §3: the example of `RETURNING` tests the row before the code goes on.
+
 ## 6.3.0 — 2026-12-28
 
 Every rule of the standard says what holds it, in a label: a check, a judgment with its reason, or

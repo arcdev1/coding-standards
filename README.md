@@ -151,6 +151,7 @@ to `standards/<name>/`. You import it, and never edit it.
 | `migrations`        | Compares Drizzle migrations with their journal, snapshots, schema, and git history, and refuses `drizzle-kit push` | `drizzle-kit` 0.x, `typescript`, the full git history   |
 | `permission-census` | A census of the guard on each server function, route handler, page and test endpoint         | `typescript`                                            |
 | `app-config`        | Reads the app's configuration, scripts, and file names                                       | `typescript`                                            |
+| `indexed-access`    | `noUncheckedIndexedAccess` is on in each `tsconfig` that compiles the app, and no `!` hides a missing item | `typescript`                                            |
 | `text-entries`      | Reads the app's own texts: legal text is quoted in a step, no text is empty                  | `typescript`                                            |
 | `statement-counts`  | A statement counter for tests, and a test for each representative request                    | `pg`, `typescript`                                      |
 | `bdd-coverage`      | Refuses a page that no scenario that runs, and no step, names                                | `typescript`                                            |
@@ -164,7 +165,7 @@ Which checks an app gets depends on its profile:
 | Profile                      | Checks                                       |
 | ---------------------------- | -------------------------------------------- |
 | `tanstack-start`             | all of them                                  |
-| `capacitor-pwa`              | `import-loops`, `ci-workflows`, `migrations`, `agent-files`, `loosening` |
+| `capacitor-pwa`              | `import-loops`, `ci-workflows`, `migrations`, `indexed-access`, `agent-files`, `loosening` |
 | `python-fastapi`             | `ci-workflows`, `agent-files`, `loosening`   |
 | `kotlin-spring`, `rust-cli`  | `agent-files`                                |
 

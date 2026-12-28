@@ -3,7 +3,7 @@ name: capacitor-pwa
 title: Offline-first PWA with Capacitor
 summary: The client of an offline-first app: a Vite React SPA on TanStack Router, installable as a PWA, wrapped by Capacitor, with domain data on the device in Dexie and an optional small server API.
 references: ci, test-harness, visual-directions
-checks: import-loops, dead-code, ci-workflows, migrations, indexed-access, agent-files, loosening
+checks: import-loops, dead-code, copied-code, ci-workflows, migrations, indexed-access, agent-files, loosening
 ---
 
 <!-- slot: stack -->
@@ -111,7 +111,7 @@ The five steps are these scripts: [waiting]
 `test:e2e` builds first because `vite preview` serves whatever `dist/` holds. [note] An out-of-date build
 passes scenarios against old code.
 
-**The sync copies six checks into `standards/`, beside this file.** [check: standards:check] `standards:check` runs them, and
+**The sync copies eight checks into `standards/`, beside this file.** [check: standards:check] `standards:check` runs them, and
 `node scripts/standards-sync.mjs --init` prints what is still to do.
 
 - **`import-loops`** reads every import, and refuses a loop between files
@@ -123,6 +123,8 @@ passes scenarios against old code.
   `.standards.json`. `entry` there names, with the reason, a file that a tool finds by its name and
   knip does not know, and the owner approves each one. An app records its old findings in the baseline
   and never switches the check off.
+- **`copied-code`** runs jscpd, and refuses a new copy of a piece of code in `src/`
+  ([§5](#5-module-organization)). [check: standards:check]
 - **`ci-workflows`** reads the GitHub and Gitea workflow files
   ([§12.1](#121-continuous-integration-and-deploys)). [note]
 - **`migrations`** compares the server's Drizzle migrations with their journal, their snapshots, the

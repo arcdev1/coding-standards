@@ -103,7 +103,7 @@ function readApp({ tree, folder }) {
 
 // ---- the baseline ----
 
-const PLACE = / -> |#/
+const PLACE = / <?-> |#/
 // A place that ends in `/` is a folder. The files there that an agent loads count together.
 // A `.claude` or a `rules` without more is a link.
 const AGENT_FILE =
@@ -143,12 +143,11 @@ function nameBefore({ path, folder, renamed, trees }) {
 function placeBefore({ at, ...change }) {
   const [file] = at.split('#')
   const name = at.slice(file.length)
-  return (
-    file
-      .split(' -> ')
-      .map((path) => nameBefore({ path, ...change }))
-      .join(' -> ') + name
-  )
+  // A pair with no direction has its files in order, so a new name can turn it round.
+  const isPair = file.includes(' <-> ')
+  const arrow = isPair ? ' <-> ' : ' -> '
+  const old = file.split(arrow).map((path) => nameBefore({ path, ...change }))
+  return (isPair ? old.sort() : old).join(arrow) + name
 }
 
 /** True when the change gives new content to `path`, or to an agent file of that folder. */

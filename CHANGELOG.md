@@ -13,6 +13,82 @@ app records what it already has with `--baseline`, so none of its existing code 
 code is held to the check. `standards:check` still fails between the sync and that first
 `--baseline`, so both go in one pull request.
 
+## 6.5.0 — 2026-12-28
+
+Three new checks, and four new rules in the checks that are there. Only the owner accepts an exception, for
+every check, and an approval stands. Old faults stay in the baseline, so only new code is held to the checks.
+
+**What an app does,** in one pull request. `standards:check` fails until step 5 is done.
+
+1. **Sync.** Copy the new `scripts/standards-sync.mjs` into the app, then run it.
+2. **Install,** in a `tanstack-start` or `capacitor-pwa` app: `pnpm add -D knip@6.58.0 jscpd@5.4.4`. When
+   `package.json` has a `knip` key, delete it, or move it to a `knip.json` for your own runs.
+3. **Settings.** Run `node scripts/standards-sync.mjs --check`, then `node standards/dead-code/index.mjs`, and
+   go through what they say:
+   - A config file did not load: give the missing variable any value under `env` of `dead-code` in
+     `.standards.json`, and never a real key.
+   - A file that people run by hand gets a script in `package.json`. A file that a tool finds by its name goes
+     under `entry` of `dead-code`, with the reason. An export that only a test needs gets
+     `/** @internal the reason */`, when `context` cannot carry it. The owner approves each `entry` and hook.
+   - A `tsconfig` extends a file that git ignores: set `noUncheckedIndexedAccess` in the `tsconfig` itself.
+   - Delete unused code where that is quick.
+4. **Baseline.** Run `node scripts/standards-sync.mjs --baseline`, and commit the file. It records what is
+   left, once, and may only shrink. The owner approves an entry only for a file under `src/` that the same
+   pull request edits, so leave larger clean-ups for later.
+5. **Check.** Run `standards:check`. In this one pull request the approval job still runs the old `loosening`,
+   so the owner reads the new kinds of exception in the output of `standards:check`.
+
+**Then, when it suits the app:** set `"noUncheckedIndexedAccess": true`, fix what `typecheck` shows, and run
+`--baseline` again. Until the option is on, the framework's lint refuses the tests that it asks for.
+
+**An open pull request that adds an exception** gives its reason a kind, also when the owner approved it
+before this release: `false alarm:` or `accepted:`.
+
+Added:
+
+- **Exceptions.** `loosening` lists each new or changed one, with its file, code and reason: a comment that
+  silences a tool, an entry in a tool's ignore file or list of old findings, an `exempt` entry, an `entry` or
+  `env` of `dead-code`, and a hook for tests. The approval job accepts none without a kind.
+  - **An approval stands** for the same rule, code and reason, also when the code moves, the file gets another
+    name, or only the layout changes. Another pull request that brings the same comment names the earlier one
+    with `Loosening approved in #<number>`.
+  - **The kind:** `false alarm:` when the code follows the rule and the check is wrong, `accepted:` when the code
+    breaks the rule and the owner takes that.
+  - `node scripts/standards-sync.mjs --exceptions` prints an app's exceptions as JSON, with a count for each
+    rule and kind.
+- **`indexed-access`** (`tanstack-start` and `capacitor-pwa` §2): each `tsconfig` that compiles the app turns
+  on `noUncheckedIndexedAccess`, and no `!` stands in place of a test on a looked-up item.
+- **`dead-code`** (core §2, §11), for the same two profiles: no file, export or dependency that nothing uses,
+  and no export that only tests use. No app may switch it off.
+- **`copied-code`** (core §5), for the same two: no new copy of 100 tokens, about ten lines, in `src/`. Tests,
+  generated files, the schema and `src/design-system/` may repeat. When a file with an old copy gets another
+  name, change the name in `standards-baseline.json` by hand, with the two files in the order of the alphabet.
+- **`import-loops`** has `slice-repo-import` (core §4): a slice imports no repository of another slice that has
+  a service.
+- **`tanstack-lint`** has three rules on who owns the data:
+  - `owner-from-request` (core §8): a value from the request goes into the `context` of a call. Where a caller
+    may pick the account, such as an administrator, a comment on that line disables the rule with its reason,
+    and the owner approves it.
+  - `optional-scope` (core §7.2): a caller can leave out the field that limits the rows.
+  - `session-setting` (core §7.5): a setting for the whole session on a pooled connection.
+
+Rules whose meaning changes:
+
+- Core §5.3, §8, §12 and §14: only the owner accepts an exception. Before, a reviewer could accept one where
+  no compliant code was possible. The reviewer now checks that the reason and its kind are true.
+- Core §5.4: a false alarm is a fault of the check, and becomes an example in its tests.
+- Core §4: the logic of other slices may call the repository of a slice that has no service.
+- Core §5 and §14: four questions for each module, exported function and interface that a change adds.
+- Core §13: dead code, copied code, a lazy element, a middle man and speculative generality break a rule.
+  Before, each was a judgment only.
+
+Changed: the contrast functions of `tanstack-start` §10.2 are in `src/test/contrast.ts`, and the `RETURNING`
+example of `drizzle` §3 tests the row.
+
+**What no check sees:** a cast in place of a test, as in `rows[0] as Order`, an owner that goes in as a plain
+argument, a copy with other names, and unused code in the profiles for other languages. Reviewers look for
+these. An ignore list inside a tool's own config gives a note only.
+
 ## 6.4.2 — 2026-12-28
 
 `loosening` no longer says that there is nothing to approve when it compared the wrong commits or could not
@@ -35,56 +111,6 @@ Fixed:
   is damaged. Before, it could pass. It still says "compared nothing" when the main branch is not here or
   shares no commit with this one.
 
-## 6.5.0 — 2026-12-28
-
-Three lint rules hold the first parts of who owns the data. They are in `tanstack-lint`, so only a
-`tanstack-start` app gets them.
-
-**What an app does:** copy the new `scripts/standards-sync.mjs` into the app, sync, then run
-`node scripts/standards-sync.mjs --baseline`, in one pull request. `standards:check` fails between the sync
-and the baseline. An older runner refuses a comment that `owner-from-request` accepts. There is nothing to
-set up, and the baseline holds the faults that an app already has. In an app without owned data the rules
-find nothing.
-
-Added:
-
-- `owner-from-request` (core §8): a value from the request goes into the `context` of a call. The request is
-  `input`, and `data` in a server function or middleware.
-  - **In the `context` of a repository** it reports such a value under any key, because that `context` holds
-    only the transaction and the scope. **In the `context` of a service** it reports a user, an organization, a role
-    and the like, by the name of the key. A locale or a page passes.
-  - **It does not judge whether the caller may pick that owner.** So it also reports an administrator who
-    picks an account. Check that right, and disable the rule on that line with the reason:
-    `// eslint-disable-next-line standards/owner-from-request -- requirePermission above`.
-  - **It sees only what goes into `context`.** An app that passes the owner as a plain argument or in `query`
-    is not covered, and that part of the rule still waits for a check. Nor does the rule see an owner in an
-    item of a list that the client sent, one in a `let` that is taken apart from the input, one that went
-    through a function whose name does not say that it converts, as `normalize` does, one that is put
-    together with `+`, or a service that takes only a `context` and no `input`.
-- **The runner accepts that comment, for this rule only.** `standards:check` refuses a comment that switches
-  off any other shipped rule, as before. It also refuses one here that gives no reason, does not name the
-  rule, or holds for more than one line. A line with such a comment does not count in the baseline. Only the
-  owner approves the comment. `loosening` does not list it yet, so ask the owner before you merge.
-- `optional-scope` (core §7.2): a field of a repository's `context` limits the rows, and a caller can leave
-  it out. The type says so with `scope?`, `| undefined`, `Partial<…>`, or a `context?` around it. It reads
-  types that are in the same file. It does not see a condition that is written as raw `sql`, or one that is
-  a selected column too.
-- `session-setting` (core §7.5, `drizzle` §7, `postgres` §3): `set_config(…, false)`, or a `SET` without
-  `LOCAL`, on a pooled connection. A fixed setting in `pool.on('connect', …)` passes, and so do a
-  `new Client()` of your own and a migration that lifts a limit and resets it later in the same function,
-  on the same client.
-
-Rules whose meaning changes:
-
-- Core §8, "Take the owner from `context`": the text now names the exception. A caller who may pick another
-  account, such as an administrator, names it in the input, and the service checks that right before it
-  uses the id. A comment with the reason then disables `owner-from-request` on that line, and only the owner
-  approves it. The reviewer finds that check for each account id in an input type, and looks that each such
-  reason is true. The `*Payload` row and §14 name the exception too.
-
-**Not a check:** an owner id in a `*Payload` type. The payload of an administrator who picks an account looks
-the same as a faulty one, so that part is a judgment.
-
 ## 6.4.1 — 2026-12-28
 
 Two rules are deleted, with the owner's yes (core §5.4). A tool could decide each of them, and neither is
@@ -102,74 +128,6 @@ Deleted:
   has to be told.
 
 548 labels now say `waiting`, two fewer.
-
-## 6.7.0 — 2026-12-28
-
-Checks now hold the part of module design that a program can decide: an app has no code that nothing
-uses, none that only its tests use, and no import of another slice's repository. What a program cannot
-decide is a judgment, and the text says what the reviewer looks at and writes down.
-
-**What an app does,** in one pull request. `standards:check` fails until step 5 is done.
-
-1. Copy the new `scripts/standards-sync.mjs` into the app, then sync.
-2. Install knip: `pnpm add -D knip@6.58.0`. Without it, `standards:check` stops and prints this command.
-   When `package.json` has a `knip` key, delete it, or move it to a `knip.json` for your own runs.
-3. Run `node scripts/standards-sync.mjs --check`. When it says that a config file did not load, give the
-   missing variable a value under `env` of `dead-code` in `.standards.json`. knip only loads the file, so
-   any value that lets it load will do. Never write a real key there.
-4. Run `node standards/dead-code/index.mjs`, and go through what it lists. `standards:check` does not list
-   it before the first `--baseline`.
-   - A file that people run by hand gets a script in `package.json` that starts it, such as
-     `"backfill": "node scripts/backfill.ts"`.
-   - A file that a framework or a tool finds by its name goes under `entry`, with the reason.
-   - Pass in what a test has to control through `context`. Where that is not possible, the hook gets
-     `/** @internal the reason */` right above its export.
-   - Delete the rest where that is quick. For most exports, only the word `export` goes.
-   - The owner approves each `entry` and each hook, so keep them few. What step 5 records needs no
-     approval. In this one pull request the approval job still runs the `loosening` of the default branch,
-     which does not know them. The owner reads them in the output of `standards:check`.
-5. Run `node scripts/standards-sync.mjs --baseline`. It records what is left, once, and the number may
-   only shrink.
-
-The check took two to four seconds in the app it was tried on.
-
-Added:
-
-- `dead-code`, for `tanstack-start` and `capacitor-pwa`, which runs knip with settings of its own. No app
-  may switch it off. Its rules:
-  - `unused-file`, `unused-export` and `unused-dependency` (core §2). A type counts as an export.
-  - `test-only-export` (core §11): an export or a file under `src/` that only tests use. One that its own
-    file uses is left alone, because §4 asks for it. So is a type, because a fake needs the type of what it
-    replaces.
-  - Each run plants an unused export in every file that knip reads, in memory. It fails when knip misses
-    more than a tenth of the files that it should judge, and more than five. Settings that hide the app
-    then do not pass as a clean result.
-- `import-loops` has the rule `slice-repo-import` (core §4): a slice imports no repository of another
-  slice that has a service, except for its types. A folder that `sharedHomes` names is no slice. No other
-  setting lets such an import through.
-- Core §4: a slice that has only a repository has no service to call, so the logic of other slices may call
-  that repository. An import of any other file of another slice is a judgment.
-- Core §5: four questions for each module, exported function and interface that a change adds. What does it
-  hide? Does it only pass its arguments on? Does its interface have two real implementations? Does a caller
-  need all that it offers?
-- Core §14: item 17 asks for the answers. "Code smells?" is now item 18.
-- `loosening` lists, for the owner's approval, each way past these checks: a new `entry` or `env` of
-  `dead-code`, an `exempt` entry, a finding that the baseline gains, and each new hook for tests, with its
-  file and its reason. A changed reason is a new line.
-
-Changed:
-
-- Core §13: dead code, a lazy element, a middle man and speculative generality break a rule. Before, each
-  code smell was a judgment call only.
-- `tanstack-start` §10.2: the contrast functions are in `src/test/contrast.ts`, not `src/lib/contrast.ts`,
-  because only tests use them.
-- Core §5.3: only the project owner accepts an exception. Before, the reviewer could accept one where no
-  compliant code was possible.
-
-**Not yet:** knip does not judge the members of an enum or a namespace, or a file whose exports are handed
-on together (`import * as x`, then `x` as a value). Where the generated route tree is not on the disk, the
-check does not judge what a route file exports. `kotlin-spring`, `python-fastapi` and `rust-cli` have no
-check for unused code, so the label of the new rules says `waiting` there.
 
 ## 6.4.0 — 2026-12-28
 
@@ -230,62 +188,6 @@ Changed:
   approve. Correct `.standards.json`, and the job runs again.
 - **When the app's runner is older than the check,** the list says so, and which files it could not
   compare. It still compares every other file.
-
-## 6.6.0 — 2026-12-28
-
-Every TypeScript app turns on the compiler's `noUncheckedIndexedAccess`, and a check holds it. With the
-option on, the type of `rows[0]` and of the `row` in `const [row] = rows` includes `undefined`, so the code
-has to say what happens when there is no such row. With it off, the framework's lint refuses that test as
-unnecessary and accepts the code that leaves it out. A missing record is then a server error, and not "not
-found".
-
-**What an app does,** in one pull request:
-
-1. Copy the new `scripts/standards-sync.mjs` into the app, then sync.
-2. Run `node scripts/standards-sync.mjs --baseline`, and commit the file. It records each `tsconfig` that
-   does not have the option yet, and each `!` on a looked-up item. `standards:check` fails until then. A
-   recorded `!` that somebody edits counts as new, so replace it with a test then.
-
-**Then turn the option on,** in the same pull request or in one of its own:
-
-1. Set `"noUncheckedIndexedAccess": true` in the `tsconfig` that the others extend, or in each one. When
-   that file is one that git ignores, for example because a tool writes it, set the option in your own
-   `tsconfig` itself. In a fresh checkout the file is not there. `standards:check` then stops, and
-   `--baseline` cannot record it.
-2. Run `typecheck`, and fix what the compiler shows: test the row, then use it. Turn the option on before
-   you write these tests, because until then the lint refuses them.
-3. Run `--baseline` again. It removes the entry. An entry never comes back by itself, and one that somebody
-   writes back needs the owner's approval.
-
-Added:
-
-- `tanstack-start` §2 and `capacitor-pwa` §2: the rule, how to write the lookup, and that `!` and a cast are
-  no answer.
-- `indexed-access`, for both profiles, with two rules. It needs `typescript` and no settings.
-  - `index-option` reads each `tsconfig` that compiles the app's source or its tests: those named
-    `tsconfig*.json` in any folder, those that a package script gives to `tsc`, `tsgo` or `vue-tsc`, and those
-    that a project reference reaches. It judges what holds in the end, after `extends`, so an option that
-    one project turns off again is a finding. So is `strictNullChecks` that is off, because the option then
-    does nothing, and an argument of `typecheck` that turns one of them off. A config that others extend, and
-    nothing compiles with, does not count.
-  - `index-assertion` finds a `!` on an item that was looked up by its place or its key: `rows[0]!`,
-    `rows.at(0)!`, `byKey[key]!`, `rows[0]?.id!`, and `row!` after `const [row] = rows` or `row = rows[0]`. It
-    reads every TypeScript file of the app, tests too, except generated files and `components/ui/`. It reads
-    the text and no types, so it leaves alone what the text does not show to be a list: an item of
-    `Promise.all([…])`, of `useState` or of another hook that is not known to return rows, and an item that a
-    loop or a parameter takes apart.
-- **Only the owner accepts an exception.** `standards:check` fails on an option that is switched off again
-  and on a new `!`, and `loosening` lists each way around that: a baseline entry that comes back or grows,
-  an exemption, another reason for one, and the check switched off. An exemption for a `!` names the file
-  and the code, as in `src/order/order.ts#rows[0]!`, and counts only for a `!` with the same code in that
-  file. No comment hides a finding.
-
-**Not a check:** a cast, as in `rows[0] as Order`. Only the types tell whether it hides a missing row, so a
-reviewer looks for it.
-
-Changed:
-
-- `drizzle` §3: the example of `RETURNING` tests the row before the code goes on.
 
 ## 6.3.0 — 2026-12-28
 

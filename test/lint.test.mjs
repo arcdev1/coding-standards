@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { examples } from './lint-examples.mjs'
+import { patternExamples } from './pattern-examples.mjs'
 import {
   ESLINTS,
   leftovers,
@@ -36,9 +37,10 @@ test('every shipped rule has an example it accepts and one it refuses', async ()
     manifest.rules.map((r) => r.id),
     names,
   )
+  const all = { ...examples, ...patternExamples }
   for (const name of Object.keys(rules)) {
-    assert.ok(examples[name]?.pass.length, `${name} accepts nothing`)
-    assert.ok(examples[name]?.fail.length, `${name} refuses nothing`)
+    assert.ok(all[name]?.pass.length, `${name} accepts nothing`)
+    assert.ok(all[name]?.fail.length, `${name} refuses nothing`)
   }
 })
 

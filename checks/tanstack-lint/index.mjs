@@ -12,6 +12,8 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { queriesInLoops } from './accepts.mjs'
+import { readNames } from './app-names.mjs'
 import { gitIgnored } from './git-ignored.mjs'
 import {
   bare,
@@ -21,6 +23,7 @@ import {
   variableOf,
 } from './nodes.mjs'
 import { optionalScopes, requestOwners, sessionSettings } from './owner.mjs'
+import { patternsFor } from './patterns.mjs'
 import { floatingPromises, misusedPromises, parser } from './promises.mjs'
 
 // This file is <app>/standards/tanstack-lint/index.mjs.
@@ -55,6 +58,7 @@ function filesFrom(name, fallback) {
 }
 const clockModules = filesFrom('clockModules', 'src/context/clock.ts')
 const configModules = filesFrom('configModules', 'src/config/server-config.ts')
+const patterns = patternsFor(readNames({ app: APP, settings, parser }))
 
 /** { rule: { file: count } }: the violations standards-baseline.json allows. */
 const allowed = (() => {
@@ -1308,6 +1312,16 @@ const rules = {
     "This setting outlives its transaction, and the next request gets the connection with it. Send `select set_config('app.tenant_id', ${tenantId}, true)` as the first statement of the transaction. Set what is the same for every request on the database or the role, in a migration (§7.5).",
     sessionSettings,
   ),
+  'query-in-loop': rule(
+    'Never run a query in a loop: load or write all rows with one statement (§7.5).',
+    queriesInLoops,
+  ),
+  ...Object.fromEntries(
+    patterns.map(({ name, selector, message, accept }) => [
+      name,
+      selector ? refuse(selector, message, accept) : rule(message, () => ({})),
+    ]),
+  ),
 }
 
 const plugin = { meta: { name: 'arcnovus-standards' }, rules }
@@ -1598,4 +1612,8 @@ export default [
   }),
   block({ files: [REPO], ignores: TEST_CODE, names: ['optional-scope'] }),
   block({ files: [SOURCE], ignores: TEST_CODE, names: ['session-setting'] }),
+  block({ files: [SOURCE], ignores: TEST_CODE, names: ['query-in-loop'] }),
+  ...patterns.map(({ name, files, ignores }) =>
+    block({ files, ignores, names: [name] }),
+  ),
 ]

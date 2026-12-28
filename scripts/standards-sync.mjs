@@ -68,6 +68,9 @@
 //              rule's first run seeds it, and every later run only lowers it.
 //   --exceptions  Print each exception of the app as JSON, with its rule, kind, file, code
 //              and reason, and a count for each rule and kind. Sends nothing anywhere.
+//   --help     Print what this does and each flag. Changes nothing.
+//
+// A flag that is not here is refused before anything is written.
 //
 // Fetch: uses `gh api` when available (authenticated — higher rate limit, and works
 // even if the canonical repo is private); otherwise falls back to unauthenticated
@@ -443,6 +446,31 @@ function renumberChecklist(text) {
 
 // ---- args, hashing, header ----
 
+const FLAGS = {
+  '--check':
+    'Check the app against the vendored standard and the baseline. Uses no network.',
+  '--init':
+    'Print what is left to do to adopt the standard. Syncs first when no check is here yet.',
+  '--baseline': 'Run the checks and record what they find in the baseline.',
+  '--exceptions': 'Print each exception of the app as JSON.',
+  '--dest':
+    '<folder>  The folder of the app. Without it: STANDARDS_DEST, or the present folder.',
+  '--source':
+    '<folder>  Read the standard from a checkout of its repository, not from the network.',
+  '--help': 'Print this, and change nothing.',
+}
+const USAGE = `node scripts/standards-sync.mjs [flag]
+
+Copies the Arcnovus coding standard into an app, and checks the app against it.
+Without a flag, it syncs: it writes the newest standard and its checks into the folder of
+the app.
+
+${Object.entries(FLAGS)
+  .map(([flag, says]) => `  ${flag.padEnd(12)}  ${says}`)
+  .join('\n')}`
+
+// Not `parseArgs` of node:util: pnpm hands on the `--` of `pnpm standards:sync -- --init`,
+// and that function reads no flag after it.
 function parseArgs(argv) {
   const args = {
     mode: 'sync',
@@ -450,10 +478,14 @@ function parseArgs(argv) {
     source: null,
   }
   for (let i = 0; i < argv.length; i++) {
-    if (['--check', '--init', '--baseline', '--exceptions'].includes(argv[i]))
-      args.mode = argv[i].slice(2)
-    else if (argv[i] === '--dest') args.dest = argv[++i]
+    if (argv[i] === '--dest') args.dest = argv[++i]
     else if (argv[i] === '--source') args.source = resolve(argv[++i])
+    else if (Object.hasOwn(FLAGS, argv[i])) {
+      if (args.mode !== 'help') args.mode = argv[i].slice(2)
+    } else if (argv[i].startsWith('-') && argv[i] !== '--')
+      throw new Error(
+        `standards-sync does not know ${argv[i]}. It wrote nothing. It knows ${Object.keys(FLAGS).join(', ')}.`,
+      )
   }
   args.dest = resolve(args.dest)
   return args
@@ -1975,7 +2007,8 @@ function removeDroppedChecks({ dest, before, after }) {
 if (isMain()) {
   try {
     const { mode, dest, source } = parseArgs(process.argv.slice(2))
-    if (mode === 'check') await runCheck(dest)
+    if (mode === 'help') console.log(USAGE)
+    else if (mode === 'check') await runCheck(dest)
     else if (mode === 'init') await runInit({ dest, source })
     else if (mode === 'baseline') await runBaseline(dest)
     else if (mode === 'exceptions') await runExceptions(dest)

@@ -109,7 +109,8 @@ them all. A reference or a check a later sync no longer names is removed.
 
 `node scripts/standards-sync.mjs --init` does the first sync and prints every step above
 that is still to do, with the exact commands and lines. It edits none of your own files,
-and you can run it again to see what is left.
+and you can run it again to see what is left. `--help` prints each flag, and a flag that the
+runner does not know is refused before it writes anything.
 
 - **`standards:sync`** fetches the core, your profiles, the references and checks they
   (or your config and local profiles) name, and `VERSION` at the canonical `main` HEAD, pins

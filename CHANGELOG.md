@@ -21,7 +21,7 @@ Fewer wrong findings, after a trial of 6.6.0 on real apps, and three things more
 
 1. **Sync.** Copy the new `scripts/standards-sync.mjs` into the app, then run it.
 2. **Baseline.** Run `node scripts/standards-sync.mjs --baseline`, and commit the file. The two new rules put what
-   they find there. What the four rules under "These can give new findings" find anew is not recorded: correct it, or
+   they find there. What the rules under "These can give new findings" find anew is not recorded: correct it, or
    add an `exempt` entry with a reason, which the owner approves.
 3. **On the host, the owner** requires that a branch is up to date before it merges. On GitHub that is "Require
    branches to be up to date before merging". On Gitea it is "Block merge if pull request is outdated".
@@ -64,6 +64,8 @@ setting that it does not know.
 - **`other-record`:** a route that takes no id. The check reads the keys of the schema, of the type or of
   `.get('…')`, and its message now names the id. The same holds for the auth library when a function makes it or the
   handler reads the headers first, and for an id whose parent `.omit()` takes away.
+- **`dead-code`:** files that an `import.meta.glob` of Vite starts no longer stop the check. knip judges no export of
+  those. A glob for all of `src/` still stops it.
 - **`guard-test`:** a guard that throws `NOT_AUTHENTICATED`, proven by a 401. A test can name a route by its address.
 - **`switch-exhaustive`:** a `default` for a `string` or a `number`, also with `null` or `undefined` beside it.
 - **`void-promise`:** a promise that handled its failure, by `.catch(…)` or `.then(yes, no)`, also through a `const`.
@@ -77,18 +79,22 @@ setting that it does not know.
 - **`duplicate-code`:** the app's one function that reads the code and the constraint from the error's `cause`, in any
   file. **`global-middleware`** and **`error-middleware-first`:** an error handler under another name.
 - **`second-shell`:** a `nav` that links only to places on its own page, which is a table of contents.
-- **`client-canary-test-build`:** a test script that calls the build script, such as `"build:e2e": "DEMO=1 pnpm build"`.
 - **`ci-smoke-check`:** an upload of a test report with `aws s3 cp` or `sync`.
 
 **These can give new findings,** as they passed what they must refuse:
 
 - **`dead-code`** proves that knip looked, also when a config file names all of `src/`, as an alias does. Before, it
   could pass although knip had judged nothing.
-- **`guard-test`** counts a test of an edge only for the guards that this edge has. Before, it counted for every
-  guard of the same level. The word `GET` or `POST` in a test no longer counts for every route.
 - **`ci-deploy-on-pull-request`** finds a deploy in a workflow that both a push and a pull request start. It reads the
   `if` of the step, of its job and of the jobs that this one needs.
-- **`other-record`** follows an id inside a nested object behind `.pick()`.
+- **`other-record`** and **`other-account`** follow an id inside a nested object behind `.pick()` and `.omit()`. A route
+  that takes both a record and an account from its request needs a second test with `sends: 'account'`, as one without
+  `sends` proves the record only. An account that a route reads from its request is now a finding of `other-account`.
+  Where the baseline has that route under `other-record`, it stays there, and stays allowed.
+- **`client-canary-test-build`** finds a deploy of a test build whose script calls the build script, such as
+  `"build:e2e": "DEMO=1 pnpm build"`.
+- **`app-config`** reads more of a config by itself. An entry under `"values"` that it no longer needs stops the check,
+  and the message names it: delete that entry.
 
 **`standards-sync.mjs` refuses a flag that it does not know,** before it writes anything. Before, such a flag started a
 sync. `--help` prints each flag.
@@ -332,6 +338,7 @@ Fixed:
   - A sync writes the header again. Before, it said "already up to date".
 
   The header has no part that may differ. Each runner since 4.4.0 writes the same one.
+
 - **A name in another case.** On a disk that ignores case, git writes `Coding_Standards.md` into the same
   file as `CODING_STANDARDS.md`. Nothing said that such a file came. `loosening` now lists it when a
   change adds or edits it, and does the same for the references, the runner, the files below

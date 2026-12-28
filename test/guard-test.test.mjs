@@ -163,3 +163,37 @@ Then('it is refused', async ({ world }) => { expect(world.answer.status).toBe(${
     ['tokenGuard'],
   )
 })
+
+test('a permission guard behind the sign-in is not proven by a 401, wherever it refuses', () => {
+  const app = (refusal) => ({
+    'src/auth/owner.ts': `import { createMiddleware } from '@tanstack/react-start'
+import { assertOwner } from './rules'
+export const signIn = createMiddleware().server(({ next }) => { if (!ok) throw new AppError('NOT_AUTHENTICATED'); return next() })
+export const ownerOnly = createMiddleware().middleware([signIn]).server(({ next, context }) => { ${refusal}; return next() })\n`,
+    'src/order/close-fns.ts': `import { createServerFn } from '@tanstack/react-start'
+import { ownerOnly } from '../auth/owner'
+export const closeOrderFn = createServerFn().middleware([ownerOnly]).handler(() => 1)\n`,
+  })
+  const more = { guards: ['ownerOnly'], signedIn: ['signIn'] }
+  const says = (code) => ({
+    'src/a.test.ts':
+      FOR_TESTS +
+      `it('refuses', () => expect(closeOrderFn()).rejects.toMatchObject({ code: '${code}' }))\n`,
+  })
+  for (const refusal of [
+    'assertOwner(context.user)',
+    `if (!context.user.isOwner) throw redirect({ to: '/' })`,
+  ]) {
+    assert.deepEqual(
+      untested({ ...app(refusal), ...says('NOT_AUTHENTICATED') }, more),
+      ['ownerOnly'],
+      refusal,
+    )
+    // The sign-in still needs its own.
+    assert.deepEqual(
+      untested({ ...app(refusal), ...says('FORBIDDEN') }, more),
+      ['signIn'],
+      refusal,
+    )
+  }
+})

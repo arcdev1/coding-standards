@@ -53,7 +53,7 @@ export function untestedGuards({ ts, app, names, homes, edges, parse }) {
       .filter(({ name }) => homes.get(name))
       .map(({ name }) => ({
         name,
-        ...refusalOf({ ts, kind, name, homes, parse }),
+        ...refusalOf({ ts, kind, name, names, homes, parse }),
       }))
       .filter(({ name, said, levels }) => {
         const users = edges.filter(({ level }) => levels.includes(level))
@@ -104,9 +104,9 @@ function isAskedIn({ edge: { serverFn, address, path }, test }) {
 
 /**
  * The refusal that a test of the guard expects. A guard that throws NOT_AUTHENTICATED alone,
- * and takes no permission, is one of a shared token.
+ * takes no permission and has no sign-in before it, is one of a shared token.
  */
-function refusalOf({ ts, kind, name, homes, parse }) {
+function refusalOf({ ts, kind, name, names, homes, parse }) {
   if (kind !== 'guards') return REFUSALS[kind]
   const { own } = parse(homes.get(name))
   const declared = own.get(name)
@@ -122,6 +122,9 @@ function refusalOf({ ts, kind, name, homes, parse }) {
   }
   add(name)
   const text = [...texts.values()].join('\n')
+  // One that has a sign-in before it knows the person, and may refuse in another file.
+  const used = new Set(text.split(/[^\w$]+/))
+  if (names.signedIn.some((signIn) => used.has(signIn.name))) return PERMISSION
   return SIGN_IN.said.test(text) && !PERMISSION.said.test(text)
     ? TOKEN
     : PERMISSION

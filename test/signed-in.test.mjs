@@ -191,3 +191,32 @@ test('a layout inside the shell, or with no navigation, is no second shell', () 
   assert.deepEqual(judge(admin('/_app/_admin', 'Admin')), {})
   assert.deepEqual(judge(admin('/_setup', 'Plain')), {})
 })
+
+const contents = (links) => ({
+  ...APP,
+  'src/routes/styles.tsx':
+    route('/styles', `${GUARD}, component: Styles`) +
+    `const TOP = '#top'
+const sections = [{ id: 'color' }, { id: 'type' }]
+function More() { return <Link to="/account">Account</Link> }
+function Styles() { return <><nav>${links}</nav><Outlet /></> }\n`,
+})
+const ANCHORS =
+  '<a href="#start">Start</a><a href={TOP}>Top</a>{sections.map((s) => <a key={s.id} href={`#${s.id}`}>{s.id}</a>)}'
+
+test('a table of contents, whose every link stays on the page, is no second shell', () => {
+  assert.deepEqual(judge(contents(ANCHORS)), {})
+})
+
+test('a table of contents with one link to another page is a second shell', () => {
+  for (const link of [
+    '<Link to="/orders">Orders</Link>',
+    '<a href={`/orders#${TOP}`}>Orders</a>',
+    '<More />',
+  ])
+    assert.deepEqual(
+      judge(contents(ANCHORS + link)),
+      { 'second-shell': ['src/routes/styles.tsx#shell'] },
+      link,
+    )
+})

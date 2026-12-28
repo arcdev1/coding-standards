@@ -303,18 +303,32 @@ const ASKS =
   /^(admit|allow|assert|authori[sz]e|can|check|deny|enforce|ensure|forbid|guard|has|is|may|must|only|permit|refuse|require|verify)(?![a-z])/
 // One with such a name is about something else than a right.
 const NO_RIGHT =
-  /^(log|debug|info|warn|error|trace|track|audit|Number)(?![a-z])|Limit|Quota|Cache|Env|^Boolean$|^(assert|check|is|validate)(Valid)?(Defined|Empty|Id|String|UUID|Uuid)$/
+  /^(log|debug|info|warn|error|trace|track|audit|Number)(?![a-z])|(Limit|Quota|Cache|Env)[ds]?(?![a-z])|^Boolean$|^(assert|check|is|validate)(Valid)?(Defined|Empty|Id|String|UUID|Uuid)$/
 
-/** True when a branch ends the function that `call` is in. A callback only does by a throw. */
-const leaves = (branch, call) =>
-  [branch.type === 'BlockStatement' ? branch.body : branch]
-    .flat()
-    .some(
-      (statement) =>
-        statement.type === 'ThrowStatement' ||
-        (statement.type === 'ReturnStatement' &&
-          functionsAround(statement)[0].range[1] > call.range[0]),
-    )
+// `assert(role === 'admin')` and `assert.equal(role, 'admin')`: a condition, as in an `if`.
+const ASSERTION = /^(assert|invariant)\b/
+// A call to such a function does not come back, as in `if (!isAdmin) forbidden()`.
+const REFUSES =
+  /^(abort|deny|fail|forbid|forbidden|notFound|panic|raise|redirect|refuse|reject|throw|unauthori[sz]ed)(?![a-z])/
+
+/** The statements that a condition chooses from: of an `if` or a `switch`, or none. */
+const chosenBy = ({ type, consequent, alternate, cases }) =>
+  ({
+    IfStatement: () => [consequent, alternate],
+    SwitchStatement: () => cases.flatMap((c) => c.consequent),
+  })
+    [type]?.()
+    .flatMap((s) => (s?.type === 'BlockStatement' ? s.body : s))
+    .filter(Boolean) ?? []
+
+/** True for a statement that ends the function of `call`. A callback only does by a throw. */
+const leaves = (statement, call) =>
+  statement.type === 'ThrowStatement' ||
+  (statement.type === 'ReturnStatement' &&
+    functionsAround(statement)[0].range[1] > call.range[0]) ||
+  (statement.type === 'ExpressionStatement' &&
+    bare(statement.expression).type === 'CallExpression' &&
+    REFUSES.test(nameOfCallee(bare(statement.expression))))
 
 /**
  * True when the function decided about the id before `call` uses it, so that only a reader
@@ -367,9 +381,9 @@ function isDecided({ read, call, context }) {
         node.parent.type !== 'MemberExpression',
     )
   // `if (role !== 'admin') ownerId = context.user.id`, for a `let` that holds the id.
-  const replacesId = (branch) =>
+  const replacesId = (statement) =>
     holds(
-      branch,
+      statement,
       context,
       ({ type, left }) =>
         type === 'AssignmentExpression' &&
@@ -377,19 +391,20 @@ function isDecided({ read, call, context }) {
     )
   return holds(fn.body, context, (node) => {
     if (node.range[0] >= call.range[0]) return false
-    if (node.type === 'IfStatement')
+    const chosen = chosenBy(node)
+    if (chosen.length > 0)
       return (
-        (leaves(node.consequent, call) || replacesId(node.consequent)) &&
-        asksWhoActs(node.test, context)
+        chosen.some((s) => leaves(s, call) || replacesId(s)) &&
+        asksWhoActs(node.test ?? node.discriminant, context)
       )
     if (node.type !== 'CallExpression') return false
     const name = nameOfCallee(node)
     if (NO_RIGHT.test(name) || CONVERTS.test(name)) return false
     if (node.arguments.some(getsId)) return true
     if (node.range[1] > call.range[0]) return false
+    if (ASSERTION.test(context.sourceCode.getText(node.callee)))
+      return asksWhoActs(node.arguments[0], context)
     if (!ASKS.test(name) || isSignIn(node, context)) return false
-    if (name === 'assert' && !asksWhoActs(node.arguments[0], context))
-      return false
     // `authorize({ context, input })`, and not `assertNoDuplicate(context, draft)`.
     return (
       !holdsRequest(node, context) ||
@@ -654,15 +669,20 @@ function setConfigCalls(text) {
 const codeOf = (text) =>
   text.replace(/--.*$|\/\*[^]*?\*\//gm, ' ').replace(/'(?:[^']|'')*'/g, "''")
 
+// `SET a TO DEFAULT` and `SET ROLE NONE` do what a `RESET` does.
+const SET_BACK =
+  /^\s*set\s+(?:session\s+)?(?:(role)\s+none|([\w."]+)\b.*\bdefault)\s*$/is
+
 /** What the statements of a text name after `keyword`: `SET ROLE a` gives role. */
 const namesAfter = (keyword, text) =>
   codeOf(text)
     .split(';')
+    .map((statement) => statement.replace(SET_BACK, 'reset $1$2'))
     .map((statement) => statement.match(keyword)?.[1].toLowerCase())
     .filter(Boolean)
 const SET =
   /^\s*set\s+(?:session\s+)?(?!(?:local|transaction|constraints)\b)([\w."«»]+)/i
-const RESET = /^\s*reset\s+([\w."]+)/i
+const RESET = /^\s*(?:reset|discard)\s+(?:session\s+)?([\w."]+)/i
 
 /**
  * The settings that a text gives to `set_config` with `false`, there or as a parameter.

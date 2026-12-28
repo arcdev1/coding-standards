@@ -1784,6 +1784,70 @@ export function place({ context, input }) {
 }
 `,
       ],
+      // Other ways to refuse everybody but an administrator.
+      [
+        'src/owner/lg.ts',
+        `import { insertOrder } from './order-repo'
+export async function place({ context, input }) {
+  invariant(context.org.role === 'admin', 'FORBIDDEN')
+  return insertOrder({ context: { owner: input.ownerId } })
+}
+`,
+      ],
+      [
+        'src/owner/lh.ts',
+        `import { insertOrder } from './order-repo'
+export async function place({ context, input }) {
+  assert.equal(context.org.role, 'admin')
+  return insertOrder({ context: { owner: input.ownerId } })
+}
+`,
+      ],
+      [
+        'src/owner/li.ts',
+        `import { insertOrder } from './order-repo'
+export async function place({ context, input }) {
+  await assertEnvironmentAccess({ context, accountId: input.ownerId })
+  return insertOrder({ context: { owner: input.ownerId } })
+}
+`,
+      ],
+      [
+        'src/owner/lj.ts',
+        `import { insertOrder } from './order-repo'
+export async function place({ context, input }) {
+  if (context.org.role === 'admin') {
+    context.audit.add('picked')
+  } else {
+    throw new AppError('FORBIDDEN')
+  }
+  return insertOrder({ context: { owner: input.ownerId } })
+}
+`,
+      ],
+      [
+        'src/owner/lk.ts',
+        `import { insertOrder } from './order-repo'
+export async function place({ context, input }) {
+  switch (context.org.role) {
+    case 'admin':
+      break
+    default:
+      throw new AppError('FORBIDDEN')
+  }
+  return insertOrder({ context: { owner: input.ownerId } })
+}
+`,
+      ],
+      [
+        'src/owner/ll.ts',
+        `import { insertOrder } from './order-repo'
+export async function place({ context, input }) {
+  if (context.org.role !== 'admin') forbidden()
+  return insertOrder({ context: { owner: input.ownerId } })
+}
+`,
+      ],
     ],
     fail: [
       [
@@ -2110,6 +2174,39 @@ export function place({ context, input }) {
 }
 `,
       ],
+      // An assertion about something else, and a condition that refuses nobody.
+      [
+        'src/owner/tl.ts',
+        `import { insertOrder } from './order-repo'
+export async function place({ context, input }) {
+  invariant(input.lines.length > 0, 'VALIDATION')
+  return insertOrder({ context: { owner: input.ownerId } })
+}
+`,
+      ],
+      [
+        'src/owner/tm.ts',
+        `import { insertOrder } from './order-repo'
+export async function place({ context, input }) {
+  if (context.org.role !== 'admin') logger.info('a member')
+  return insertOrder({ context: { owner: input.ownerId } })
+}
+`,
+      ],
+      [
+        'src/owner/tn.ts',
+        `import { insertOrder } from './order-repo'
+export async function place({ context, input }) {
+  switch (input.kind) {
+    case 'gift':
+      break
+    default:
+      throw new AppError('VALIDATION')
+  }
+  return insertOrder({ context: { owner: input.ownerId } })
+}
+`,
+      ],
     ],
   },
   'optional-scope': {
@@ -2411,6 +2508,51 @@ function setUp(client) {
 })
 `,
       ],
+      // Other ways to end a setting.
+      [
+        'src/db/setting-he.ts',
+        `export async function migrateAll() {
+  const client = await pool.connect()
+  await client.query("SET statement_timeout = 0")
+  await migrate(drizzle(client), { migrationsFolder })
+  await client.query("SET statement_timeout TO DEFAULT")
+  client.release()
+}
+`,
+      ],
+      [
+        'src/db/setting-hf.ts',
+        `export async function migrateAll() {
+  const client = await pool.connect()
+  await client.query("SET SESSION AUTHORIZATION app")
+  await migrate(drizzle(client), { migrationsFolder })
+  await client.query("RESET SESSION AUTHORIZATION")
+  client.release()
+}
+`,
+      ],
+      [
+        'src/db/setting-hg.ts',
+        `export async function migrateAll() {
+  const client = await pool.connect()
+  await client.query("SET ROLE app")
+  await migrate(drizzle(client), { migrationsFolder })
+  await client.query("SET ROLE NONE")
+  client.release()
+}
+`,
+      ],
+      [
+        'src/db/setting-hh.ts',
+        `export async function migrateAll() {
+  const client = await pool.connect()
+  await client.query("SET ROLE app")
+  await migrate(drizzle(client), { migrationsFolder })
+  await client.query("DISCARD ALL")
+  client.release()
+}
+`,
+      ],
     ],
     fail: [
       [
@@ -2552,6 +2694,17 @@ export const stop = (client) => client.query('RESET ROLE')
         'src/db/setting-rg.ts',
         `pool.on('connect', (client) =>
   client.query("select set_config('app.tenant_id', $1, false)", currentValues()))
+`,
+      ],
+      [
+        'src/db/setting-rh.ts',
+        `export async function migrateAll() {
+  const client = await pool.connect()
+  await client.query("SET ROLE app")
+  await migrate(drizzle(client), { migrationsFolder })
+  await client.query("SET statement_timeout TO DEFAULT")
+  client.release()
+}
 `,
       ],
     ],

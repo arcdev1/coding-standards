@@ -11,11 +11,12 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
-import { describe, test as each } from 'node:test'
+import { test as each } from 'node:test'
 
 import { run } from '../checks/dead-code/index.mjs'
 import { compare } from '../checks/loosening/compare.mjs'
 import {
+  describe,
   makeApp,
   makeSource,
   only,
@@ -996,9 +997,13 @@ test('in an app with "exports", what a tool finds by name counts as used', async
   assert.deepEqual(await listed(), [`${EXPORT} src/order/total.ts#half`])
 })
 
-describe('knip', { concurrency: 3 }, () => {
-  for (const [name, work] of waiting) each(name, work)
-})
+describe(
+  'knip',
+  () => {
+    for (const [name, work] of waiting) each(name, work)
+  },
+  { concurrency: 3 },
+)
 
 // ---- as an app runs it ----
 

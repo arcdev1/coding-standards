@@ -23,8 +23,8 @@ export const ESLINTS = ['eslint9', 'eslint10']
  * `describe` of node:test, where an error in the set-up is a test that fails. Node 22 prints
  * a suite that throws before its first test as `not ok`, and the run still exits with 0.
  */
-export const describe = (name, define) =>
-  nodeDescribe(name, async () => {
+export const describe = (name, define, options = {}) =>
+  nodeDescribe(name, options, async () => {
     try {
       await define()
     } catch (error) {

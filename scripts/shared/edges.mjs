@@ -56,7 +56,7 @@ function appTypeScript(app) {
 /**
  * Every edge, as { at, name, path, line, level, why }, and the reader that found them. A
  * server function also has `takes`, the schemas and functions that check its input. A
- * handler of a route has the `address` and the `handler` itself.
+ * handler of a route has its `address`. Both have the `handler` itself.
  */
 export function findEdges({ ts, files, names, parse, homes, fileOf }) {
   const kinds = guardKinds({ ts, files, names, parse, homes })
@@ -529,6 +529,7 @@ function makeReader({ ts, names, kinds, parse, files, fileOf, homes }) {
           builder,
           serverFn: true,
           takes: [...(from?.takes ?? []), ...validatorsOf(calls, source)],
+          handler: handler && resolve(handler.args[0], source),
           ...best(from ? [...guards, { level: from.level }] : guards),
         }),
       )

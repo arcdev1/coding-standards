@@ -1,0 +1,23 @@
+{
+  "name": "owner-scope",
+  "title": "No query without its owner, and no input that nobody checked",
+  "files": [
+    "edges.mjs",
+    "files.mjs",
+    "git-ignored.mjs",
+    "index.mjs",
+    "missing-scope.mjs",
+    "unvalidated-input.mjs"
+  ],
+  "packages": ["typescript"],
+  "wiring": { "kind": "run" },
+  "settings": [
+    "owned: tables whose rows belong to an owner though no function limits them yet, as [\"order\"]. A table that one function limits by the owner counts without it.",
+    "dirs: the folders that hold the app's source; [\"src\"] when left out."
+  ],
+  "tightens": { "owned": "added" },
+  "rules": [
+    { "id": "standards/missing-scope", "section": "7.2" },
+    { "id": "standards/unvalidated-input", "section": "8" }
+  ]
+}

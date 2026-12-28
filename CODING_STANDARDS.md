@@ -324,6 +324,8 @@ The sync copies these checks into `standards/`, beside this file: [note]
   counts.
 - **`other-owner`** refuses a server function or route handler that takes an id, when no test shows
   that it refuses the record or the account of somebody else. It ships the assertion.
+- **`owner-scope`** refuses a query on an owned table that names no owner, and an entry whose input
+  nobody checks.
 - **`bdd-coverage`** refuses a page that no scenario that runs, and no step, names.
 - **`host-rules`** makes a scheduled workflow ask the Git host for its branch rules, and fails when one
   is gone.
@@ -873,7 +875,7 @@ driver, with no business rules. [check: query-outside-repo; judgment]
   - **`query`** holds the call's own parameters: the lookup criteria (`{ email }`) or
     the write payload (`{ id, expectedVersion, input }`). [waiting]
 - **Make owner scope a required, closed value on `context`, so that a missing scope
-  fails closed.** [check: repo-permission, optional-scope; waiting] This applies when rows belong to owners and a caller may see only its
+  fails closed.** [check: repo-permission, optional-scope, missing-scope] This applies when rows belong to owners and a caller may see only its
   own.
   - Type the scope as a closed union with no unset state: `{ kind: 'owner'; ownerId } |
     { kind: 'all' }`. The `all` case is only for a caller the service has cleared to
@@ -1193,7 +1195,7 @@ the data-access layer. [note] It owns the rules that neither of them can.
   - An input type looks the same with that check and without it. The reviewer finds the
     check for each account id that an input type holds, and looks that each such reason is
     true. A test with the account of somebody else shows it ([§11](#11-testing)).
-- **`input` is what the client sent. `context` is what the server supplies.** [check: owner-from-request; waiting] The
+- **`input` is what the client sent. `context` is what the server supplies.** [check: owner-from-request, unvalidated-input] The
   service validates `input` and never trusts it for identity or scope. Middleware at the
   edge fills `context` with two kinds of thing:
   - **Who is acting:** [waiting] the user, the organization, the role. These are required and come

@@ -30,6 +30,8 @@ Repairs of the checks that 6.6.0 brought, after a trial on real apps.
   `.omit()` takes away.
 - **`guard-test`** counts a test of an edge only for the guards that this edge has, itself or inside another
   guard. Before, it counted for every guard of the same level. **An app can get new findings.**
+- **`app-config`** reads a config again when a plugin's hook in the same file writes to its own parameter, such as
+  `config(config)`. It took that for a change of the const `config`, and stopped at every value.
 - **`dead-code`** still proves that knip looked when a config file names all of `src/`, as an alias does. Before,
   it could pass although knip had judged nothing.
 - **`ci-deploy-on-pull-request`** also finds a deploy in a workflow that both a push and a pull request start. It

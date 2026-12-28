@@ -10,6 +10,7 @@ import { readdirSync } from 'node:fs'
 import { relative } from 'node:path'
 
 import { commandLines, packageScripts } from './commands.mjs'
+import { deployStep, namedDeploys, runsCommand } from './deploy-step.mjs'
 import {
   actionFolder,
   asList,
@@ -24,6 +25,7 @@ import {
   readYaml,
   yamlFiles,
 } from './read.mjs'
+import { testBuilds } from './test-build.mjs'
 
 const WRAPPER = 'node standards/client-canary/build.mjs'
 const RUNS_WRAPPER =
@@ -41,8 +43,9 @@ const HANDS_ON =
 const TAKES =
   /^actions\/(download-artifact|cache|cache\/restore)@|download-artifact@|^Download(Pipeline|Build)Artifacts?@/i
 
-export function run({ app }) {
-  const jobs = ciJobs(app)
+export function run({ app, settings }) {
+  const named = namedDeploys(settings)
+  const jobs = ciJobs({ app, named: named ?? [] })
   const steps = jobs.flatMap((job) => job.steps.map((s) => ({ ...s, job })))
   const wrapped = steps.filter(({ lines }) =>
     lines.some(({ line }) => RUNS_WRAPPER.test(line)),
@@ -76,6 +79,13 @@ export function run({ app }) {
       message: `${file}: job ${id} deploys, and it can take the build that client-canary made in ${from === to ? 'the same job' : `job ${from.id}`}. That build has markers in place of settings. Build what is deployed without client-canary, in a job that takes nothing from this one (§6)`,
     })
   }
+  const ships = (step) =>
+    deploysItself(step) ||
+    (named ?? []).some((command) => runsCommand({ step, command }))
+  findings.push(
+    ...deployStep({ jobs, marked: wrapped.length > 0, named }),
+    ...testBuilds({ jobs, canTake, ships }),
+  )
   return {
     findings: findings.map((f) => ({ ...f, rule: `standards/${f.rule}` })),
     explain: (fresh) => fresh.map(({ rule, message }) => `${rule}: ${message}`),
@@ -117,7 +127,7 @@ function canTake({ from, to }) {
 
 // ---- reading CI ----
 
-function ciJobs(app) {
+function ciJobs({ app, named: commands }) {
   const root = gitRoot(app)
   const scripts = packageScripts(app)
   const appFolder = relative(root, app) || '.'
@@ -162,6 +172,14 @@ function ciJobs(app) {
       steps
         .filter(({ uses, own }) => pattern.test(uses) || isSet(own[key]))
         .map(({ uses, inputs, own }) => ({
+          cache: /^actions\/cache/i.test(uses),
+          path: String(
+            own.publish ??
+              inputs.path ??
+              inputs.targetPath ??
+              inputs.pathToPublish ??
+              '',
+          ),
           name: String(
             own.artifact ??
               inputs.name ??
@@ -178,17 +196,16 @@ function ciJobs(app) {
       id,
       onPush,
       steps,
+      environment: String(asMap(job.environment).name ?? job.environment ?? ''),
       handsOn: named(HANDS_ON, 'publish'),
       takes: named(TAKES, 'download'),
       deploys:
         isSet(job.environment) ||
         isSet(job.deployment) ||
         steps.some(
-          ({ uses, lines }) =>
-            DEPLOY_ACTION.test(uses) ||
-            lines.some(
-              ({ line }) => DEPLOYS.test(line) && !/--dry-?run\b/i.test(line),
-            ),
+          (step) =>
+            deploysItself(step) ||
+            commands.some((command) => runsCommand({ step, command })),
         ),
     }
   }
@@ -214,6 +231,10 @@ function ciJobs(app) {
     ),
   ]
 }
+
+const deploysItself = ({ uses, lines }) =>
+  DEPLOY_ACTION.test(uses) ||
+  lines.some(({ line }) => DEPLOYS.test(line) && !/--dry-?run\b/i.test(line))
 
 const cannotFail = (part) =>
   /^(true|always)$/.test(

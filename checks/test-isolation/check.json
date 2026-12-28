@@ -1,0 +1,23 @@
+{
+  "name": "test-isolation",
+  "title": "A test run sends nothing outside and runs on a database of its own",
+  "files": [
+    "database-guard.mjs",
+    "drop-live.mjs",
+    "git-ignored.mjs",
+    "index.mjs",
+    "outside-hosts.mjs",
+    "setup.d.mts",
+    "setup.mjs",
+    "source-files.mjs",
+    "vitest-setup.mjs"
+  ],
+  "packages": ["typescript"],
+  "wiring": { "kind": "run" },
+  "settings": [],
+  "rules": [
+    { "id": "standards/test-outside-host", "section": "11" },
+    { "id": "standards/test-database-guard", "section": "11" },
+    { "id": "standards/drop-live-database", "section": "11.1" }
+  ]
+}

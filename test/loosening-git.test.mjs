@@ -168,7 +168,7 @@ for (const isSideOlder of [true, false])
     await assert.rejects(printed(app), /Merge origin\/main into this branch/)
 
     // A hook asks before the merge is committed.
-    git(app, 'merge', '-q', '--no-ff', '--no-commit', 'main')
+    mergeIn(app, 'main', '--no-commit')
     assert.ok((await printed(app)).includes(MORE))
     git(app, 'merge', '--abort')
 

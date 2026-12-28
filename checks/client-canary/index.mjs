@@ -25,6 +25,7 @@ import {
   readYaml,
   yamlFiles,
 } from './read.mjs'
+import { testBuilds } from './test-build.mjs'
 
 const WRAPPER = 'node standards/client-canary/build.mjs'
 const RUNS_WRAPPER =
@@ -78,7 +79,13 @@ export function run({ app, settings }) {
       message: `${file}: job ${id} deploys, and it can take the build that client-canary made in ${from === to ? 'the same job' : `job ${from.id}`}. That build has markers in place of settings. Build what is deployed without client-canary, in a job that takes nothing from this one (§6)`,
     })
   }
-  findings.push(...deployStep({ jobs, marked: wrapped.length > 0, named }))
+  const ships = (step) =>
+    deploysItself(step) ||
+    (named ?? []).some((command) => runsCommand({ step, command }))
+  findings.push(
+    ...deployStep({ jobs, marked: wrapped.length > 0, named }),
+    ...testBuilds({ jobs, canTake, ships }),
+  )
   return {
     findings: findings.map((f) => ({ ...f, rule: `standards/${f.rule}` })),
     explain: (fresh) => fresh.map(({ rule, message }) => `${rule}: ${message}`),
@@ -165,6 +172,14 @@ function ciJobs({ app, named: commands }) {
       steps
         .filter(({ uses, own }) => pattern.test(uses) || isSet(own[key]))
         .map(({ uses, inputs, own }) => ({
+          cache: /^actions\/cache/i.test(uses),
+          path: String(
+            own.publish ??
+              inputs.path ??
+              inputs.targetPath ??
+              inputs.pathToPublish ??
+              '',
+          ),
           name: String(
             own.artifact ??
               inputs.name ??
@@ -181,6 +196,7 @@ function ciJobs({ app, named: commands }) {
       id,
       onPush,
       steps,
+      environment: String(asMap(job.environment).name ?? job.environment ?? ''),
       handsOn: named(HANDS_ON, 'publish'),
       takes: named(TAKES, 'download'),
       deploys:

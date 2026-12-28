@@ -4,6 +4,7 @@
   "files": [
     "index.mjs",
     "deploy-step.mjs",
+    "test-build.mjs",
     "build.mjs",
     "marks.mjs",
     "watch.mjs",
@@ -20,6 +21,7 @@
   "rules": [
     { "id": "standards/client-canary", "section": "6" },
     { "id": "standards/client-canary-deploy", "section": "6" },
-    { "id": "standards/client-canary-deploy-step", "section": "6" }
+    { "id": "standards/client-canary-deploy-step", "section": "6" },
+    { "id": "standards/client-canary-test-build", "section": "12.1" }
   ]
 }

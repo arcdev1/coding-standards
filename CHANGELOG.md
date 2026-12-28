@@ -41,13 +41,16 @@ Added:
   no answer.
 - `indexed-access`, for both profiles, with two rules. It needs `typescript` and no settings.
   - `index-option` reads each `tsconfig` that compiles the app's source or its tests: those named
-    `tsconfig*.json` in any folder, those that a script of the app's `package.json` gives to `tsc`, and those
+    `tsconfig*.json` in any folder, those that a package script gives to `tsc`, `tsgo` or `vue-tsc`, and those
     that a project reference reaches. It judges what holds in the end, after `extends`, so an option that
     one project turns off again is a finding. So is `strictNullChecks` that is off, because the option then
-    does nothing. A config that others extend, and nothing compiles with, does not count.
+    does nothing, and an argument of `typecheck` that turns one of them off. A config that others extend, and
+    nothing compiles with, does not count.
   - `index-assertion` finds a `!` on an item that was looked up by its place or its key: `rows[0]!`,
-    `rows.at(0)!`, `byKey[key]!`, and `row!` after `const [row] = rows` or `const row = rows[0]`. It also reads
-    the tests. It leaves out generated files, `components/ui/`, and what a hook or `Promise.all` returns.
+    `rows.at(0)!`, `byKey[key]!`, `rows[0]?.id!`, and `row!` after `const [row] = rows` or `row = rows[0]`. It
+    also reads the tests. It leaves out generated files and `components/ui/`. It does not count an item of
+    `useState` or of `Promise.all([…])`, whose type says what each item is, nor one that a loop or a parameter
+    takes apart, because the text does not show whether that is a list.
 - **Switching the option off again needs the owner.** `standards:check` fails on it, and `loosening` lists
   each way around that: a baseline entry that comes back, an exemption, and the check switched off.
 

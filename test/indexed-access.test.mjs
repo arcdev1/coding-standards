@@ -185,6 +185,90 @@ describe('index-option', () => {
     await accepts(other)
   })
 
+  test('a config counts from the folder that the command runs in', async () => {
+    const files = {
+      'e2e/check.json': config({ strict: true }),
+      'e2e/order.ts': 'export const e2e = 1\n',
+    }
+    for (const script of [
+      'cd e2e && tsc --noEmit -p check.json',
+      'pnpm -C e2e exec tsc --noEmit -p ./check.json',
+    ])
+      await refuses(
+        { ...files, 'package.json': { scripts: { types: script } } },
+        optionIn('e2e/check.json'),
+      )
+  })
+
+  test('the value of another option of tsc -b is no project', () =>
+    accepts({
+      'package.json': {
+        scripts: { typecheck: 'tsc -b --generateTrace trace' },
+      },
+      'trace/types.json': '[]\n',
+    }))
+
+  test('other names of the compiler count as well', async () => {
+    const other = {
+      'config/e2e.json': config({ strict: true }, { include: ['../src'] }),
+    }
+    for (const tool of ['tsgo', 'vue-tsc']) {
+      const typecheck = (rest) => ({
+        ...other,
+        'package.json': {
+          scripts: { typecheck: `${tool} --noEmit ${rest}` },
+        },
+      })
+      await refuses(
+        typecheck('-p config/e2e.json'),
+        optionIn('config/e2e.json'),
+      )
+      await refuses(
+        typecheck(`--${OPTION} false`),
+        'package.json#scripts.typecheck',
+      )
+    }
+  })
+
+  test('a config in a folder that starts with a dot counts', () =>
+    refuses(
+      {
+        '.storybook/tsconfig.json': config(
+          { strict: true },
+          { include: ['../src'] },
+        ),
+      },
+      optionIn('.storybook/tsconfig.json'),
+    ))
+
+  test('in a workspace, each package counts, and any may bring TypeScript', async () => {
+    for (const root of [{ name: 'root', scripts: {} }, null]) {
+      const app = tempDir('indexed-access-workspace')
+      execFileSync('git', ['init', '-q', app])
+      write(app, {
+        ...(root && { 'package.json': root }),
+        '.gitignore': 'node_modules\n',
+        'apps/web/package.json': {
+          scripts: { typecheck: 'tsc --noEmit -p config/app.json' },
+        },
+        'apps/web/config/app.json': config({}, { include: ['../src'] }),
+        'apps/web/src/a.ts': 'export const a = [1][0]!\n',
+        'apps/api/tsconfig.json': config(ON),
+        'apps/api/src/b.ts': 'export const b = 1\n',
+      })
+      mkdirSync(join(app, 'apps/web/node_modules'))
+      symlinkSync(
+        join(ROOT, 'node_modules/typescript'),
+        join(app, 'apps/web/node_modules/typescript'),
+      )
+      const { findings } = await run({ app })
+      assert.deepEqual(
+        findings.map(({ at }) => at),
+        [optionIn('apps/web/config/app.json'), 'apps/web/src/a.ts'],
+      )
+    }
+  })
+
   test('a config that compiles no file of the app does not count', async () => {
     const off = config({ strict: true })
     await accepts({
@@ -235,7 +319,7 @@ describe('index-option', () => {
   })
 
   test('an app it cannot judge stops the check', async () => {
-    await stops({ 'package.json': null }, /no package\.json/)
+    await stops({ 'package.json': '{' }, /package\.json is not JSON/)
     await stops({ 'tsconfig.json': null }, /no tsconfig/)
     await stops({ 'tsconfig.json': '{ "compilerOptions": ' }, /tsconfig\.json/)
     const lost = { extends: '@gone/tsconfig' }
@@ -243,6 +327,8 @@ describe('index-option', () => {
     // What the file says itself wins over what it extends.
     await accepts({ 'tsconfig.json': { ...lost, ...config(ON) } })
     const empty = tempDir('indexed-access-empty')
+    await assert.rejects(run({ app: empty }), /git gives no answer/)
+    execFileSync('git', ['init', '-q', empty])
     write(empty, { 'package.json': {} })
     await assert.rejects(run({ app: empty }), /typescript is not installed/)
   })
@@ -270,6 +356,14 @@ describe('index-assertion', () => {
     'const [, second] = rows; second!',
     'let [row] = rows; row!',
     'const row = rows[0]; row!',
+    'let row; [row] = await load(); row!',
+    'let row: string | undefined; beforeEach(() => { row = rows[0] }); test(() => row!)',
+    'declare const id: string; const { [id]: row } = byId; row!',
+    'rows[0]?.name!',
+    'rows.at(0)?.trim()!',
+    'const [row] = rows; row?.name.first!',
+    'const [latest] = useLiveQuery(() => db.projects.toArray(), [], []); latest!',
+    'const [first] = await Promise.all(rows.map(load)); first!',
     'const { rows: [row] } = await load(); row!',
     'const [[row], [term]] = await Promise.all([a(), b()]); row!',
     'declare const byId: Record<string, string>; declare const id: string; byId[id]!',
@@ -290,6 +384,14 @@ describe('index-assertion', () => {
     'const [account, terms] = await Promise.all([a(), b()]); account!',
     'for (const [key, value] of new Map()) value!',
     'new Map().forEach(([key, value]) => value!)',
+    'for (const [id, [file, error]] of results) error!',
+    'export const width = ({ range: [start, end] }: Props) => end!',
+    'let row; row = rows.find(Boolean); row!',
+    'var row = row; row!',
+    'let row; row = row; row!',
+    'let account; [account] = await Promise.all([a(), b()]); account!',
+    'const { ["name"]: name, name: other } = rows; name! + other!',
+    'declare const order: { note?: string } | undefined; order?.note!',
     // A fixed name is a property.
     'declare const props: { "aria-label"?: string }; props["aria-label"]!',
   ])
@@ -311,6 +413,15 @@ describe('index-assertion', () => {
       ],
     )
   })
+
+  test('a script with no import has names of its own', async () =>
+    assert.deepEqual(
+      await found({
+        'scripts/a.ts': 'const [row] = [1]\n',
+        'scripts/b.ts': 'const row = [1].find(Boolean)\nrow!\n',
+      }),
+      [],
+    ))
 
   test('it leaves out what a generator wrote', () =>
     accepts({

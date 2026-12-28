@@ -4,23 +4,24 @@
 //
 // Vendored from arcdev1/coding-standards. Do not edit: `standards:check` fails on a
 // hand edit.
-import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 
 import { assertedLookups } from './lookups.mjs'
-import { compiledProjects, typecheckOverrides } from './projects.mjs'
+import {
+  compiledProjects,
+  ownFiles,
+  packagesIn,
+  typecheckOverrides,
+} from './projects.mjs'
 
 const OPTION = 'noUncheckedIndexedAccess'
 
 export async function run({ app }) {
-  if (!existsSync(join(app, 'package.json')))
-    throw new Error('there is no package.json here')
-  const { scripts = {} } = JSON.parse(
-    readFileSync(join(app, 'package.json'), 'utf8'),
-  )
-  const ts = loadTypeScript(app)
-  const projects = compiledProjects({ ts, app, scripts })
+  const files = ownFiles(app)
+  const packages = packagesIn({ app, files })
+  const ts = loadTypeScript({ app, packages })
+  const projects = compiledProjects({ ts, app, files, packages })
   if (projects.length === 0)
     throw new Error('no tsconfig here compiles a file of this app')
 
@@ -41,17 +42,21 @@ export async function run({ app }) {
         `${file}: ${OPTION} does nothing while strictNullChecks is off. Set "strict" to true (§2)`,
       )
   }
-  for (const flag of typecheckOverrides({
-    scripts,
+  for (const { file, option: name } of typecheckOverrides({
+    packages,
     options: [OPTION, 'strict', 'strictNullChecks'],
   }))
     option(
-      'package.json#scripts.typecheck',
-      `package.json: the script "typecheck" turns ${flag} off. Remove that argument (§2)`,
+      `${file}#scripts.typecheck`,
+      `${file}: the script "typecheck" turns ${name} off. Remove that argument (§2)`,
     )
 
-  const files = [...new Set(projects.flatMap((project) => project.files))]
-  for (const { file, line, text } of assertedLookups({ ts, app, files }))
+  const compiled = [...new Set(projects.flatMap((project) => project.files))]
+  for (const { file, line, text } of assertedLookups({
+    ts,
+    app,
+    files: compiled,
+  }))
     findings.push({
       rule: 'standards/index-assertion',
       at: file,
@@ -69,19 +74,22 @@ const checksNull = ({ ts, options }) =>
   options.strict ??
   Number(ts.version.split('.')[0]) >= 6
 
-function loadTypeScript(app) {
-  let ts
-  try {
-    ts = createRequire(join(app, 'package.json'))('typescript')
-  } catch (err) {
-    if (err.code !== 'MODULE_NOT_FOUND') throw err
-    throw new Error(
-      'the package typescript is not installed here: run `pnpm install`',
-    )
-  }
-  if (typeof ts.createProgram !== 'function')
+/** The app's TypeScript or, in a workspace whose root has none, that of a package. */
+function loadTypeScript({ app, packages }) {
+  for (const file of ['package.json', ...packages.map((p) => p.file)]) {
+    let ts
+    try {
+      ts = createRequire(join(app, file))('typescript')
+    } catch (err) {
+      if (err.code !== 'MODULE_NOT_FOUND') throw err
+      continue
+    }
+    if (typeof ts.createProgram === 'function') return ts
     throw new Error(
       `typescript ${ts.version ?? ''} has no JavaScript API: install one that has it under the name typescript, and the other under an alias`,
     )
-  return ts
+  }
+  throw new Error(
+    'the package typescript is not installed here: run `pnpm install`',
+  )
 }

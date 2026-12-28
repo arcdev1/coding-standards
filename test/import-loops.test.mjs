@@ -1164,13 +1164,20 @@ test('a file named by both settings opens no repository either', () => {
 })
 
 test('a repository in a shared home belongs to no slice', () => {
-  assertPasses(
-    appWith({
-      'src/lib/flag.ts': X,
-      'src/lib/flag-repo.ts': X,
-      'src/invoice/invoice.ts': importing('lib/flag-repo'),
-    }),
-  )
+  for (const [home, settings] of [
+    ['lib', {}],
+    ['content', { sharedHomes: ['src/content'] }],
+  ])
+    assertPasses(
+      appWith(
+        {
+          [`src/${home}/flag.ts`]: X,
+          [`src/${home}/flag-repo.ts`]: X,
+          'src/invoice/invoice.ts': importing(`${home}/flag-repo`),
+        },
+        { settings },
+      ),
+    )
 })
 
 test('a file in a folder that is no slice may import a repository', () => {

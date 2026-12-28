@@ -322,8 +322,30 @@ export const patternExamples = {
       "Then('x', async ({ page }) => { await expect(page).not.toHaveURL('/login') })",
       "Then('x', async ({ page }) => { await expect(a).toBeHidden() })",
       "Then('x', async ({ page }) => { await expect(a).toHaveCount(0) })",
+      // A fixture of the app's own can stand for a page.
+      "Then('x', async ({ orders }) => { expect(await orders.names()).not.toContain('a') })",
+      "Then('x', async ({}, text) => { await expect(list.getByText(text)).not.toBeVisible() })",
+      // An empty page has none of the texts of a list.
+      "Then('x', async ({ page }) => { await expect(page.getByRole('row')).not.toHaveText(['a']) })",
+      "Then('x', async ({ page }) => { await expect(page.getByRole('row')).not.toHaveCount(3) })",
+      // What proves the page comes too late, may not run, or waits for nothing.
+      "Then('x', async ({ page }) => { await expect(a).toBeHidden(); await b.click() })",
+      "Then('x', async ({ page }) => { if (c) await b.click(); await expect(a).toBeHidden() })",
+      "Then('x', async ({ page }) => { await page.mouse.click(1, 1); await expect(a).toBeHidden() })",
+      "import { goTo } from './support/ui'\nThen('x', async ({ page }) => { await goTo(page); await expect(a).toBeHidden() })",
+      "import { openRow } from './support/ui'\nThen('x', async ({ page }) => { await expect(a).toBeHidden(); await openRow(page) })",
     ],
     pass: [
+      // Without the element, these fail.
+      "Then('x', async ({ page }) => { await expect(page.getByTestId('row')).not.toHaveAttribute('data-sent', 'true') })",
+      "Then('x', async ({ page }) => { await expect(row).not.toBeChecked(); await expect(a).toBeHidden() })",
+      // The step opens it first.
+      "Then('x', async ({ page }) => { await page.getByRole('row').click(); await expect(a).toHaveCount(0) })",
+      "import { openRow } from './support/ui'\nThen('x', async ({ page }) => { await openRow(page); await expect(a).toHaveCount(0) })",
+      "async function openIt(page) { await page.getByRole('row').click() }\nThen('x', async ({ page }) => { await openIt(page); await expect(a).toHaveCount(0) })",
+      // A file and an answer are no page.
+      "Then('x', async ({}, text) => { await expect.poll(() => readNote('a.md')).not.toContain(text) })",
+      "Then('x', async ({ request }) => { expect(await (await request.get('/api/a')).json()).not.toHaveProperty('b') })",
       "Then('x', async ({ page }) => { await expectDashboard(page); await expect(a).toBeHidden() })",
       "Then('x', async ({ page }) => { await expect(h).toBeVisible(); await expect(a).toBeHidden() })",
       "Then('x', async ({ page }) => { await expect(a).toHaveCount(2) })",
@@ -414,8 +436,17 @@ export const patternExamples = {
       'for (const slug of slugs) { const rows = await tx.select().from(order).where(eq(order.slug, slug)); if (rows.length === 0) return slug }',
       'while (more) { const rows = await tx.select().from(order); if (rows.length > 9) log(rows) }',
       'for (let n = 1; ; n++) { await tx.insert(order).values({ n }); if (n > 9) break }',
+      // Written in the code, and yet as long as the data.
+      'const rows = [first]\nrows.push(...more)\nfor (const r of rows) { await tx.insert(order).values(r) }',
+      'for (const r of [first, ...more]) { await tx.insert(order).values(r) }',
+      'let list = [first]\nlist = more\nfor (const r of list) { await tx.insert(order).values(r) }',
+      'const list = [first]\nfill(list)\nfor (const r of list) { await tx.insert(order).values(r) }',
+      'for (const id of ids) { for (const t of [order, line]) { await tx.delete(t).where(eq(t.id, id)) } }',
     ],
     pass: [
+      // As many statements as the code names tables.
+      'const tables = [{ table: order, key: 1 }, { table: line, key: 2 }]\nfor (const { table, key } of tables) { await tx.execute(sql`update ${table} set a = ${key}`); await tx.execute(sql`delete from ${table}`) }',
+      'for (const table of [order, line] as const) { await tx.delete(table) }',
       'for (const r of rows) { set.delete(r.id); await send(r) }',
       'await tx.insert(order).values(rows)',
       'for (const id of [...ids].sort()) { await tx.execute(sql`select pg_advisory_xact_lock(${id})`) }',

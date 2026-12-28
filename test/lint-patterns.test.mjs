@@ -35,6 +35,17 @@ const HOMES = {
   'src/email/send-email.ts':
     "import nodemailer from 'nodemailer/lib/mailer'\nexport const sendMail = (mail) => nodemailer.send(mail)\n",
   'src/styles.css': ':root {}\n',
+  'features/steps/support/ui.ts': `import { expect, type Page } from '@playwright/test'
+export async function openRow(page: Page) {
+  await expect(async () => {
+    await page.getByRole('row').click()
+    await expect(page.getByTestId('inspector')).toBeVisible()
+  }).toPass()
+}
+export const goTo = async (page: Page) => {
+  await page.goto('/')
+}
+`,
   'src/db/index.ts':
     "import '@tanstack/react-start/server-only'\nexport const db = 1\n",
 }

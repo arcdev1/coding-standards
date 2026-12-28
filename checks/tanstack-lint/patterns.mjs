@@ -395,6 +395,7 @@ const PATTERNS = [
     ...STEPS,
     message:
       'First assert that the right page is on screen: an empty page also lacks this (§11.1).',
+    accept: accepts['absence-only'],
     selectors: () => {
       const negated =
         'CallExpression:matches([callee.object.property.name="not"],[callee.property.name="toBeHidden"],[callee.property.name="toHaveCount"][arguments.0.value=0])'

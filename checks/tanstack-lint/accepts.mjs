@@ -153,15 +153,20 @@ function isCountedInSql(node, context) {
 
 const MARKED = /^\s*import\s+['"]@tanstack\/react-start\/server-only['"]/m
 
-/** True for an import of a module that has the marker, so a build stops at that one. */
-function hasMarker(from, context) {
-  if (!/^([#@~]|\.{1,2})\//.test(from)) return false
+/** The file of the app that an import names, or undefined. */
+function fileOf(from, context) {
+  if (!/^([#@~]|\.{1,2})\//.test(from)) return undefined
   const path = from.startsWith('.')
     ? resolve(dirname(context.filename), from)
     : join(APP, from.replace(/^[#@~]\//, 'src/'))
-  const file = ['', '.ts', '.tsx', '/index.ts']
+  return ['', '.ts', '.tsx', '/index.ts']
     .map((ending) => path + ending)
     .find((name) => existsSync(name) && statSync(name).isFile())
+}
+
+/** True for an import of a module that has the marker, so a build stops at that one. */
+function hasMarker(from, context) {
+  const file = fileOf(from, context)
   return file !== undefined && MARKED.test(readFileSync(file, 'utf8'))
 }
 
@@ -191,6 +196,148 @@ function onlyParses(node, context) {
   )
 }
 
+// With `not`, these fail when the element is missing. I ran each on an empty page. With a
+// list they pass there, as an empty page has none of its texts.
+const NEEDS_ELEMENT =
+  /^(toHave(Attribute|Text|Class|CSS|Id|Values?|Role|JSProperty|AccessibleName|AccessibleDescription)|toContain(Text|Class)|toBe(Checked|Disabled|Enabled|Editable|Empty|Focused)|toMatchAriaSnapshot)$/
+const PRESENCE = /^(toBe(Visible|Attached|InViewport)|toHave(Count|URL|Title))$/
+// Playwright waits for the element before each of these.
+const ACTION =
+  /^(click|dblclick|tap|fill|check|uncheck|selectOption|hover|setInputFiles)$/
+
+/** What `expect(…)` asserts in a call, as { matcher, isNegated, isAbsence }, or null. */
+function assertionOf(call, context) {
+  if (call.type !== 'CallExpression') return null
+  const { property, object } = call.callee
+  const isNegated = object?.property?.name === 'not'
+  const start = isNegated ? object.object : object
+  const isExpect =
+    start?.type === 'CallExpression' &&
+    (start.callee.name === 'expect' || start.callee.object?.name === 'expect')
+  if (!isExpect) return null
+  const matcher = property.name
+  const [first] = call.arguments
+  const isList = first && valueOf(first, context)?.type === 'ArrayExpression'
+  const isAbsence = isNegated
+    ? !NEEDS_ELEMENT.test(matcher) || (isList && matcher !== 'toHaveValues')
+    : matcher === 'toBeHidden' ||
+      (matcher === 'toHaveCount' && first?.value === 0)
+  return { matcher, isNegated, isAbsence }
+}
+
+/** The body of the function that a call names, in this file or in one it imports. */
+function bodyOfCalled({ callee }, context) {
+  if (callee.type !== 'Identifier') return undefined
+  const [definition] = variableOf(callee, context)?.defs ?? []
+  if (definition?.type === 'FunctionName') return definition.node.body
+  if (definition?.type === 'Variable') return definition.node.init?.body
+  const file =
+    definition?.type === 'ImportBinding' &&
+    fileOf(definition.parent.source.value, context)
+  if (!file) return undefined
+  const { parser } = context.languageOptions
+  const { ast } = parser.parseForESLint(readFileSync(file, 'utf8'), {
+    filePath: file,
+    sourceType: 'module',
+    range: true,
+  })
+  const name = definition.node.imported?.name
+  for (const { declaration } of ast.body) {
+    if (declaration?.id?.name === name && name) return declaration.body
+    for (const { id, init } of declaration?.declarations ?? [])
+      if (id.name === name) return init?.body
+  }
+  return undefined
+}
+
+const MAY_NOT_RUN =
+  /^(If|Switch|Try|For|ForOf|ForIn|While|DoWhile)Statement$|^(Conditional|Logical)Expression$/
+
+/**
+ * True when `node` cannot pass on an empty page: it asserts something about an element that
+ * is there, or before `until` it waits for one, itself or in a function that it calls.
+ */
+function needsPage({ node, context, until, follow, isAwaited = false }) {
+  if (MAY_NOT_RUN.test(node.type)) return false
+  if (node.type === 'CallExpression') {
+    const found = assertionOf(node, context)
+    if (
+      found &&
+      !found.isAbsence &&
+      (NEEDS_ELEMENT.test(found.matcher) || PRESENCE.test(found.matcher))
+    )
+      return true
+    if (isAwaited && node.range[1] <= until) {
+      const { property, object } = node.callee
+      if (
+        ACTION.test(property?.name) &&
+        !/^(keyboard|mouse|touchscreen)$/.test(object.property?.name)
+      )
+        return true
+      const body = follow && bodyOfCalled(node, context)
+      if (
+        body &&
+        needsPage({ node: body, context, until: Infinity, follow: false })
+      )
+        return true
+    }
+  }
+  for (const key of context.sourceCode.visitorKeys[node.type] ?? [])
+    for (const child of [node[key]].flat()) {
+      if (!child) continue
+      // A function runs here only when `expect(…).toPass()` or a step gets it.
+      if (
+        isFunction(child) &&
+        !/^(expect|step)$/.test(node.callee && calleeName(node))
+      )
+        continue
+      if (
+        needsPage({
+          node: child,
+          context,
+          until,
+          follow,
+          isAwaited: node.type === 'AwaitExpression',
+        })
+      )
+        return true
+    }
+  return false
+}
+
+/** True when a step reads no page: a file, say, or the answer to a request. */
+function readsNoPage({ step, absences, context }) {
+  const [given] = step.params
+  const fixtures = given?.type === 'ObjectPattern' ? given.properties : []
+  return (
+    absences.every(
+      ({ matcher }) => !PRESENCE.test(matcher) && !NEEDS_ELEMENT.test(matcher),
+    ) &&
+    (given === undefined || given.type === 'ObjectPattern') &&
+    // Any other fixture can stand for a page.
+    fixtures.every(({ key }) => key?.name === 'request') &&
+    ![...within(step.body, context)].some(
+      ({ type, name }) =>
+        type === 'ThisExpression' ||
+        (type === 'Identifier' && /page|locator|^getBy[A-Z]/i.test(name)),
+    )
+  )
+}
+
+/** True when a step that asserts an absence cannot pass on an empty page, or reads none. */
+function failsWithoutPage(node, context) {
+  const step = node.arguments.find(isFunction)
+  if (!step) return false
+  const absences = [...within(step.body, context)]
+    .map((call) => ({ ...assertionOf(call, context), call }))
+    .filter(({ isAbsence }) => isAbsence)
+  const until = Math.min(...absences.map(({ call }) => call.range[0]))
+  return (
+    needsPage({ node: step.body, context, until, follow: true }) ||
+    readsNoPage({ step, absences, context })
+  )
+}
+
 const isTypeOnly = ({ specifiers }) =>
   specifiers?.length > 0 && specifiers.every((s) => s.exportKind === 'type')
 
@@ -206,6 +353,7 @@ function isOrderedLater(node) {
 }
 
 export const accepts = {
+  'absence-only': failsWithoutPage,
   'limit-without-order': isOrderedLater,
   're-export': isTypeOnly,
   'secret-marker': isMarkedBelow,
@@ -330,12 +478,46 @@ function endsLoop({ query, loop, context }) {
   )
 }
 
+/**
+ * True for a loop over a list whose length the code gives: `for (const t of [a, b])`, also
+ * through a `const` that nothing adds to.
+ */
+function isOverFixedList(loop, context) {
+  if (loop.type !== 'ForOfStatement') return false
+  const list = valueOf(loop.right, context)
+  if (
+    list?.type !== 'ArrayExpression' ||
+    list.elements.some((element) => element?.type === 'SpreadElement')
+  )
+    return false
+  const named = bare(loop.right)
+  if (named.type !== 'Identifier') return true
+  return variableOf(named, context).references.every(
+    ({ identifier, init }) =>
+      init ||
+      (identifier.parent.type === 'ForOfStatement' &&
+        identifier.parent.right === identifier) ||
+      /^(length|map|forEach|entries|values)$/.test(
+        identifier.parent.type === 'MemberExpression' &&
+          !identifier.parent.computed &&
+          identifier.parent.property.name,
+      ),
+  )
+}
+
+/** The nearest loop around a node that runs once for each row, or undefined. */
+function loopOverRows(node, context) {
+  let loop = loopAround(node)
+  while (loop && isOverFixedList(loop, context)) loop = loopAround(loop)
+  return loop
+}
+
 /** A query for each turn of a loop, but not a lock in order and not a search. */
 export function queriesInLoops({ context, report }) {
   return {
     CallExpression(node) {
       if (!isQuery(node)) return
-      const loop = loopAround(node)
+      const loop = loopOverRows(node, context)
       if (!loop) return
       if (
         loop.type === 'ForOfStatement' &&

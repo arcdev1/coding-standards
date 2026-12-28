@@ -416,7 +416,7 @@ give the layer names.
   list the homes. As soon as one slice owns such a module, move it out of the shared
   home.
 
-**Slices depend downward, toward shared modules, and never on each other in a loop.** [check: import-loop, indirect-loop, computed-import; waiting] A
+**Slices depend downward, toward shared modules, and never on each other in a loop.** [check: import-loop, indirect-loop, slice-loop, computed-import] A
 loop is a chain of imports that leads back to the slice it started from, directly or
 through other slices. Every import counts, including one that brings in only a type, one
 that runs late, and one that re-exports a name. Why: slices in a loop can only be
@@ -428,7 +428,7 @@ understood, tested, and moved together, and each new import makes the group larg
   - A slice's logic imports no component, hook or route.
 - **To remove a loop, move what both slices need into a module below them.** [judgment: design] Where that
   does not fit, pass it in as an argument.
-- **A module that wires slices together may import the slices it wires.** [check: shared-home-import, import-loop; waiting] This is the
+- **A module that wires slices together may import the slices it wires.** [check: shared-home-import, import-loop, slice-loop] This is the
   composition root, here the auth singleton. The slices it wires never import it back.
   The project's settings name each one.
 - **A slice enters another slice through its service, never through its data access.** [check: slice-repo-import, renamed-service-repo-import; judgment: design]

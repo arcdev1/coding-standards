@@ -341,7 +341,8 @@ function makeReader({ ts, names, kinds, parse, files, fileOf, homes }) {
       found.some((f) => f.level === l),
     )
     const why = [...new Set(found.map((f) => f.why).filter(Boolean))]
-    return { level, why: why.join('; ') || undefined }
+    const guards = [...new Set(found.flatMap((f) => f.guards ?? []))]
+    return { level, guards, why: why.join('; ') || undefined }
   }
 
   /** A permission request that asks for nothing: `{}` or `{ order: [] }`. */
@@ -380,7 +381,7 @@ function makeReader({ ts, names, kinds, parse, files, fileOf, homes }) {
       return { why: `${name} is a middleware, and is called here` }
     if (level === 'guard' && called && takes > 0 && asksNothing(node))
       return { why: `${name} is called with no permission` }
-    return { level }
+    return { level, guards: [name] }
   }
 
   const readMiddleware = (written, from) => {
@@ -530,7 +531,11 @@ function makeReader({ ts, names, kinds, parse, files, fileOf, homes }) {
           serverFn: true,
           takes: [...(from?.takes ?? []), ...validatorsOf(calls, source)],
           handler: handler && resolve(handler.args[0], source),
-          ...best(from ? [...guards, { level: from.level }] : guards),
+          ...best(
+            from
+              ? [...guards, { level: from.level, guards: from.guards }]
+              : guards,
+          ),
         }),
       )
     }
@@ -702,7 +707,7 @@ function makeReader({ ts, names, kinds, parse, files, fileOf, homes }) {
       if (!called && isAlwaysTrue(name))
         return { why: `!${name} is never true, so it closes nothing` }
       const why = isAnother(written, source, name)
-      return why ? { why } : { level: 'testGuards' }
+      return why ? { why } : { level: 'testGuards', guards: [name] }
     }
     return closes(first.expression)
   }
@@ -811,7 +816,7 @@ function makeReader({ ts, names, kinds, parse, files, fileOf, homes }) {
       }
     }
     // A near miss on a parent is that route's own to report.
-    return guards.map(({ level }) => ({ level }))
+    return guards.map(({ level, guards: names }) => ({ level, guards: names }))
   }
 
   /** A route's address, or else what the name of its file says. */
@@ -853,7 +858,7 @@ function makeReader({ ts, names, kinds, parse, files, fileOf, homes }) {
     if (!handlers && isPlain(block.node)) return []
     const methods = handlers && handlersObject(valueOf(handlers, block.source))
     if (!methods || !isPlain(methods.node)) {
-      const { level, why } = best(shared)
+      const { level, guards, why } = best(shared)
       return [
         edge({
           node: options,
@@ -862,6 +867,7 @@ function makeReader({ ts, names, kinds, parse, files, fileOf, homes }) {
           forTests,
           address,
           level,
+          guards,
           why: why ?? 'its handlers cannot all be followed',
         }),
       ]

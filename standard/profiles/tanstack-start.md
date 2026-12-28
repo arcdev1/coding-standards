@@ -312,7 +312,7 @@ check('order_refunded_at_ck', sql`${t.refundedAt} IS NULL OR ${t.status} = 'refu
   `context?.tx ?? db`, for reads and single writes. Use `inTransaction(context, work)` for
   writers.
 - **Look up by id with `findMany`, not `findFirst`.** [check: repo-find-first]
-- **Give `sql.raw()` only text written in the code.** [check: sql-raw] Pass a value as a parameter, and a
+- **Give `sql.raw()` only text written in the code.** [check: sql-raw; waiting] Pass a value as a parameter, and a
   name through `sql.identifier()`.
 - **Recognize a duplicate value by PostgreSQL's code `23505`.** [waiting] Drizzle wraps the driver's error, so
   read the code and the `constraint` name from the error's `cause`.

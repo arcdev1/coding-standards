@@ -22,7 +22,7 @@ Every rule of the standard says what holds it, in a label: a check, a judgment w
 runner copies the labels unchanged, and some of them then name checks that the app does not have. The
 new runner's `--check` fails on those. No code of the app's own has to change.
 
-**What the labels show.** 549 labels say `waiting`: a tool could decide the rule, or a part of it, and
+**What the labels show.** 550 labels say `waiting`: a tool could decide the rule, or a part of it, and
 no check does so yet. 159 of them are in the core. 241 are in the four profiles other than
 `tanstack-start`, whose linters `standards:check` does not look at. A reviewer reads the diff against
 those rules by hand, as before.

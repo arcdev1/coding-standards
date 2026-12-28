@@ -99,7 +99,7 @@ passes scenarios against old code.
 **The sync copies five checks into `standards/`, beside this file.** [check: standards:check] `standards:check` runs them, and
 `node scripts/standards-sync.mjs --init` prints what is still to do.
 
-- **`import-loops`** reads every import, and refuses a loop between files and an import up the layers
+- **`import-loops`** reads every import, and refuses a loop between files
   ([§4](#4-project-structure)). [check: standards:check] A workspace lists its package folders in `.standards.json`. Every app
   runs this check. An app records its old loops in the baseline and never switches the check off.
 - **`ci-workflows`** reads the GitHub and Gitea workflow files

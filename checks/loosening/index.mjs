@@ -3,23 +3,34 @@
 // asks for the owner's yes.
 import { APPROVAL_FILE, compare } from './compare.mjs'
 import {
+  ask,
   changesBetween,
-  git,
+  commitOf,
   treeOf,
   tryGit,
   withWorkingTree,
 } from './tree.mjs'
 
-export async function run({ app, parseProfile, print = console.log }) {
-  const root = tryGit(app, ['rev-parse', '--show-toplevel'])
-  if (root === null)
+function rootOf(app) {
+  try {
+    return ask(app, ['rev-parse', '--show-toplevel'])
+  } catch (cause) {
     throw new Error(
       `git gives no answer in ${app}, so nobody can say what this change loosens`,
+      { cause },
     )
+  }
+}
+
+export async function run({ app, parseProfile, print = console.log }) {
+  const root = rootOf(app)
   const head = tryGit(root, ['symbolic-ref', '-q', 'refs/remotes/origin/HEAD'])
   const trunk = head?.replace('refs/remotes/', '') ?? 'origin/main'
-  const base = tryGit(root, ['merge-base', trunk, 'HEAD'])
-  if (!base) {
+  // Only a branch that is not here, or shares no commit with this one, is nothing to compare
+  // with. A git that fails here stops the check.
+  const base =
+    commitOf(root, trunk) && tryGit(root, ['merge-base', trunk, 'HEAD'])
+  if (base === null) {
     print(
       `loosening: compared nothing, because ${trunk} or its history is not here. Fetch it (in CI: fetch-depth: 0) to see what this change loosens.`,
     )
@@ -36,7 +47,7 @@ export async function run({ app, parseProfile, print = console.log }) {
     if (blocked.length > 0) {
       const hasJob = treeOf({
         dir: root,
-        commit: git(root, ['rev-parse', trunk]).trim(),
+        commit: ask(root, ['rev-parse', trunk]),
       }).files.some((file) => APPROVAL_FILE.test(file))
       print(
         `loosening: compared with ${trunk}, this change loosens the coding standard's guards. Only the owner approves that.`,

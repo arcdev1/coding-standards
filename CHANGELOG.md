@@ -13,6 +13,26 @@ app records what it already has with `--baseline`, so none of its existing code 
 code is held to the check. `standards:check` still fails between the sync and that first
 `--baseline`, so both go in one pull request.
 
+## 6.6.1 — 2026-12-28
+
+`loosening` no longer says nothing when it could not look. An empty list means that there is nothing to
+approve, and `standards:check` could print one in two cases where that was not true.
+
+**What an app does:** sync. No rule changes, and no code of the app has to change.
+
+**The approval job let nothing through.** It compares commits, not the files on disk, and it already
+failed when git failed.
+
+Fixed:
+
+- **An edit made in the same second as the last commit, and of the same length,** such as `400` to `450`,
+  was missing from the list. Git compares the content of a file only when its index is no younger than the
+  file, and the check read a copy of the index with a new time. The copy now keeps the time.
+- **A git that fails, is killed or prints nothing** counted as "no". The check then passed with "compared
+  nothing", or compared with `origin/main` where the default branch has another name. It now stops with
+  an error. Only a main branch that is not here, or that shares no commit with this one, still gives
+  "compared nothing".
+
 ## 6.4.0 — 2026-12-28
 
 The approval check accepts the labels that the sync writes for an app. A change to what a profile covers

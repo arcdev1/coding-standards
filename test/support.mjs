@@ -2,6 +2,7 @@
 // this repo, so the tests read the files where an app has them.
 import { execFileSync, spawnSync } from 'node:child_process'
 import {
+  chmodSync,
   cpSync,
   mkdirSync,
   mkdtempSync,
@@ -54,6 +55,28 @@ export function write(dir, files) {
       typeof text === 'string' ? text : JSON.stringify(text, null, 2) + '\n',
     )
   }
+}
+
+/** What a git does that gives no answer, in the words of the shell. */
+export const FAULTS = {
+  fails: 'echo "fatal: out of memory" >&2; exit 128',
+  'is killed': 'kill -9 $$',
+  'prints nothing': 'exit 0',
+}
+
+/** A folder for PATH with a git that does `act` for each command with `word` in it. */
+export function brokenGit({ word, act }) {
+  const bin = tempDir('bin')
+  const real = execFileSync('sh', ['-c', 'command -v git'], {
+    encoding: 'utf8',
+  }).trim()
+  const file = join(bin, 'git')
+  writeFileSync(
+    file,
+    `#!/bin/sh\ncase " $* " in *" ${word} "*) ${act};; esac\nexec "${real}" "$@"\n`,
+  )
+  chmodSync(file, 0o755)
+  return bin
 }
 
 // Each commit is a minute after the last: git records whole seconds, and the runner

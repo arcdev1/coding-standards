@@ -1,7 +1,14 @@
 // Reads a commit as data: its files, and what changed between two of them. Nothing it
 // reads is ever run.
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs'
+import {
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  utimesSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -19,14 +26,29 @@ export function git(dir, args, env = {}) {
   })
 }
 
-/** What git prints, or null when it refuses. */
+/** The one line that git answers with. No line is no answer, and that is thrown. */
+export function ask(dir, args, env) {
+  const line = git(dir, args, env).trim()
+  if (line === '') throw new Error(`git ${args.join(' ')} printed nothing`)
+  return line
+}
+
+/**
+ * The line that git answers with, or null when its answer is no, which it gives as exit
+ * status 1. A git that fails or is killed has given no answer, and that is thrown.
+ */
 export function tryGit(dir, args) {
   try {
-    return git(dir, args).trim()
-  } catch {
-    return null
+    return ask(dir, args)
+  } catch (err) {
+    if (err.status === 1) return null
+    throw err
   }
 }
+
+/** The commit that `name` stands for, or null when it is not here. */
+export const commitOf = (dir, name) =>
+  tryGit(dir, ['rev-parse', '-q', '--verify', `${name}^{commit}`])
 
 /** The files of `commit` in the repository at `dir`: { files, read }. */
 export function treeOf({ dir, commit, env }) {
@@ -72,6 +94,18 @@ export function changesBetween({ dir, before, after, env }) {
 }
 
 /**
+ * Git takes a file as unchanged when its size and time are those in the index, unless the
+ * index is no younger than the file: then it compares the content. A copy with a time of its
+ * own would be younger, and hide an edit of the same length made in the same second. So the
+ * copy keeps the time, read before the content and without the part of the second.
+ */
+function copyIndex(from, to) {
+  const second = Math.floor(statSync(from).mtimeMs / 1000)
+  copyFileSync(from, to)
+  utimesSync(to, second, second)
+}
+
+/**
  * The files on disk as a tree, those not committed included. Its objects go to a folder of
  * their own, so the repository and its index stay as they were. `use` gets the tree and the
  * environment that git needs to read it.
@@ -80,16 +114,16 @@ export async function withWorkingTree(dir, use) {
   const temp = mkdtempSync(join(tmpdir(), 'standards-loosening-'))
   try {
     const path = (name) =>
-      resolve(dir, git(dir, ['rev-parse', '--git-path', name]).trim())
+      resolve(dir, ask(dir, ['rev-parse', '--git-path', name]))
     const index = join(temp, 'index')
-    if (existsSync(path('index'))) copyFileSync(path('index'), index)
+    if (existsSync(path('index'))) copyIndex(path('index'), index)
     const env = {
       GIT_INDEX_FILE: index,
       GIT_OBJECT_DIRECTORY: temp,
       GIT_ALTERNATE_OBJECT_DIRECTORIES: path('objects'),
     }
     git(dir, ['add', '-A', ':/'], env)
-    return await use({ commit: git(dir, ['write-tree'], env).trim(), env })
+    return await use({ commit: ask(dir, ['write-tree'], env), env })
   } finally {
     rmSync(temp, { recursive: true, force: true })
   }

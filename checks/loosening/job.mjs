@@ -9,7 +9,7 @@ import { parseProfile } from '../../scripts/standards-sync.mjs'
 import { appFolders, compare } from './compare.mjs'
 import { withStandard } from './release.mjs'
 import { plain } from './text.mjs'
-import { changesBetween, git, treeOf, tryGit } from './tree.mjs'
+import { ask, changesBetween, commitOf, git, treeOf } from './tree.mjs'
 
 export const LABEL = 'loosening-approved'
 
@@ -194,13 +194,12 @@ async function main() {
 
   const dir = process.cwd()
   const trunk = `origin/${pull.base.repo.default_branch}`
-  const has = (commit) =>
-    tryGit(dir, ['cat-file', '-e', `${commit}^{commit}`]) !== null
   git(dir, ['fetch', '-q', 'origin', `refs/pull/${number}/head`])
   await withStandard(async (standard) => {
     const listOf = async (commit) => {
-      if (!has(commit)) git(dir, ['fetch', '-q', 'origin', commit])
-      const base = git(dir, ['merge-base', trunk, commit]).trim()
+      if (commitOf(dir, commit) === null)
+        git(dir, ['fetch', '-q', 'origin', commit])
+      const base = ask(dir, ['merge-base', trunk, commit])
       return compare({
         before: treeOf({ dir, commit: base }),
         after: treeOf({ dir, commit }),

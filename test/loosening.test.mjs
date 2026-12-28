@@ -22,8 +22,10 @@ import { readRelease } from '../checks/loosening/release.mjs'
 import { changesBetween, treeOf } from '../checks/loosening/tree.mjs'
 import { parseProfile } from '../scripts/standards-sync.mjs'
 import {
+  brokenGit,
   commitAll,
   describe,
+  FAULTS,
   HEADER_EDITS,
   makeSource,
   profileChecks,
@@ -2613,7 +2615,14 @@ describe('the approval', () => {
 
 describe('the job from end to end', () => {
   // A host with one pull request. The job gets its files by git and the rest by its API.
-  const host = async ({ before = {}, after, author = 7, reviews = [] }) => {
+  // `path` is a folder with programs that the job finds first.
+  const host = async ({
+    before = {},
+    after,
+    author = 7,
+    reviews = [],
+    path,
+  }) => {
     const origin = repository({ before, after })
     const head = git(origin, 'rev-parse', 'change')
     git(origin, 'update-ref', 'refs/pull/5/head', head)
@@ -2661,6 +2670,7 @@ describe('the job from end to end', () => {
         cwd: clone,
         env: {
           ...process.env,
+          PATH: [path, process.env.PATH].filter(Boolean).join(':'),
           GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`,
           GITHUB_EVENT_PATH: event,
           GITHUB_REPOSITORY: 'o/r',
@@ -2722,6 +2732,18 @@ describe('the job from end to end', () => {
       /1 \[[0-9a-f]{12}\] local profile docs\/own\.md: for the whole app, it now lists the checks ci-workflows\n/,
     )
   })
+  for (const [how, act] of Object.entries(FAULTS))
+    test(`a git that ${how} turns it red, whatever the owner approved`, async () => {
+      for (const word of ['rev-parse', 'merge-base']) {
+        const { code, out } = await host({
+          after,
+          reviews: [approve(7, 10), approve(100, 11)],
+          path: brokenGit({ word, act }),
+        })
+        assert.equal(code, 1, `${word}: ${out}`)
+        assert.match(out, /could not judge this: .*git/, word)
+      }
+    })
   test("it is green after the owner's review, also on the second page", async () => {
     const { code, out } = await host({
       after,

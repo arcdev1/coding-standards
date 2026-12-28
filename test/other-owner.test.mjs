@@ -233,6 +233,12 @@ test('a server function that takes the id of a record needs a test', () => {
         'z.union([z.object({ note: z.string() }), z.object({ id: z.string() })])',
       ),
       fn('z.object({ id: z.string(), note: z.string() }).pick({ id: true })'),
+      fn(
+        'z.object({ lines: z.array(z.object({ productId: z.string() })), note: z.string() }).pick({ lines: true })',
+      ),
+      fn(
+        'z.object({ lines: z.array(z.object({ productId: z.string() })), note: z.string() }).omit({ note: true })',
+      ),
       fn('z.object({ ...{ id: z.string() } })'),
       fn('z.string()'),
       fn('z.uuid()'),
@@ -299,6 +305,9 @@ test('a server function that takes no id needs none', () => {
       fn('z.object({ idempotencyKey: z.uuid(), note: z.string() })'),
       fn('z.object({ id: z.string(), note: z.string() }).omit({ id: true })'),
       fn('z.object({ id: z.string(), note: z.string() }).pick({ note: true })'),
+      fn(
+        'z.object({ lines: z.array(z.object({ productId: z.string() })), note: z.string() }).omit({ lines: true })',
+      ),
       fn(`z.enum(['paid', 'open'])`),
       fn('z.object({})'),
       fn('(data: { note: string }) => data'),
@@ -356,9 +365,10 @@ test('one that takes an account or a person needs a test of its own', () => {
   assert.deepEqual(found(company, {}, { accounts: ['companyId'] }), account)
 })
 
+const route = (path, handler) =>
+  `export const Route = createFileRoute('${path}')({ server: { handlers: { GET: ${handler} } } })\n`
+
 test('a route handler needs one for its address and for what it reads', () => {
-  const route = (path, handler) =>
-    `export const Route = createFileRoute('${path}')({ server: { handlers: { GET: ${handler} } } })\n`
   const get = 'src/a.ts#GET'
   const answer = '() => Response.json(1)'
   each(
@@ -409,6 +419,191 @@ test('a route handler needs one for its address and for what it reads', () => {
     `${RECORD} ${get}`,
     `${ACCOUNT} ${get}`,
   ])
+})
+
+test('a route that parses what it reads is judged by the keys of its schema', () => {
+  const more = {
+    'src/lib/json.ts': `import { z } from 'zod'\nexport const jsonBody = z.string().transform((text) => JSON.parse(text))\n`,
+  }
+  const reads = (schema, body) =>
+    `import { jsonBody } from './lib/json'\nconst requestSchema = ${schema}\n${route('/api/reports', body)}`
+  const bodies = [
+    `async ({ request }) => { const { force } = jsonBody.pipe(requestSchema).parse((await request.text()) || '{}'); return save(force) }`,
+    'async ({ request }) => save(requestSchema.parse(await request.json()))',
+    'async (ctx) => save(await requestSchema.parseAsync(await ctx.request.json()), ctx.request.headers)',
+    'async ({ request }) => { const text = await request.text(); return save(requestSchema.safeParse(JSON.parse(text))) }',
+  ]
+  const at = [`${RECORD} src/a.ts#GET`]
+  each(
+    bodies.map((body) => reads('z.object({ force: z.boolean() })', body)),
+    [],
+    more,
+  )
+  each(
+    [
+      ...bodies.map((body) => reads('z.object({ jobId: z.string() })', body)),
+      ...[
+        // Part of what it reads goes past the schema.
+        'async ({ request }) => { const body = await request.json(); save(body); return requestSchema.parse(body) }',
+        'async ({ request }) => save(requestSchema.parse(await request.json()), request.url)',
+        'async ({ request }) => save(await request.json())',
+        'async ({ request }) => save(jsonBody.parse(await request.text()))',
+      ].map((body) => reads('z.object({ force: z.boolean() })', body)),
+    ],
+    at,
+    more,
+  )
+})
+
+test('the auth library may come from a function that makes it once', () => {
+  const auth = (code) => ({
+    'src/lib/auth.ts': `import { betterAuth } from 'better-auth'\n${code}\n`,
+  })
+  const handler = `import { getAuth } from './lib/auth'\n${route('/api/auth/$', '({ request }) => (await getAuth()).handler(await plain(request))').replace('({ request })', 'async ({ request })')}`
+  for (const code of [
+    `let made\nexport const getAuth = () => (made ??= make())\nasync function make() { const url = await read(); return betterAuth({ url }) }`,
+    `let made\nexport function getAuth() { if (made) return made\nmade = betterAuth({})\nreturn made }`,
+    `const auth = betterAuth({})\nexport const getAuth = async () => auth`,
+  ])
+    assert.deepEqual(found(handler, auth(code)), [], code)
+  for (const code of [
+    'export const getAuth = () => ({ handler: save })',
+    `let made = { handler: save }\nexport const getAuth = () => (made ??= betterAuth({}))`,
+  ])
+    assert.deepEqual(
+      found(handler, auth(code)),
+      [`${RECORD} src/a.ts#GET`],
+      code,
+    )
+})
+
+test('a route is judged by the keys that it asks for by name, or by the type of its body', () => {
+  const reads = (body) =>
+    `interface Range { from?: string; to?: string }\ninterface Move { roomId: string }\n${route('/api/reports', `async ({ request }) => { ${body} }`)}`
+  each(
+    [
+      `const file = (await request.formData()).get('file') as File | null; return save(file)`,
+      `const form = await request.formData(); if (!form.has('file')) return refuse(); return save(form.get('file'), form.get('note'))`,
+      'const body = (await request.json()) as { from?: string; to?: string }; return save(body)',
+      'const body: Range = await request.json(); return save(body)',
+      'let body: Range\ntry { body = await request.json() } catch { return refuse() }\nreturn save(body)',
+      'const { from, to } = await request.json(); return save(from, to)',
+      'const body = await request.json().catch(() => null); if (body === null) return refuse(); return save(body.from)',
+      `const url = new URL(request.url); return save(url.searchParams.get('page'), url.pathname)`,
+      `const { searchParams } = new URL(request.url); return save(searchParams.get('page'))`,
+    ].map(reads),
+    [],
+  )
+  each(
+    [
+      // An id under its name.
+      `return save((await request.formData()).get('orderId'))`,
+      'const body = (await request.json()) as Move; return save(body)',
+      'const { roomId } = await request.json(); return save(roomId)',
+      'const body = await request.json(); return save(body.order.id)',
+      'const body = await request.json(); return save(body.order.line.id)',
+      `return save(new URL(request.url).searchParams.get('roomId'))`,
+      // The whole of it, or a key that is not written out.
+      'return save(await request.json())',
+      'const body = await request.json(); if (!body) return refuse(); return save(body)',
+      'const { from, ...rest } = await request.json(); return save(from, rest)',
+      'return save((await request.formData()).get(name))',
+      'const url = new URL(request.url); return save(url.search)',
+      'const url = new URL(request.url); return save(url)',
+      'const body = (await request.json()) as unknown; return save(body)',
+      'let body\ntry { body = await request.json() } catch { return refuse() }\nreturn save(body)',
+    ].map(reads),
+    [`${RECORD} src/a.ts#GET`],
+  )
+})
+
+test('an id inside a value that a route takes by name is found, however it gets there', () => {
+  const reads = (body) =>
+    route('/api/reports', `async ({ request }) => { ${body} }`)
+  const parsed = (rest) => reads(`const body = await request.json(); ${rest}`)
+  each(
+    [
+      reads('const { order } = await request.json(); return save(order.id)'),
+      parsed('const order = body.order; return save(order.id)'),
+      parsed('return save(body.items.map((i) => i.orderId))'),
+      reads(
+        'const { items } = await request.json(); for (const { orderId } of items) await save(orderId)',
+      ),
+      reads(
+        'const { data: { orderId } } = await request.json(); return save(orderId)',
+      ),
+      parsed('return save({ ...body.order })'),
+      parsed('return save(body.orders[0].id)'),
+      // The same behind another step.
+      parsed('const { order } = body; const { id } = order; return save(id)'),
+      parsed('for (const item of body.items) await save(item.orderId)'),
+      parsed('return save(body.items.filter(Boolean).map(({ id }) => id))'),
+      parsed('return save((body.order ?? {}).id)'),
+      parsed(
+        'const order = (body.order) as { id: string }; return save(order)',
+      ),
+      parsed('let order; order = body.order; return save(order.id)'),
+      reads(
+        `const form = await request.formData(); return save(JSON.parse(form.get('payload')).orderId)`,
+      ),
+      reads(
+        'const body = (await request.json()) as { order: any }; return save(body.order.id)',
+      ),
+      parsed('return save(z.uuid().parse(body.order))'),
+      // What it cannot follow.
+      parsed('return save(body.items.map(toOrder))'),
+      parsed('return save(body.order[key])'),
+      parsed('const { from, ...rest } = body.range; return save(from)'),
+      parsed('return save(Object.values(body.order))'),
+      parsed('return save(...body.items)'),
+    ],
+    [`${RECORD} src/a.ts#GET`],
+  )
+  each(
+    [
+      reads('const { range } = await request.json(); return save(range.from)'),
+      reads(
+        'const { range: { from, to } } = await request.json(); return save(from, to)',
+      ),
+      parsed('return save(body.names.map((name) => name.trim()))'),
+      parsed('for (const { from } of body.ranges) await save(from)'),
+      parsed('return save(body.lines[0].note, body.lines.length)'),
+      parsed(
+        `if (body.note === '') return refuse(); return save(body.note ?? null)`,
+      ),
+      reads(
+        `const file = (await request.formData()).get('file'); if (!(file instanceof File) || file.size > 9) return refuse(); return save(await file.arrayBuffer(), file.name)`,
+      ),
+    ],
+    [],
+  )
+})
+
+test('a handler may read the headers before it hands the request to the auth library', () => {
+  const more = {
+    'src/lib/auth.ts': `import { betterAuth } from 'better-auth'\nexport const auth = betterAuth({})\n`,
+  }
+  const handle = (parameter, lines, request = 'request') =>
+    `import { auth } from './lib/auth'\nasync function handle(${parameter}) { ${lines}; return auth.handler(${request}) }\n${route('/api/auth/$', 'handle')}`
+  each(
+    [
+      handle('{ request }: { request: Request }', 'note(request.headers)'),
+      handle('ctx', 'note(ctx.request.headers, ctx.context)', 'ctx.request'),
+      handle('{ request }', `if (request.method === 'PUT') return refuse()`),
+    ],
+    [],
+    more,
+  )
+  each(
+    [
+      handle('{ request }', 'note(request.url)'),
+      handle('{ request }', 'await save(await request.clone().json())'),
+      handle('{ request, params }', 'await save(params)'),
+      handle('ctx', 'await save(ctx.params.id)', 'ctx.request'),
+    ],
+    [`${RECORD} src/a.ts#GET`],
+    more,
+  )
 })
 
 const HELPER = '../../standards/other-owner/refusal.mjs'
@@ -595,4 +790,117 @@ export const Route = createFileRoute('/api/auth/$')({ server: { handlers: { POST
     ),
     [`${RECORD} src/routes/api/auth/$.ts#POST`],
   )
+})
+
+// Until 6.7.0, `other-record` stood for whatever a route read from its request.
+const accountRoute = (body, path = '/api/reports') =>
+  route(path, `async ({ request, params }) => { ${body} }`)
+const takesAccount = accountRoute(
+  'const { organizationId } = await request.json(); return save(organizationId)',
+)
+const routeAt = 'src/a.ts#GET'
+const baselined = (rules, key = 'seeded') => ({
+  'standards-baseline.json':
+    key === 'seeded'
+      ? {
+          seeded: Object.fromEntries(
+            rules.map((rule) => [rule, { [routeAt]: 1 }]),
+          ),
+        }
+      : { exempt: rules.map((rule) => ({ rule, at: routeAt })) },
+})
+
+test('an account that a route reads keeps the rule that the baseline has for it', () => {
+  for (const key of ['seeded', 'exempt']) {
+    const { findings, explain } = judge({
+      'src/a.ts': IMPORTS + takesAccount,
+      ...baselined([RECORD], key),
+    })
+    assert.deepEqual(listed({ findings }), [`${RECORD} ${routeAt}`], key)
+    assert.match(explain(findings)[0], /`organizationId`.*sends: 'account'/)
+  }
+  // Two ids at one place are one entry of the baseline.
+  assert.deepEqual(
+    found(
+      accountRoute(
+        'const { orgId, orderId } = await request.json(); return save(orgId, orderId)',
+      ),
+      baselined([RECORD]),
+    ),
+    [`${RECORD} ${routeAt}`],
+  )
+})
+
+test('an account that the baseline does not hold is found under its own rule', () => {
+  const own = [`${ACCOUNT} ${routeAt}`]
+  assert.deepEqual(found(takesAccount), own)
+  assert.deepEqual(found(takesAccount, baselined([ACCOUNT])), own)
+  // The entry of another place.
+  assert.deepEqual(
+    found(takesAccount, {
+      'standards-baseline.json': {
+        seeded: { [RECORD]: { 'src/b.ts#GET': 1 } },
+      },
+    }),
+    own,
+  )
+  // An address and a schema of a server function were read before.
+  assert.deepEqual(
+    found(route('/api/$orgId/reports', '() => 1'), baselined([RECORD])),
+    own,
+  )
+  assert.deepEqual(
+    found(fn('z.object({ id: z.string(), userId: z.string() })'), {
+      'standards-baseline.json': {
+        seeded: { [RECORD]: { 'src/a.ts#saveFn': 1 } },
+      },
+    }),
+    [...record, ...account],
+  )
+})
+
+test('a proof from before counts for an account that a route reads, and for no other', () => {
+  const proof = { 'src/a.test.ts': inTest(routeAt).replaceAll('../..', '..') }
+  assert.deepEqual(found(takesAccount, proof), [])
+  assert.deepEqual(found(route('/api/$orgId/reports', '() => 1'), proof), [
+    `${ACCOUNT} ${routeAt}`,
+  ])
+  // The proof is of the record, and says nothing of the account beside it.
+  assert.deepEqual(
+    found(
+      accountRoute(
+        'const { orgId, orderId } = await request.json(); return save(orgId, orderId)',
+      ),
+      proof,
+    ),
+    [`${ACCOUNT} ${routeAt}`],
+  )
+})
+
+test('a sync leaves the entry that an older version wrote in the baseline', () => {
+  const app = makeSyncedApp({
+    files: {
+      '.standards.json': { checks: only({ 'other-owner': {} }) },
+      ...Object.fromEntries(
+        ['zod', '@tanstack/react-start', '@tanstack/react-router'].map(
+          (name) => [`node_modules/${name}/index.js`, ''],
+        ),
+      ),
+      'src/a.ts': IMPORTS + accountRoute('return save(await request.json())'),
+    },
+  })
+  const ok = (args) => {
+    const { code, out } = runner(app, args)
+    assert.equal(code, 0, out)
+  }
+  ok(['--source', makeSource()])
+  ok(['--baseline'])
+  // The older version said the same of this route.
+  write(app, { 'src/a.ts': IMPORTS + takesAccount })
+  ok(['--check'])
+  ok(['--baseline'])
+  const { seeded } = readJson(app, 'standards-baseline.json')
+  assert.deepEqual(seeded[RECORD], { [routeAt]: 1 })
+  assert.equal(seeded[ACCOUNT], undefined)
+  ok(['--check'])
 })

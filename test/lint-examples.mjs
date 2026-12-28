@@ -965,11 +965,34 @@ export const examples = {
         'src/promise/v4.ts',
         "import { save } from './save'\nexport function f() {\n  save()\n}\n",
       ],
+      // `done` cannot fail: only the tidying-up is not awaited.
+      [
+        'src/promise/v6.ts',
+        "import { save } from './save'\nexport async function f(busy: Set<number>) {\n  const done = save().then(() => true, () => false)\n  void done.finally(() => busy.delete(1))\n  return await done\n}\n",
+      ],
+      [
+        'src/promise/v9.ts',
+        "import { save } from './save'\nexport async function f(busy: Set<number>, show: () => void) {\n  const done = save().catch(show).finally(() => busy.delete(1))\n  void done\n  void save().then(() => true, () => false).finally(() => busy.delete(1))\n}\n",
+      ],
     ],
     fail: [
       [
         'src/promise/v5.ts',
         "import { save } from './save'\nexport function f() {\n  void save()\n}\n",
+      ],
+      [
+        'src/promise/v7.ts',
+        "import { save } from './save'\nexport async function f(busy: Set<number>) {\n  const done = save().then(() => true)\n  void done.finally(() => busy.delete(1))\n  return await done\n}\n",
+      ],
+      // The tidying-up can fail.
+      [
+        'src/promise/v8.ts',
+        "import { save } from './save'\nexport async function f() {\n  const done = save().catch(() => false)\n  void done.finally(() => save())\n  return await done\n}\n",
+      ],
+      // What comes after the handler can fail.
+      [
+        'src/promise/v10.ts',
+        "import { save } from './save'\nexport async function f(show: () => void) {\n  const done = save().catch(show).then(() => save())\n  void done\n}\n",
       ],
     ],
   },
@@ -983,11 +1006,29 @@ export const examples = {
         'src/promise/s2.ts',
         "export function f(s: string) {\n  switch (s) {\n    case 'a':\n      return 1\n    default:\n      return 2\n  }\n}\n",
       ],
+      // `string` has no list of cases, with null beside it too.
+      [
+        'src/promise/s4.ts',
+        "export function f(s: string | null) {\n  switch (s) {\n    case 'a':\n      return 1\n    default:\n      return 2\n  }\n}\n",
+      ],
+      [
+        'src/promise/s5.ts',
+        "export function f(line: string) {\n  const [kind]: Array<string | undefined> = line.split(' ')\n  switch (kind) {\n    case 'a':\n      return 1\n    default:\n      return 2\n  }\n}\n",
+      ],
     ],
     fail: [
       [
         'src/promise/s3.ts',
         "export function f(s: 'a' | 'b') {\n  switch (s) {\n    case 'a':\n      return 1\n    default:\n      return 2\n  }\n}\n",
+      ],
+      [
+        'src/promise/s6.ts',
+        "export function f(s: 'a' | 'b' | null) {\n  switch (s) {\n    case 'a':\n      return 1\n    default:\n      return 2\n  }\n}\n",
+      ],
+      // Text from outside, and nothing takes the null.
+      [
+        'src/promise/s7.ts',
+        "export function f(s: string | null) {\n  switch (s) {\n    case 'a':\n      return 1\n  }\n}\n",
       ],
     ],
   },

@@ -17,6 +17,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { readSettings } from './index.mjs'
+import { askEnvironments } from './environments.mjs'
 import { askSecrets } from './secrets.mjs'
 import {
   canReport,
@@ -57,6 +58,8 @@ const FIX = {
   delete: 'can be deleted. Block it',
   'host-version':
     'is on a Gitea older than 29.0.0, where a pull request can pass the approval job without the owner. Update the host',
+  outdated:
+    'takes a merge of a pull request that is behind it, so a result of the approval job can be out of date. Require branches to be up to date',
   reserved:
     'deploys production, and any account that can merge can merge into it. Reserve it for the owner',
 }
@@ -128,7 +131,13 @@ async function askGitHub({ get, repo, branch, isProduction, owner }) {
         `the check ${context} comes from another service, so this cannot tell whether it runs`,
       )
     } else contexts.push(context)
-  return { gaps, notes, contexts, unseen }
+  // A merge queue does not count: it starts no run of the approval job.
+  const isOutdatedTaken =
+    required.length > 0 &&
+    !rules.some(
+      ({ parameters }) => parameters?.strict_required_status_checks_policy,
+    )
+  return { gaps, notes, contexts, unseen, isOutdatedTaken }
 }
 
 /** What Gitea says of a branch, in the same form. */
@@ -176,15 +185,44 @@ async function askGitea({ get, repo, branch, isProduction, owner, about }) {
     notes: rule
       ? []
       : [
-          'this token sees no force-push setting and no list of who may push or merge. An administrator can run this program by hand',
+          'this token sees no force-push setting, no list of who may push or merge, and not whether a pull request must be up to date. An administrator can run this program by hand',
         ],
     contexts,
+    isOutdatedTaken:
+      contexts.length > 0 && rule && !rule.block_on_outdated_branch,
     // Without the rule itself, all that shows is what this token may do.
     unseen: rule
       ? []
-      : ['pull-request', 'force-push', ...(isProduction ? ['reserved'] : [])],
+      : [
+          'pull-request',
+          'force-push',
+          'outdated',
+          ...(isProduction ? ['reserved'] : []),
+        ],
   }
 }
+
+const gapOf = (rule) => ({
+  gaps: [{ rule, say: FIX[rule] }],
+  notes: [],
+  unseen: [],
+})
+
+/** From this day on, a default branch that takes an outdated pull request fails the check. */
+const DUE = new Date('2027-02-01T00:00:00Z')
+
+/** That gap: a note before DUE. No pull request of the app can close it. */
+const outdatedGap = (now) =>
+  now >= DUE
+    ? gapOf('outdated')
+    : {
+        gaps: [],
+        notes: [
+          `${FIX.outdated}. Only the owner can, and from 2027-02-01 on this fails the check`,
+        ],
+        unseen: ['outdated'],
+      }
+const NOTHING = { gaps: [], notes: [], unseen: [] }
 
 /** Gitea's own answer is `1.26.1`, and Forgejo's `13.0.2+gitea-1.22.0`. */
 async function giteaVersion(get) {
@@ -199,16 +237,12 @@ async function giteaVersion(get) {
       ],
       unseen: ['host-version'],
     }
-  return {
-    gaps:
-      major < 29 ? [{ rule: 'host-version', say: FIX['host-version'] }] : [],
-    notes: [],
-    unseen: [],
-  }
+  return major < 29 ? gapOf('host-version') : NOTHING
 }
 
 /** Every gap and note of the repository's branches. */
-export async function judge({ app, api, repo, token, settings, owner }) {
+export async function judge(input) {
+  const { app, api, repo, token, settings, owner, now = new Date() } = input
   const { production, accepted } = readSettings(settings)
   if (production === null)
     throw new Error(
@@ -249,12 +283,15 @@ export async function judge({ app, api, repo, token, settings, owner }) {
       owner,
       about,
     })
-    if (gitea && branch === trunk) {
-      const host = await giteaVersion(get)
-      found.gaps.push(...host.gaps)
-      found.notes.push(...host.notes)
-      found.unseen.push(...host.unseen)
-    }
+    if (branch === trunk)
+      for (const host of [
+        gitea ? await giteaVersion(get) : NOTHING,
+        found.isOutdatedTaken ? outdatedGap(now) : NOTHING,
+      ]) {
+        found.gaps.push(...host.gaps)
+        found.notes.push(...host.notes)
+        found.unseen.push(...host.unseen)
+      }
     if (isProduction && owner === undefined) {
       found.unseen.push(gitea ? 'reserved' : 'bypass')
       found.notes.push(
@@ -279,10 +316,16 @@ export async function judge({ app, api, repo, token, settings, owner }) {
     notes.push(...found.notes.map((say) => ({ branch, say })))
     unseen.push(...found.unseen.map((rule) => ({ branch, rule })))
   }
-  const stored = await askSecrets({ get, repo, gitea, accepted })
-  gaps.push(...stored.gaps)
-  notes.push(...stored.notes)
-  unseen.push(...stored.unseen)
+  for (const found of [
+    await askSecrets({ get, repo, gitea, accepted }),
+    ...(gitea
+      ? []
+      : [await askEnvironments({ get, repo, workflows, accepted })]),
+  ]) {
+    gaps.push(...found.gaps)
+    notes.push(...found.notes)
+    unseen.push(...found.unseen)
+  }
   const covers = (entry) => (gap) =>
     gap.branch === entry.branch && gap.rule === entry.rule
   // An accepted gap that is not there. One left in the list would hide the next of its name.

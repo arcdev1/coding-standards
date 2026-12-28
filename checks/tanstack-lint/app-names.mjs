@@ -32,7 +32,7 @@ const stop = (text) => {
 }
 
 /** The app's own source files outside tests, one at a time. */
-function* sourceFiles(app, dir = 'src') {
+export function* sourceFiles(app, dir = 'src') {
   if (!existsSync(join(app, dir))) return
   for (const entry of readdirSync(join(app, dir), { withFileTypes: true })) {
     const path = posix.join(dir, entry.name)

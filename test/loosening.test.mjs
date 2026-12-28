@@ -1853,6 +1853,96 @@ describe('checks and settings', () => {
   })
 })
 
+describe('what Claude Code refuses', () => {
+  const FILE = '.claude/settings.json'
+  const REVIEW = 'Bash(gh pr review *)'
+  const FORCE = 'Bash(git push *--force*)'
+  const settings = (...deny) => ({ permissions: { deny } })
+  const change = (before, after, more) => ({
+    before: { [FILE]: before },
+    after: { [FILE]: after },
+    ...more,
+  })
+  const lost = (rule, file = FILE) =>
+    `${file}: Claude Code no longer refuses ${JSON.stringify(rule)}`
+
+  test('a deny rule that is taken out blocks', async () => {
+    const both = settings(REVIEW, FORCE, 'Read(./.env)')
+    await blocks(
+      change(both, settings(FORCE)),
+      lost(REVIEW),
+      lost('Read(./.env)'),
+    )
+    await blocks(change(settings(REVIEW), { permissions: {} }), lost(REVIEW))
+    await blocks(
+      { before: { [FILE]: settings(REVIEW) }, remove: [FILE] },
+      lost(REVIEW),
+    )
+    await blocks(
+      {
+        before: { [FILE]: settings(REVIEW) },
+        move: [[FILE, 'docs/.claude/settings.json']],
+      },
+      lost(REVIEW),
+    )
+  })
+  test('one that refuses less than before blocks', async () => {
+    for (const less of [
+      'Bash(gh pr review --approve *)',
+      'Bash(gh pr review)',
+      'Bash(gh pr review 1 *)',
+      'Read(gh pr review *)',
+      'Bash(gh pr reviews *)',
+    ])
+      await blocks(change(settings(REVIEW), settings(less)), lost(REVIEW))
+    await blocks(change(settings('Bash'), settings(REVIEW)), lost('Bash'))
+  })
+  test('one in another spelling, or in a broader one, passes', async () => {
+    for (const same of [
+      'Bash(gh pr review:*)',
+      'Bash(gh pr *)',
+      'Bash(*review*)',
+      'Bash(*)',
+      'Bash',
+    ])
+      await passes(change(settings(REVIEW), settings(same)))
+    await passes(change(settings('Read(./.env)'), settings('Read')))
+    await passes(
+      change(settings(REVIEW, FORCE), settings(FORCE, REVIEW, 'WebFetch')),
+    )
+  })
+  test('the file of the repository holds for each app in it, and not the other way round', async () => {
+    const own = 'apps/a/.claude/settings.json'
+    await passes({
+      before: { [own]: settings(REVIEW) },
+      after: { [FILE]: settings(REVIEW) },
+      remove: [own],
+    })
+    await blocks(
+      {
+        before: { [own]: settings(REVIEW) },
+        after: { [own]: settings() },
+      },
+      lost(REVIEW, own),
+    )
+    await blocks(
+      {
+        before: { [FILE]: settings(REVIEW) },
+        after: { [own]: settings(REVIEW) },
+        remove: [FILE],
+      },
+      lost(REVIEW),
+    )
+  })
+  test('settings that are no JSON refuse nothing, so they stop the check until they are repaired', async () => {
+    await assert.rejects(
+      listOf(change(settings(REVIEW), '{ "permissions": ')),
+      /\.claude\/settings\.json is not valid JSON/,
+    )
+    await passes(change('{ "permissions": ', settings(REVIEW)))
+  })
+})
+
 describe('gate scripts', () => {
   const change = (changed) => ({ after: scripts(changed) })
   test('a command that is gone, and a script that is gone', async () => {
@@ -4646,6 +4736,7 @@ describe('the job from end to end', () => {
       path,
       tag,
       arrange,
+      trunk,
     } = more
     const origin = repository({ before, after })
     // It may give the commit that the reviews are for.
@@ -4663,6 +4754,8 @@ describe('the job from end to end', () => {
       origin,
       clone,
     ])
+    if (trunk !== undefined)
+      write(clone, { '.git/refs/remotes/origin/main': trunk })
     if (tag) {
       git(origin, 'tag', tag, head)
       // The checkout of the workflow takes each tag along.
@@ -4826,15 +4919,14 @@ describe('the job from end to end', () => {
         }),
     }
     const which = isSideOlder ? 'its own' : "that branch's"
-    test(`a change that met the default branch in two commits is red, ${which} the older`, async () => {
+    test(`a change that met the default branch in two commits is judged, ${which} the older`, async () => {
       const { code, out } = await host(again)
       assert.equal(code, 1, out)
-      assert.match(
-        out,
-        /could not judge this: .*Merge origin\/main into this branch/,
-      )
+      assert.match(out, /1 \[[0-9a-f]{12}\] loops: off\./)
+      const reviews = [approve(100, 11)]
+      assert.equal((await host({ ...again, reviews })).code, 0)
     })
-    test(`with the default branch in it, it is judged, and an approval from before does not count, ${which} the older`, async () => {
+    test(`an approval from before it took the default branch in still counts, ${which} the older`, async () => {
       const { code, out } = await host({
         ...again,
         reviews: [approve(100, 11)],
@@ -4845,11 +4937,66 @@ describe('the job from end to end', () => {
           return approved
         },
       })
-      assert.equal(code, 1, out)
-      assert.match(out, /1 \[[0-9a-f]{12}\] loops: off\./)
-      assert.match(out, /cannot be made again[\s\S]*needs a new review/)
+      assert.equal(code, 0, out)
+      assert.match(out, /approved each of these 1\.[\s\S]*loops: off\./)
     })
   }
+  for (const [how, act] of Object.entries(FAULTS))
+    test(`a git merge-tree that ${how} turns it red, whatever the owner approved`, async () => {
+      const { code, out } = await host({
+        after,
+        reviews: [approve(100, 11)],
+        path: brokenGit({ word: 'merge-tree', act }),
+        arrange: (dir) =>
+          meetTwice(dir, { isSideOlder: true, older: {}, change: after }),
+      })
+      assert.equal(code, 1, out)
+      assert.match(out, /could not judge this: .*git/)
+    })
+  for (const [what, trunk] of Object.entries({
+    'is damaged': 'no commit\n',
+    'is empty': '',
+    'names a commit that is gone': `${'1'.repeat(40)}\n`,
+  }))
+    test(`a default branch that ${what} turns it red, whatever the owner approved`, async () => {
+      const reviews = [approve(100, 11)]
+      const { code, out } = await host({ after, reviews, trunk })
+      assert.equal(code, 1, out)
+      assert.match(out, /could not judge this: /)
+    })
+  test('a green result is out of date when the default branch moves, and the updated branch is red', async () => {
+    // The change holds the commit of another pull request that switched loops on, and
+    // switches it off again. The default branch still has it off.
+    const stacked = {
+      before: after,
+      after: {},
+      arrange: (dir) => {
+        git(dir, 'checkout', '-q', '-B', 'side', 'main')
+        write(dir, standards({ census: CENSUS }))
+        commitAll(dir)
+        git(dir, 'checkout', '-q', '-B', 'change')
+        write(dir, after)
+        commitAll(dir)
+      },
+    }
+    assert.equal((await host(stacked)).code, 0)
+    const moved = (dir) => {
+      stacked.arrange(dir)
+      git(dir, 'checkout', '-q', 'main')
+      mergeIn(dir, 'side')
+    }
+    // Nothing starts the job then. The host must ask for a branch that is up to date.
+    const late = await host({ ...stacked, arrange: moved })
+    assert.equal(late.code, 1, late.out)
+    const updated = (dir) => {
+      moved(dir)
+      git(dir, 'checkout', '-q', 'change')
+      mergeIn(dir, 'main')
+    }
+    const { code, out } = await host({ ...stacked, arrange: updated })
+    assert.equal(code, 1, out)
+    assert.match(out, /1 \[[0-9a-f]{12}\] loops: off\./)
+  })
   test('a tag with the name of the default branch hides nothing', async () => {
     const { code, out } = await host({ after, tag: 'origin/main' })
     assert.equal(code, 1, out)

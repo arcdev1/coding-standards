@@ -8,6 +8,11 @@ import { differencesFromSnapshot } from '../checks/postgres-schema/from-snapshot
 import { startPostgres } from './postgres.mjs'
 import { ROOT, tempDir, write } from './support.mjs'
 
+// `bare_name` names the schema of the extension in its body, which runs for each new index.
+const EXTENSIONS = `CREATE EXTENSION citext;
+CREATE EXTENSION unaccent;
+CREATE FUNCTION bare_name(t text) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT public.unaccent('public.unaccent', t) $$;`
+
 let postgres
 let app
 let sql
@@ -24,12 +29,14 @@ before(async () => {
 }
 `,
     'schema.ts': `import { sql } from 'drizzle-orm'
-import { check, index, integer, pgEnum, pgSchema, pgTable, serial, text, timestamp, unique, uniqueIndex, varchar } from 'drizzle-orm/pg-core'
+import { check, customType, index, integer, pgEnum, pgSchema, pgTable, serial, text, timestamp, unique, uniqueIndex, varchar } from 'drizzle-orm/pg-core'
+const citext = customType({ dataType: () => 'citext' })
 export const state = pgEnum('state', ['open', 'done'])
 export const team = pgTable('team', {
   id: serial('id').primaryKey(),
   name: varchar('name', { length: 80 }).notNull(),
-}, (t) => [index('team_plain').on(sql\`plain_name(\${t.name})\`), uniqueIndex('team_name').on(sql\`lower(\${t.name})\`)])
+  slug: citext('slug'),
+}, (t) => [index('team_bare').on(sql\`bare_name(\${t.name})\`), index('team_plain').on(sql\`plain_name(\${t.name})\`), uniqueIndex('team_name').on(sql\`lower(\${t.name})\`)])
 export const task = pgTable('task', {
   id: integer('id').primaryKey().generatedAlwaysAsIdentity(),
   teamId: integer('team_id').notNull().references(() => team.id),
@@ -51,7 +58,7 @@ export const log = audit.table('log', { id: integer('id').primaryKey(), taskId: 
   )
   // Drizzle Kit makes no schema that the code does not export, so an app writes it.
   // The same holds for a function that an index calls.
-  sql = `CREATE SCHEMA audit;\nCREATE FUNCTION plain_name(t text) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT lower(t) $$;\n${readFileSync(join(app, 'drizzle', file), 'utf8').replace('INDEX CONCURRENTLY', 'INDEX')}`
+  sql = `CREATE SCHEMA audit;\n${EXTENSIONS}\nCREATE FUNCTION plain_name(t text) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT lower(t) $$;\n${readFileSync(join(app, 'drizzle', file), 'utf8').replace('INDEX CONCURRENTLY', 'INDEX')}`
 })
 after(() => postgres?.stop())
 
@@ -103,7 +110,7 @@ test('a migration that was edited by hand is found', async () => {
 test('SQL that Drizzle has no builder for passes', async () => {
   assert.deepEqual(
     await find(`${sql};
-CREATE EXTENSION IF NOT EXISTS citext;
+CREATE EXTENSION IF NOT EXISTS hstore;
 CREATE TABLE archive (id int);
 CREATE INDEX task_by_hand ON task (made) INCLUDE (state);
 ALTER TABLE task ALTER CONSTRAINT task_team_id_team_id_fk DEFERRABLE INITIALLY DEFERRED;
@@ -129,4 +136,32 @@ test('the role that owns the database, and no more, can compare', async () => {
     `CREATE FUNCTION of_another_role() RETURNS int LANGUAGE sql AS 'SELECT 1'; CREATE ROLE plain; ALTER DATABASE ${rows[0].name} OWNER TO plain; SET ROLE plain; ${sql}`,
   )
   assert.deepEqual(await differencesFromSnapshot({ client, app }), [])
+})
+
+test('a table that Drizzle Kit renamed keeps the old name of its key and its sequence', async () => {
+  // As if the first migration had made the table under another name.
+  const renamed = (more = '') =>
+    find(
+      `${sql.replaceAll('"team"', '"crew"')}\nALTER TABLE crew RENAME TO team;
+ALTER TABLE task RENAME CONSTRAINT task_team_id_crew_id_fk TO task_team_id_team_id_fk;${more}`.replaceAll(
+        'task_team_id_team_id_fk" FOREIGN',
+        'task_team_id_crew_id_fk" FOREIGN',
+      ),
+    )
+  assert.deepEqual(await renamed(), [])
+  assert.deepEqual(
+    await renamed(
+      'ALTER TABLE team DROP CONSTRAINT crew_pkey, ADD CONSTRAINT crew_pkey PRIMARY KEY (id, name);'.replace(
+        'DROP CONSTRAINT crew_pkey,',
+        'DROP CONSTRAINT crew_pkey CASCADE,',
+      ),
+    ),
+    ['public.task.task_team_id_team_id_fk', 'public.team.team_pkey'],
+  )
+  assert.deepEqual(
+    await renamed(
+      "CREATE SEQUENCE other; ALTER TABLE team ALTER id SET DEFAULT nextval('other');",
+    ),
+    ['public.team.id'],
+  )
 })

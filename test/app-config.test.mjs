@@ -793,6 +793,43 @@ test('a value that may change after it is declared is never guessed', async () =
   )
 })
 
+test('a write to a parameter or a variable of the same name changes no config', async () => {
+  const vite = ({ before = '', after = '' }) => ({
+    ...scripts({ dev: 'vite dev' }),
+    'vite.config.ts': `import { defineConfig } from 'vite'
+function tidy() {
+  return {
+    name: 'tidy',
+    config(config) {
+      if (config.ssr) config.ssr.external = ['pg']
+    },
+    configResolved: (config) => { delete config.ssr },
+  }
+}
+${before}
+const config = defineConfig({ server: { strictPort: true }, plugins: [tidy()] })
+${after}
+export default config
+`,
+  })
+  await accepts(vite({}))
+  await accepts(vite({ after: '{ const config = {}; config.server = 1 }' }))
+  const harden = 'function harden(config) { config.server.strictPort = false }'
+  await accepts(vite({ before: harden }))
+  for (const files of [
+    vite({ after: 'config.server = {}' }),
+    vite({
+      after: 'if (process.env.LAN) { config.server.strictPort = false }',
+    }),
+    vite({ after: 'function lan() { delete config.server }\nlan()' }),
+    vite({ after: 'Object.assign(config, extra)' }),
+    // The function gets the config itself.
+    vite({ before: harden, after: 'harden(config)' }),
+    vite({ after: '[config].forEach((config) => { config.server = {} })' }),
+  ])
+    await throws(files, /"at":"vite\.config\.ts#server\.strictPort"/)
+})
+
 test('gate-arguments', async () => {
   const off = without('lint-warnings', 'gate-script')
   const at = (step) => `gate-arguments package.json#scripts.${step}`

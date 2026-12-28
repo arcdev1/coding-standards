@@ -4,7 +4,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-export const SETTINGS = '.claude/settings.json'
+import { covers, denyRules, SETTINGS } from './claude-rules.mjs'
 
 /** `stops` are commands that the settings must refuse, and `add` the rules that do. */
 const GUARDS = [
@@ -57,36 +57,11 @@ const GUARDS = [
   },
 ]
 
-/** Whether Claude Code's rule covers the command: `*` is any text, and ` *` at the end also none. */
-export function covers(rule, command) {
-  if (rule === 'Bash') return true
-  const [, spec] = rule.match(/^Bash\((.*)\)$/s) ?? []
-  if (spec === undefined) return false
-  const glob = spec.replace(/:\*$/, ' *')
-  const [body, end] = glob.endsWith(' *')
-    ? [glob.slice(0, -2), '( .*)?']
-    : [glob, '']
-  const pattern = body
-    .split('*')
-    .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
-    .join('.*')
-  return new RegExp(`^${pattern}${end}$`, 's').test(command)
-}
-
-function denied(folders) {
-  return folders.flatMap((folder) => {
-    const file = join(folder, SETTINGS)
-    if (!existsSync(file)) return []
-    let settings
-    try {
-      settings = JSON.parse(readFileSync(file, 'utf8'))
-    } catch {
-      throw new Error(`${SETTINGS} is not valid JSON`)
-    }
-    const deny = settings?.permissions?.deny
-    return Array.isArray(deny) ? deny.filter((r) => typeof r === 'string') : []
-  })
-}
+const denied = (folders) =>
+  folders
+    .map((folder) => join(folder, SETTINGS))
+    .filter((file) => existsSync(file))
+    .flatMap((file) => denyRules(readFileSync(file, 'utf8')))
 
 export function agentRules({ app, root }) {
   const rules = denied([...new Set([root, app])])

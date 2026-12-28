@@ -64,7 +64,34 @@ export function workflowFiles(app) {
   return { root, files: own }
 }
 
-export function run({ app, owner }) {
+const isText = (value) => typeof value === 'string' && value.trim() !== ''
+
+/** The settings, checked: the findings of zizmor that have to stay, as [{ at, reason }]. */
+export function readSettings(settings) {
+  const stop = (message) => {
+    throw new Error(`.standards.json, ci-workflows: ${message}`)
+  }
+  const unknown = Object.keys(settings).find((key) => key !== 'accepted')
+  if (unknown !== undefined)
+    stop(`"${unknown}" is not a setting. The only one is accepted`)
+  const { accepted = [] } = settings
+  if (
+    !Array.isArray(accepted) ||
+    !accepted.every(
+      (entry) =>
+        isText(entry?.reason) &&
+        /^[^#]+#[a-z-]+( .+)?$/.test(entry.at) &&
+        Object.keys(entry).length === 2,
+    )
+  )
+    stop(
+      'each entry of "accepted" has only "at", as zizmor.mjs prints it, and a reason',
+    )
+  return accepted
+}
+
+export function run({ app, owner, settings = {} }) {
+  readSettings(settings)
   const { root, files } = workflowFiles(app)
   const workflows = files.map((file) => readWorkflow({ root, file }))
   const actions = localActions({ root, workflows })
@@ -101,8 +128,20 @@ export function run({ app, owner }) {
     ...protectedStores({ root }),
     ...schedule({ workflows, root }),
   ]
-  return { findings, explain }
+  const stored = findings.filter(isStoredOnGitea)
+  if (stored.length > 0)
+    console.log(
+      `ci-workflows: a deploy on Gitea signs in with a stored key, which works until somebody takes it back: ${stored.map(({ at }) => at).join(', ')}. Gitea gives a job no identity token before version 29. From version 29 on, id-token: write works where the cloud can reach the Gitea.`,
+    )
+  return {
+    findings: findings.filter((finding) => !isStoredOnGitea(finding)),
+    explain,
+  }
 }
+
+/** A stored key where the host may have nothing better. It is named, and no finding. */
+const isStoredOnGitea = ({ rule, file }) =>
+  rule === 'standards/ci-long-lived-credential' && file.startsWith('.gitea/')
 
 const explain = (fresh) =>
   fresh.map(

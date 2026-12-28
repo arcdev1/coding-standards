@@ -781,7 +781,8 @@ function audited({ text, ident, expression, index = 0, ...rest }) {
     root,
     app: root,
     isGitea: rest.isGitea ?? false,
-  }).map(({ file, line, audit }) => `${file}:${line} ${audit}`)
+    accepted: [],
+  }).found.map(({ file, line, audit }) => `${file}:${line} ${audit}`)
 }
 
 const jobA = (steps, more = '') =>
@@ -830,6 +831,120 @@ test('zizmor’s findings stay, but for those that the workflow shows to be righ
   const secret = { ident: 'secrets-outside-env', text: jobA('- run: x') }
   assert.deepEqual(audited(secret), [`${CI}:8 secrets-outside-env`])
   assert.deepEqual(audited({ ...secret, isGitea: true }), [])
+})
+
+test('an accepted finding of zizmor covers one place, and names why', () => {
+  const root = repo({
+    [CI]: jobA(
+      '- name: Build\n  run: echo ${{ github.head_ref }}\n- run: echo ${{ github.head_ref }}',
+    ),
+  })
+  const found = (index, expression) => ({
+    ident: 'template-injection',
+    desc: 'a fault',
+    locations: [
+      {
+        symbolic: {
+          kind: 'Primary',
+          key: { Local: { verbatim_path: join(root, CI) } },
+          annotation: 'here',
+          route: {
+            route: [
+              { Key: 'jobs' },
+              { Key: 'a' },
+              { Key: 'steps' },
+              { Index: index },
+              { Key: 'run' },
+            ],
+          },
+          feature_kind: {
+            Subfeature: { after: 0, fragment: { Raw: expression } },
+          },
+        },
+        concrete: { location: { start_point: { row: 7, column: 0 } } },
+      },
+    ],
+  })
+  const audit = (report, ...places) =>
+    judge({
+      report,
+      workflows: [readWorkflow({ root, file: CI })],
+      root,
+      app: root,
+      isGitea: false,
+      accepted: places.map((at) => ({ at, reason: 'x' })),
+    })
+  const [one, other] = [found(0, 'github.head_ref'), found(0, 'github.actor')]
+  const AT = `${CI}#template-injection a Build github.head_ref`
+  const left = ({ found: rest, stale }) => [
+    rest.map(({ at }) => at),
+    stale.map(({ at }) => at),
+  ]
+  assert.deepEqual(left(audit([one])), [[AT], []])
+  assert.deepEqual(left(audit([one], AT)), [[], []])
+  // Another expression, another step, and the same one a second time.
+  assert.deepEqual(left(audit([one, other], AT)), [
+    [AT.replace('head_ref', 'actor')],
+    [],
+  ])
+  assert.deepEqual(left(audit([found(1, 'github.head_ref')], AT)), [
+    [`${CI}#template-injection a echo \${{ github.head_ref }} github.head_ref`],
+    [AT],
+  ])
+  // `loosening` does not see an entry that is there twice, so the second place has a number.
+  assert.deepEqual(left(audit([one, one], AT)), [[`${AT} (2)`], []])
+  assert.deepEqual(left(audit([one, one], AT, `${AT} (2)`)), [[], []])
+  assert.deepEqual(left(audit([one, one], AT, AT)), [[`${AT} (2)`], [AT]])
+  // One left in the list would hide the next of its name.
+  assert.deepEqual(left(audit([], AT)), [[], [AT]])
+})
+
+test('a stored key is a finding on GitHub, and a note on Gitea', (t) => {
+  const deploy = workflow({
+    on: 'push:\n  branches: [main]',
+    steps: `- run: scripts/deploy.sh\n  env:\n    AWS_SECRET_ACCESS_KEY: "\${{ secrets.AWS_KEY }}"`,
+  })
+  const log = t.mock.method(console, 'log', () => {})
+  const stored = (files) =>
+    run({ app: repo(files) })
+      .findings.filter(({ rule }) => rule.endsWith('ci-long-lived-credential'))
+      .map(({ file }) => file)
+  assert.deepEqual(stored({ [CI]: deploy }), [CI])
+  assert.equal(log.mock.callCount(), 0)
+  const both = { [CI]: deploy, '.gitea/workflows/deploy.yml': deploy }
+  assert.deepEqual(stored(both), [CI])
+  assert.equal(log.mock.callCount(), 1)
+  const [note] = log.mock.calls[0].arguments
+  assert.match(
+    note,
+    /\.gitea\/workflows\/deploy\.yml#build AWS_SECRET_ACCESS_KEY/,
+  )
+  assert.doesNotMatch(note, /\.github/)
+})
+
+test('an accepted finding has a place and a reason, and the owner sees it', () => {
+  const app = repo({ [CI]: NIGHTLY })
+  const judged = (settings) => () => run({ app, settings }).findings
+  const entry = { at: `${CI}#artipacked build`, reason: 'why' }
+  assert.deepEqual(judged({ accepted: [entry] })(), [])
+  for (const accepted of [
+    {},
+    [{ at: entry.at }],
+    [{ reason: 'why' }],
+    [{ ...entry, reason: ' ' }],
+    [{ ...entry, at: 'ci.yml' }],
+    [{ ...entry, audit: 'artipacked' }],
+  ])
+    assert.throws(
+      judged({ accepted }),
+      /each entry of "accepted" has/,
+      JSON.stringify(accepted),
+    )
+  assert.throws(judged({ acepted: [] }), /"acepted" is not a setting/)
+  // `loosening` shows the owner a setting that check.json names here, also a new one.
+  const manifest = readJson(ROOT, 'checks/ci-workflows/check.json')
+  assert.deepEqual(manifest.exceptions, ['accepted'])
+  assert.match(manifest.settings[0], /^accepted: /)
 })
 
 // ---- ci-smoke-check ----
@@ -1391,14 +1506,294 @@ refuses('a deploy that a pull request starts', [
   ],
 ])
 
+const BOTH = `pull_request:\n${PUSH}`
+
+refuses('a deploy that a pull request starts beside a push', [
+  ...[
+    '',
+    "\n  if: github.event_name != 'schedule'",
+    "\n  if: ${{ !cancelled() && vars.DEPLOY == 'on' }}",
+    "\n  if: github.ref == 'refs/heads/main' || github.actor == 'boss'",
+    "\n  if: startsWith(github.ref, 'refs/')",
+    // Whether it runs is worked out, and nothing there asks what started the run.
+    '\n  if: steps.pick.outputs.app',
+  ].map((condition) => [
+    {
+      on: BOTH,
+      steps: `- id: pick\n  run: ./pick\n${DEPLOY}${condition}`,
+    },
+    'ci-deploy-on-pull-request build Smoke check',
+  ]),
+])
+
 accepts('a deploy that no pull request starts, and one that ships nothing', [
-  { on: `pull_request:\n${PUSH}`, steps: DEPLOY },
+  { on: PUSH, steps: DEPLOY },
   { steps: '- run: pnpm exec wrangler deploy --dry-run' },
+  { steps: '- run: aws s3 cp playwright-report s3://reports --recursive' },
   {
     on: 'pull_request:\nworkflow_dispatch:',
     steps: `${DEPLOY}\n  if: github.event_name == 'workflow_dispatch'`,
   },
+  // Each of these is false in a run of a pull request.
+  ...[
+    "github.event_name == 'push'",
+    "github.event_name != 'pull_request'",
+    "github.ref == 'refs/heads/main'",
+    "github['ref_name'] == 'main'",
+    "startsWith(github.ref, 'refs/tags/')",
+    'contains(fromJSON(\'["push", "schedule"]\'), github.event_name)',
+    "success() && (github.event_name == 'push' || github.event_name == 'schedule')",
+    "${{ always() && !(github.event_name == 'pull_request') }}",
+    '!github.event.pull_request',
+    'github.event.pull_request == null',
+    'inputs.deploy',
+    // What it ships is merged.
+    'github.event.pull_request.merged == true',
+  ].map((condition) => ({
+    on: BOTH,
+    steps: `${DEPLOY}\n  if: ${JSON.stringify(condition)}`,
+  })),
+  {
+    on: BOTH,
+    job: `if: github.ref == 'refs/heads/main'\n${GOOD.job}`,
+    steps: DEPLOY,
+  },
+  // A step or a job before it asks what started the run.
+  {
+    on: BOTH,
+    steps: `- id: pick\n  run: 'echo "go=$([ "$GITHUB_REF" = refs/heads/main ] && echo 1)" >> "$GITHUB_OUTPUT"'\n${DEPLOY}\n  if: steps.pick.outputs.go`,
+  },
+  {
+    on: BOTH,
+    job: `if: github.event_name == 'push'\n${GOOD.job}`,
+    jobs: `ship:\n  needs: build\n  ${GOOD.job}\n  timeout-minutes: 5\n  steps:\n${indent(DEPLOY, 4)}`,
+  },
 ])
+
+/** A deploy in the job `ship`, which needs `build`. */
+const afterBuild = ({ build = '', ship }) => ({
+  on: BOTH,
+  job: `${build && `if: ${build}\n`}${GOOD.job}`,
+  jobs: `ship:\n  needs: build\n  if: ${JSON.stringify(ship)}\n  ${GOOD.job}\n  timeout-minutes: 5\n  steps:\n${indent(DEPLOY, 4)}`,
+})
+const onlyIf = (condition, before = '') => ({
+  on: BOTH,
+  steps: `${before}${DEPLOY}\n  if: ${JSON.stringify(condition)}`,
+})
+/** A deploy in a job with `env`, whose step has the condition. */
+const withEnv = (env, condition, more = '') => ({
+  ...onlyIf(condition),
+  job: `env: ${JSON.stringify(env)}\n${GOOD.job}`,
+  steps: `${DEPLOY}\n  if: ${JSON.stringify(condition)}${more}`,
+})
+const running = (...lines) => ({
+  on: BOTH,
+  steps: `- name: Smoke check\n  run: |\n${indent(lines.join('\n'), 4)}`,
+})
+const SHIPS = 'pnpm exec wrangler deploy'
+const ON_PUSH = "github.event_name == 'push'"
+const IS_MAIN = "${{ github.ref == 'refs/heads/main' }}"
+const setsEnv = (line) => `- run: '${line} >> "$GITHUB_ENV"'\n`
+
+// Each deploy that no pull request reaches, beside one that it does reach.
+for (const [name, pairs] of Object.entries({
+  'the result of a job that it needs': [
+    [
+      afterBuild({
+        build: ON_PUSH,
+        ship: "always() && needs.build.result == 'success'",
+      }),
+      afterBuild({ ship: "always() && needs.build.result == 'success'" }),
+    ],
+    [
+      afterBuild({
+        build: ON_PUSH,
+        ship: "!cancelled() && needs['build'].result == 'success'",
+      }),
+      afterBuild({
+        build: ON_PUSH,
+        ship: "!cancelled() && needs.build.result != 'failure'",
+      }),
+    ],
+    [
+      afterBuild({
+        build: ON_PUSH,
+        ship: "always() && !contains(needs.*.result, 'skipped')",
+      }),
+      afterBuild({
+        build: ON_PUSH,
+        ship: "always() && !contains(needs.*.result, 'failure')",
+      }),
+    ],
+    [
+      afterBuild({
+        build: ON_PUSH,
+        ship: 'always() && needs.build.outputs.tag',
+      }),
+      afterBuild({ ship: 'always() && needs.build.outputs.tag' }),
+    ],
+    [
+      onlyIf(
+        "steps.made.outcome == 'success'",
+        `- id: made\n  if: ${ON_PUSH}\n  run: ./make\n`,
+      ),
+      onlyIf("steps.made.outcome == 'success'", '- id: made\n  run: ./make\n'),
+    ],
+  ],
+  'a branch that only the host knows': [
+    [
+      onlyIf('github.ref_name == github.event.repository.default_branch'),
+      onlyIf('github.base_ref == github.event.repository.default_branch'),
+    ],
+    [
+      onlyIf('github.ref_name == vars.TRUNK'),
+      onlyIf('github.ref_name != vars.TRUNK'),
+    ],
+    [
+      onlyIf("github.head_ref == '' && vars.ON"),
+      onlyIf("github.head_ref != '' && vars.ON"),
+    ],
+    [
+      onlyIf("github.event_name == 'push' && (vars.EVENT || 'push')"),
+      onlyIf("github.event_name == (vars.EVENT || 'push')"),
+    ],
+  ],
+  'format()': [
+    [
+      onlyIf("github.ref == format('refs/heads/{0}', 'main')"),
+      onlyIf("github.ref != format('refs/heads/{0}', 'main')"),
+    ],
+    [
+      onlyIf(
+        "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)",
+      ),
+      onlyIf("startsWith(github.ref, format('{0}/{1}', 'refs', 'pull'))"),
+    ],
+  ],
+  'a variable of the workflow': [
+    [
+      withEnv({ IS_MAIN }, "env.IS_MAIN == 'true'"),
+      withEnv({ IS_MAIN }, "env.IS_MAIN == 'false'"),
+    ],
+    // The text 'false' is true.
+    [
+      withEnv({ IS_MAIN }, 'env.IS_MAIN == true'),
+      withEnv({ IS_MAIN }, 'env.IS_MAIN'),
+    ],
+    [
+      withEnv(
+        { IS_MAIN },
+        "env.GO == 'yes-true'",
+        '\n  env: { GO: "yes-${{ env.IS_MAIN }}" }',
+      ),
+      withEnv(
+        { IS_MAIN },
+        "env.IS_MAIN == 'true'",
+        "\n  env: { IS_MAIN: 'true' }",
+      ),
+    ],
+    [
+      {
+        ...onlyIf("env.IS_MAIN == 'true'"),
+        top: `${GOOD.top}\nenv: { IS_MAIN: "${IS_MAIN}" }`,
+      },
+      {
+        ...onlyIf("env.ON == 'true'"),
+        top: `${GOOD.top}\nenv: { ON: "\${{ vars.ON }}" }`,
+      },
+    ],
+    [
+      onlyIf(
+        "env.GO == '1'",
+        setsEnv('[ "$GITHUB_REF" = refs/heads/main ] && echo GO=1'),
+      ),
+      onlyIf("env.GO == '1'", setsEnv('[ -f ship.txt ] && echo GO=1')),
+    ],
+  ],
+  'a test in the lines of the step': [
+    [
+      running(
+        'if [ "$GITHUB_REF" = refs/heads/main ]; then',
+        `  ${SHIPS}`,
+        'fi',
+      ),
+      running(
+        'if [ "$GITHUB_REF" = refs/heads/main ]; then',
+        '  ./more',
+        'fi',
+        SHIPS,
+      ),
+    ],
+    [
+      running('[[ "$GITHUB_EVENT_NAME" == push ]] || exit 0', SHIPS),
+      running(SHIPS, '[[ "$GITHUB_EVENT_NAME" == push ]] || exit 0'),
+    ],
+    [
+      running(`[ "\${{ github.ref_name }}" = main ] && ${SHIPS}`),
+      running(`[ -d dist ] && ${SHIPS} --branch "$GITHUB_REF_NAME"`),
+    ],
+    [
+      running(
+        'case "$GITHUB_REF" in',
+        `  refs/heads/main) ${SHIPS} ;;`,
+        'esac',
+      ),
+      running(`${SHIPS} --branch "$GITHUB_REF_NAME"`),
+    ],
+    [
+      running(
+        'BRANCH="${GITHUB_REF#refs/heads/}"',
+        'if [ "$BRANCH" != main ]; then',
+        '  exit 0',
+        'fi',
+        SHIPS,
+      ),
+      running(
+        'BRANCH="${GITHUB_REF#refs/heads/}"',
+        `${SHIPS} --branch "$BRANCH"`,
+      ),
+    ],
+    [
+      {
+        ...running('[ "$REF" = refs/heads/main ] && ./ship.sh'),
+        job: `env: { REF: "\${{ github.ref }}" }\n${GOOD.job}`,
+        files: { 'ship.sh': `${SHIPS}\n` },
+      },
+      {
+        ...running(
+          './ship.sh',
+          '[ "$GITHUB_REF" = refs/heads/main ] && ./more',
+        ),
+        files: { 'ship.sh': `${SHIPS}\n` },
+      },
+    ],
+    [
+      {
+        ...running('./ship.sh'),
+        files: {
+          'ship.sh': `[ "$GITHUB_REF" = refs/heads/main ] || exit 0\n${SHIPS}\n`,
+        },
+      },
+      {
+        ...running('./more.sh', SHIPS),
+        files: {
+          'more.sh': '[ "$GITHUB_REF" = refs/heads/main ] || exit 0\n./more\n',
+        },
+      },
+    ],
+  ],
+}))
+  test(`a deploy that ${name} keeps from a pull request, and one that it does not`, () => {
+    const told = pairs.map((pair) => pair.map(inCi))
+    // The step has its name in one job or the other.
+    const isTold = told.map((pair) =>
+      pair.map((all) => all.join().replace(/ (build|ship) /, ' ')),
+    )
+    assert.deepEqual(
+      isTold,
+      pairs.map(() => ['', 'ci-deploy-on-pull-request Smoke check']),
+    )
+  })
 
 refuses('a setup action without a version', [
   [{ steps: `- uses: actions/setup-go@${SHA}` }, 'ci-setup-version build go'],

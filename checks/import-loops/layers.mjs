@@ -155,8 +155,8 @@ function renamedServices({ imports, place }) {
   )
 }
 
-/** The imports that break a rule on layers: [{ rule, section, at, why, ...import }]. */
-export function upwardImports({ app, imports, settings }) {
+/** `place(path)`: where a file of the app stands, by its path and the settings. */
+export function placer({ app, settings }) {
   const homes = pathsFrom({
     ...{ app, settings, name: 'sharedHomes', example: 'src/i18n' },
     // A folder directly under src/, or one file of a slice.
@@ -167,8 +167,8 @@ export function upwardImports({ app, imports, settings }) {
     ...{ app, settings, name: 'compositionRoots', example: 'src/lib/auth.ts' },
     isKind: ({ stat }) => stat.isFile(),
   })
-  /** Where a file stands, or null outside a folder of src/ and for test code. */
-  const place = (path) => {
+  // Null outside a folder of src/ and for test code.
+  return (path) => {
     const [, prefix = '', folder] =
       path.match(/^(.*?\/)??src\/([^/]+)\/./) ?? []
     if (!folder || TEST.test(path) || GENERATED.test(path)) return null
@@ -180,6 +180,7 @@ export function upwardImports({ app, imports, settings }) {
     return {
       path,
       prefix,
+      root: roots.has(path),
       shared: (SHARED.includes(folder) || named) && !roots.has(path),
       folder,
       slice: !HOMES.has(folder) && !named,
@@ -188,6 +189,10 @@ export function upwardImports({ app, imports, settings }) {
       shown: INTERFACE.includes(folder) || HOOK.test(path),
     }
   }
+}
+
+/** The imports that break a rule on layers: [{ rule, section, at, why, ...import }]. */
+export function upwardImports({ imports, place }) {
   const services = renamedServices({ imports, place })
   const byPlace = (i) => {
     const [from, to] = [place(i.from), place(i.to)]

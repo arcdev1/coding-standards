@@ -15,8 +15,12 @@ export const patternExamples = {
     file: 'src/start.ts',
     fail: [
       'export const startInstance = createStart(() => ({ requestMiddleware: [csrf], functionMiddleware: [errorMiddleware] }))',
+      // It catches what fails, and covers no request.
+      "import { unhandled } from './error/unhandled'\nexport const startInstance = createStart(() => ({ requestMiddleware: [csrf], functionMiddleware: [unhandled] }))",
+      "import { csrf } from './error/unhandled'\nexport const startInstance = createStart(() => ({ requestMiddleware: [csrf] }))",
     ],
     pass: [
+      "import { unhandled } from './error/unhandled'\nexport const startInstance = createStart(() => ({ requestMiddleware: [unhandled, csrf] }))",
       'export const startInstance = createStart(() => ({ requestMiddleware: [requestErrorMiddleware, csrf], functionMiddleware: [errorMiddleware] }))',
     ],
   },
@@ -145,8 +149,16 @@ export const patternExamples = {
   },
   'duplicate-code': {
     file: 'src/order/order-repo.ts',
-    fail: ["if (error.cause.code === '23505') throw e"],
-    pass: ["if (duplicateOf(error) === 'order_no_uq') throw e"],
+    fail: [
+      "if (error.cause.code === '23505') throw e",
+      // It reads no cause, or no constraint.
+      "function duplicateOf(error) { if (error.code === '23505') return error.constraint }",
+      "function isDuplicate(error) { return error.cause.code === '23505' }",
+    ],
+    pass: [
+      "if (duplicateOf(error) === 'order_no_uq') throw e",
+      "function duplicateOf(error) { for (let cause = error; cause; cause = cause.cause) if (cause.code === '23505') return cause.constraint }",
+    ],
   },
   'cursor-precision': {
     file: 'src/order/order.ts',
@@ -235,8 +247,10 @@ export const patternExamples = {
     file: 'src/start.ts',
     fail: [
       'export const startInstance = createStart(() => ({ requestMiddleware: [a], functionMiddleware: [contextMiddleware, errorMiddleware] }))',
+      "import { csrf, unhandled } from './error/unhandled'\nexport const startInstance = createStart(() => ({ requestMiddleware: [requestErrorMiddleware], functionMiddleware: [csrf, unhandled] }))",
     ],
     pass: [
+      "import { csrf, unhandled } from './error/unhandled'\nexport const startInstance = createStart(() => ({ requestMiddleware: [requestErrorMiddleware], functionMiddleware: [unhandled, csrf] }))",
       'export const startInstance = createStart(() => ({ requestMiddleware: [a], functionMiddleware: [errorMiddleware, contextMiddleware] }))',
     ],
   },
@@ -322,8 +336,36 @@ export const patternExamples = {
       "Then('x', async ({ page }) => { await expect(page).not.toHaveURL('/login') })",
       "Then('x', async ({ page }) => { await expect(a).toBeHidden() })",
       "Then('x', async ({ page }) => { await expect(a).toHaveCount(0) })",
+      // A fixture of the app's own can stand for a page.
+      "Then('x', async ({ orders }) => { expect(await orders.names()).not.toContain('a') })",
+      "Then('x', async ({}, text) => { await expect(list.getByText(text)).not.toBeVisible() })",
+      // An empty file and an empty answer pass too, with a message of their own.
+      "Then('x', async ({}, text) => { await expect.poll(() => readNote('a.md')).not.toContain(text) })",
+      "Then('x', async ({ request }) => { expect(await (await request.get('/api/a')).json()).not.toHaveProperty('b') })",
+      "Then('x', function (this: World, text: string) { expect(lastAnswer(this).body).not.toContain(text) })",
+      // An empty page has none of the texts of a list.
+      "Then('x', async ({ page }) => { await expect(page.getByRole('row')).not.toHaveText(['a']) })",
+      "Then('x', async ({ page }, names: string[]) => { await expect(page.getByRole('row')).not.toHaveText(names) })",
+      "Then('x', async ({ page }) => { await expect(page.getByRole('row')).not.toContainText(await old()) })",
+      "Then('x', async ({ page }) => { await expect(page.getByRole('row')).not.toHaveCount(3) })",
+      // What proves the page comes too late, may not run, or waits for nothing.
+      "Then('x', async ({ page }) => { await expect(a).toBeHidden(); await b.click() })",
+      "Then('x', async ({ page }) => { if (c) await b.click(); await expect(a).toBeHidden() })",
+      "Then('x', async ({ page }) => { await page.mouse.click(1, 1); await expect(a).toBeHidden() })",
+      "import { goTo } from './support/ui'\nThen('x', async ({ page }) => { await goTo(page); await expect(a).toBeHidden() })",
+      "import { openRow } from './support/ui'\nThen('x', async ({ page }) => { await expect(a).toBeHidden(); await openRow(page) })",
     ],
     pass: [
+      // Without the element, these fail.
+      "Then('x', async ({ page }) => { await expect(page.getByTestId('row')).not.toHaveAttribute('data-sent', 'true') })",
+      "Then('x', async ({ page }) => { await expect(row).not.toBeChecked(); await expect(a).toBeHidden() })",
+      "Then('x', async ({ page }, name: string) => { await expect(page.getByRole('row')).not.toHaveText(name) })",
+      "Then('x', async ({ page }) => { await expect(page.getByRole('row')).not.toHaveClass(/sent/) })",
+      "Then('x', async ({ page }) => { await expect(row).not.toBeHidden(); await expect(a).toHaveCount(0) })",
+      // The step opens it first.
+      "Then('x', async ({ page }) => { await page.getByRole('row').click(); await expect(a).toHaveCount(0) })",
+      "import { openRow } from './support/ui'\nThen('x', async ({ page }) => { await openRow(page); await expect(a).toHaveCount(0) })",
+      "async function openIt(page) { await page.getByRole('row').click() }\nThen('x', async ({ page }) => { await openIt(page); await expect(a).toHaveCount(0) })",
       "Then('x', async ({ page }) => { await expectDashboard(page); await expect(a).toBeHidden() })",
       "Then('x', async ({ page }) => { await expect(h).toBeVisible(); await expect(a).toBeHidden() })",
       "Then('x', async ({ page }) => { await expect(a).toHaveCount(2) })",
@@ -414,8 +456,17 @@ export const patternExamples = {
       'for (const slug of slugs) { const rows = await tx.select().from(order).where(eq(order.slug, slug)); if (rows.length === 0) return slug }',
       'while (more) { const rows = await tx.select().from(order); if (rows.length > 9) log(rows) }',
       'for (let n = 1; ; n++) { await tx.insert(order).values({ n }); if (n > 9) break }',
+      // Written in the code, and yet as long as the data.
+      'const rows = [first]\nrows.push(...more)\nfor (const r of rows) { await tx.insert(order).values(r) }',
+      'for (const r of [first, ...more]) { await tx.insert(order).values(r) }',
+      'let list = [first]\nlist = more\nfor (const r of list) { await tx.insert(order).values(r) }',
+      'const list = [first]\nfill(list)\nfor (const r of list) { await tx.insert(order).values(r) }',
+      'for (const id of ids) { for (const t of [order, line]) { await tx.delete(t).where(eq(t.id, id)) } }',
     ],
     pass: [
+      // As many statements as the code names tables.
+      'const tables = [{ table: order, key: 1 }, { table: line, key: 2 }]\nfor (const { table, key } of tables) { await tx.execute(sql`update ${table} set a = ${key}`); await tx.execute(sql`delete from ${table}`) }',
+      'for (const table of [order, line] as const) { await tx.delete(table) }',
       'for (const r of rows) { set.delete(r.id); await send(r) }',
       'await tx.insert(order).values(rows)',
       'for (const id of [...ids].sort()) { await tx.execute(sql`select pg_advisory_xact_lock(${id})`) }',

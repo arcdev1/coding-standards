@@ -25,6 +25,7 @@ import { fileURLToPath } from 'node:url'
 import { gitIgnored } from './git-ignored.mjs'
 import { hooksIn } from './hooks.mjs'
 import { usersOf } from './imports.mjs'
+import { startedByGlob } from './late-imports.mjs'
 import {
   areRoutesNamed,
   entriesOf,
@@ -206,7 +207,7 @@ const namedByConfigs = (dir) =>
     .map(([, path]) => `src/${path.replace(CODE, '')}`)
 
 /** Throws when `issues` does not hold the export planted in the files of a package. */
-function assertLooked({ app, issues, named: byOthers }) {
+function assertLooked({ app, production, issues, named: byOthers }) {
   const seen = new Set(
     issues
       .filter(({ type, name }) => type === 'files' || name === PLANTED)
@@ -216,19 +217,34 @@ function assertLooked({ app, issues, named: byOthers }) {
   for (const folder of packagesOf(app)) {
     const src = join(app, folder, 'src')
     if (!existsSync(src)) continue
-    const named = [
-      ...namedByConfigs(join(app, folder)),
-      ...namedByPath({ app, folder }),
-    ]
+    const named = namedByConfigs(join(app, folder))
+    // Each is one file, or the index of a folder. A name such as './src' stands for no more.
+    const started = new Set(
+      namedByPath({ app, folder }).flatMap((path) => [path, `${path}/index`]),
+    )
     const isRoute = areRoutesNamed({ app, folder }) ? ROUTE : /^$/
-    const files = readdirSync(src, { recursive: true })
+    const inSrc = readdirSync(src, { recursive: true })
       .map((path) => posix.join('src', path.replaceAll('\\', '/')))
       .filter((path) => CODE.test(path))
+    // knip takes each file of a glob for a start, and judges none of its exports.
+    const globbed = startedByGlob({
+      app,
+      folder,
+      // Production mode reads no test.
+      sources: inSrc.filter((path) => !production || !NOT_JUDGED[0].test(path)),
+      files: inSrc,
+    })
+    const byGlob = new Set(globbed.map((path) => posix.join(folder, path)))
+    const toJudge = inSrc
       .filter((path) => !NOT_JUDGED.some((names) => names.test(path)))
       .filter((path) => !named.some((start) => path.startsWith(start)))
+      .filter((path) => !started.has(path.replace(CODE, '')))
       .filter((path) => !isRoute.test(path))
       .map((path) => posix.join(folder, path))
       .filter((path) => !entries.some((e) => `${path}/`.startsWith(`${e}/`)))
+    const inNoGlob = toJudge.filter((path) => !byGlob.has(path))
+    // Globs excuse nothing when knip judged no file beside theirs.
+    const files = inNoGlob.some((path) => seen.has(path)) ? inNoGlob : toJudge
     const missed = files.filter((path) => !seen.has(path))
     // knip also passes over a file whose exports it cannot tell apart, such as one that is
     // imported as a namespace and handed on. So a few may be missing.
@@ -275,7 +291,8 @@ export async function run({ app, settings = {} }) {
   const runs = await Promise.all(
     [false, true].map((production) => judge({ app, production, tree })),
   )
-  for (const found of runs) assertLooked({ app, ...found })
+  for (const [i, found] of runs.entries())
+    assertLooked({ app, production: i === 1, ...found })
   const [all, shipped] = runs.map(({ issues }) =>
     issues.filter((issue) => !isLoadedByHooks({ tree, ...issue })),
   )

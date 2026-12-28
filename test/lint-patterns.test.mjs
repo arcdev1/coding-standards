@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
+import { patternsFor } from '../checks/tanstack-lint/patterns.mjs'
 import { patternExamples } from './pattern-examples.mjs'
 import {
   ESLINTS,
@@ -35,6 +36,27 @@ const HOMES = {
   'src/email/send-email.ts':
     "import nodemailer from 'nodemailer/lib/mailer'\nexport const sendMail = (mail) => nodemailer.send(mail)\n",
   'src/styles.css': ':root {}\n',
+  'src/error/unhandled.ts': `import { createMiddleware } from '@tanstack/react-start'
+export const unhandled = createMiddleware().server(async ({ next }) => {
+  try {
+    return await next()
+  } catch (error) {
+    return answerOf(error)
+  }
+})
+export const csrf = createMiddleware().server(({ next }) => next())
+`,
+  'features/steps/support/ui.ts': `import { expect, type Page } from '@playwright/test'
+export async function openRow(page: Page) {
+  await expect(async () => {
+    await page.getByRole('row').click()
+    await expect(page.getByTestId('inspector')).toBeVisible()
+  }).toPass()
+}
+export const goTo = async (page: Page) => {
+  await page.goto('/')
+}
+`,
   'src/db/index.ts':
     "import '@tanstack/react-start/server-only'\nexport const db = 1\n",
 }
@@ -133,4 +155,92 @@ test('an app with no stylesheet needs no trigger for one', () => {
     lint(synced({ eslint: 'eslint10', files: { ...config, ...HOMES } }))[rule],
     ['vitest.config.ts:1'],
   )
+})
+
+test('a step about an answer or a file is told so, and one about a page is not', async () => {
+  const app = synced({ eslint: 'eslint10', files: HOMES })
+  const load = createRequire(join(ROOT, 'package.json'))
+  const { Linter } = load('eslint10')
+  const { default: config } = await import(
+    pathToFileURL(join(app, 'standards/tanstack-lint/index.mjs')).href
+  )
+  const found = new Linter({ cwd: app, configType: 'flat' }).verify(
+    `Then('a', async ({}) => { await expect.poll(() => readNote('a.md')).not.toContain('b') })
+Then('b', function (this: World) { expect(lastAnswer(this).body).not.toContain('b') })
+Then('c', async ({ page }) => { expect(await names(page)).not.toContain('b') })
+Then('d', async ({ orders }) => { await expect(orders.row).toBeHidden() })
+`,
+    [
+      {
+        files: ['**/*.ts'],
+        languageOptions: { parser: load('@typescript-eslint/parser') },
+      },
+      ...config.filter(({ rules = {} }) => 'standards/absence-only' in rules),
+    ],
+    { filename: join(app, 'features/steps/order.steps.ts') },
+  )
+  assert.deepEqual(
+    found.map(({ message }) => /what the answer has/.test(message)),
+    [true, true, false, false],
+  )
+})
+
+test('one helper for a duplicate is right in any file, and a second one is not', () => {
+  const helper = `export function duplicateOf(error) {
+  return error.cause.code === '23505' ? error.cause.constraint : undefined
+}
+`
+  const app = synced({
+    eslint: 'eslint10',
+    files: { ...HOMES, 'src/order/order-repo.ts': helper },
+  })
+  const found = () => lint(app)['standards/duplicate-code']
+  assert.equal(found(), undefined)
+  write(app, { 'src/line/line-repo.ts': helper })
+  assert.deepEqual(found()?.toSorted(), [
+    'src/line/line-repo.ts:2',
+    'src/order/order-repo.ts:2',
+  ])
+})
+
+test('an app that names its request middleware has to have each one', () => {
+  const app = synced({
+    eslint: 'eslint10',
+    settings: { requestMiddleware: ['unhandled', 'csrf'] },
+    files: {
+      ...HOMES,
+      'src/start.ts':
+        "import { createStart } from '@tanstack/react-start'\nimport { unhandled } from './error/unhandled'\nexport const startInstance = createStart(() => ({ requestMiddleware: [unhandled] }))\n",
+    },
+  })
+  assert.deepEqual(lint(app)['standards/global-middleware'], ['src/start.ts:1'])
+})
+
+test('a rule that looks for a name says which setting holds it', () => {
+  const names = {
+    ownerFields: [],
+    roles: [],
+    stateColumns: [],
+    transports: { context: [], functions: [], modules: [] },
+    transportModules: [],
+    requestMiddleware: ['catchAll'],
+    errorMiddleware: 'errors',
+    duplicateModule: 'src/a.ts',
+    randomModule: 'src/b.ts',
+  }
+  const messages = Object.fromEntries(
+    patternsFor(names).map(({ name, message }) => [name, message]),
+  )
+  for (const [name, setting] of [
+    ['global-middleware', 'requestMiddleware'],
+    ['error-middleware-first', 'errorMiddleware'],
+    ['duplicate-code', 'duplicateModule'],
+    ['random-source', 'randomModule'],
+    ['transport-import', 'transportModules'],
+    ['owner-in-input', 'ownerFields'],
+    ['state-in-update', 'stateColumns'],
+    ['call-in-transaction', 'transports'],
+  ])
+    assert.ok(messages[name].includes(`"${setting}" of tanstack-lint`), name)
+  assert.match(messages['global-middleware'], /`catchAll`/)
 })

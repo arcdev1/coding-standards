@@ -14,11 +14,11 @@ const SCRIPTS = {
 }
 
 /** The findings of this rule, for jobs given as { id: [steps] }. */
-function found(jobs, extra = {}) {
+function found(jobs, extra = {}, scripts = SCRIPTS) {
   const root = tempDir('test-build')
   mkdirSync(join(root, '.git'))
   write(root, {
-    'package.json': { scripts: SCRIPTS },
+    'package.json': { scripts },
     [CI]: JSON.stringify({
       on: 'pull_request',
       jobs: Object.fromEntries(
@@ -74,6 +74,23 @@ test('a deploy that can take a test build is found', () => {
     }),
     at,
   )
+})
+
+test('a script for the tests may call the build script', () => {
+  const scripts = {
+    build: 'vite build',
+    'build:e2e': 'DEMO=1 pnpm build',
+    release: 'pnpm build',
+  }
+  const at = [`${CI}#ship`]
+  const ships = (...commands) =>
+    found({ ship: [...commands.map(sh), DEPLOY] }, {}, scripts)
+  assert.deepEqual(ships('pnpm build:e2e'), at)
+  // It makes the production build as well, in either order.
+  assert.deepEqual(ships('pnpm build:e2e', 'pnpm build'), [])
+  assert.deepEqual(ships('pnpm build && pnpm build:e2e'), [])
+  assert.deepEqual(ships('pnpm build:e2e && pnpm release'), [])
+  assert.deepEqual(ships('pnpm release'), [])
 })
 
 test('a deploy of the production build is fine', () => {

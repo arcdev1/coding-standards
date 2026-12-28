@@ -8,7 +8,7 @@
     "edited.mjs",
     "from-snapshot.mjs"
   ],
-  "packages": ["pg", "vitest"],
+  "packages": ["pg", "vitest", "drizzle-kit"],
   "wiring": {
     "kind": "test",
     "file": "src/db/schema-standard.test.ts",

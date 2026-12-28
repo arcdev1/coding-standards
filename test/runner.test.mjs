@@ -21,6 +21,7 @@ import {
   only,
   profileChecks,
   readJson,
+  ROOT,
   runner,
   tempDir,
   WIRED,
@@ -815,6 +816,61 @@ test('an exempt entry written before the first --baseline is not seeded too', ()
   assert.equal(lint(app)[rule], undefined)
 })
 
+/** A folder with the runner alone, and what stands in it. */
+function newFolder() {
+  const dir = tempDir('new')
+  const file = 'scripts/standards-sync.mjs'
+  write(dir, { [file]: readFileSync(join(ROOT, file), 'utf8') })
+  return { dir, files: () => readdirSync(dir, { recursive: true }).sort() }
+}
+const FLAGS = [
+  ...['--check', '--init', '--baseline', '--exceptions'],
+  ...['--dest', '--source', '--help'],
+]
+
+test('a flag that the runner does not know is refused before it writes', () => {
+  const { dir, files } = newFolder()
+  const before = files()
+  for (const flag of ['--chek', '--dry-run', '-h', '--dest=/x', '--no-check']) {
+    for (const args of [[flag], [flag, '--init'], ['--help', flag]]) {
+      const { code, out } = runner(dir, ['--source', source, ...args])
+      assert.equal(code, 1, out)
+      assert.ok(out.includes(`does not know ${flag}.`), out)
+      for (const known of FLAGS) assert.ok(out.includes(known), out)
+    }
+    assert.deepEqual(files(), before)
+  }
+})
+
+test('--help names each flag and changes nothing', () => {
+  const { dir, files } = newFolder()
+  const before = files()
+  for (const more of [[], ['--init'], ['--baseline']]) {
+    const args = ['--source', source, '--help', ...more]
+    const { code, out } = runner(dir, args)
+    assert.equal(code, 0, out)
+    for (const flag of FLAGS)
+      assert.match(out, new RegExp(`^  ${flag}\\b.* \\w+`, 'm'))
+    assert.match(out, /Without a flag/)
+    assert.deepEqual(files(), before)
+  }
+})
+
+test('the calls that apps make still work', () => {
+  // The first sync of an app needs no file of its own.
+  const { dir, files } = newFolder()
+  sync(dir)
+  assert.ok(files().includes('.standards-version'))
+  // pnpm hands on the `--` of `pnpm standards:sync -- --init`.
+  assert.match(runner(dir, ['--', '--init']).out, /left\. Do them in order/)
+
+  const other = tempDir('other')
+  const args = ['--source', source, '--dest', other]
+  assert.equal(runner(dir, args).code, 0)
+  assert.ok(existsSync(join(other, '.standards-version')))
+  assert.match(runner(dir, ['--source', source, '.']).out, /up to date/)
+})
+
 test('--init on a new app syncs, says what to do, and edits nothing of its own', () => {
   const app = makeApp({
     files: {
@@ -834,7 +890,7 @@ test('--init on a new app syncs, says what to do, and edits nothing of its own',
   )
   for (const line of [
     '"standards:check": "node scripts/standards-sync.mjs --check"',
-    'pnpm add -D eslint pg vitest',
+    'pnpm add -D eslint typescript pg vitest drizzle-kit',
     '/standards/',
     "import standards from './standards/tanstack-lint/index.mjs'",
     'await assertSchemaStandard({ client: db.$client })',
@@ -866,6 +922,7 @@ test('--init reports an adopted app as done', () => {
           'standards:check': 'node scripts/standards-sync.mjs --check',
         },
         devDependencies: {
+          'drizzle-kit': '1',
           eslint: '1',
           pg: '1',
           vitest: '1',
@@ -893,6 +950,7 @@ for (const [profile, names] of Object.entries({
     'import-loops',
     'dead-code',
     'copied-code',
+    'generated-code',
     'ci-workflows',
     'migrations',
     'permission-census',

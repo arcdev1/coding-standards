@@ -4,6 +4,8 @@
 // hand edit. The app's own typescript-eslint runs them, so they follow the TypeScript
 // version the app has. index.mjs counts them against the baseline.
 
+import { bare, functionsAround, variableOf } from './nodes.mjs'
+
 /** The app's typescript-eslint: its parser and its rules, from the package that has it. */
 async function loadTypeScriptLint() {
   for (const name of ['@tanstack/eslint-config', 'typescript-eslint']) {
@@ -122,6 +124,40 @@ const isClientModule = ({ filename, sourceCode }) =>
       node.specifiers.some((s) => /^use[A-Z]/.test(s.imported?.name)),
   )
 
+/** True when a function, such as the one that `finally` gets, returns a promise. */
+const returnsPromise = (node, { sourceCode }) =>
+  sourceCode.parserServices
+    .getTypeAtLocation(node)
+    .getCallSignatures()
+    .some((signature) => signature.getReturnType().getProperty('then'))
+
+/**
+ * True for a promise that cannot fail: `.catch(…)` or `.then(yes, no)` ends its chain, with
+ * at most a `.finally(…)` after it, also through a `const` of the same function.
+ */
+function isHandledBefore(node, context) {
+  const call = bare(node)
+  if (call?.type === 'Identifier') {
+    const [definition] = variableOf(call, context)?.defs ?? []
+    return (
+      definition?.type === 'Variable' &&
+      definition.parent.kind === 'const' &&
+      functionsAround(definition.node)[0] === functionsAround(call)[0] &&
+      isHandledBefore(definition.node.init, context)
+    )
+  }
+  if (call?.type !== 'CallExpression') return false
+  const { arguments: given, callee } = call
+  const method = callee.property?.name
+  if (method === 'catch') return given.length > 0
+  if (method === 'then') return given.length > 1
+  return (
+    method === 'finally' &&
+    !given.some((argument) => returnsPromise(argument, context)) &&
+    isHandledBefore(callee.object, context)
+  )
+}
+
 /** `void` before work that can fail. A promise without `void` is `floating-promise`'s. */
 export const voidPromises = ({ context, report }) =>
   isClientModule(context)
@@ -131,16 +167,38 @@ export const voidPromises = ({ context, report }) =>
         options: [{ ignoreVoid: false, allowForKnownSafeCalls: SAFE_CALLS }],
         context,
         report: ({ node }) => {
-          if (node.expression?.operator === 'void') report(node)
+          if (
+            node.expression?.operator === 'void' &&
+            !isHandledBefore(node.expression.argument, context)
+          )
+            report(node)
         },
       })
+
+/**
+ * True when a `default` takes what a `string` or a `number` holds. Such a type has no list
+ * of cases, also with `null` beside it, so no `never` check fits.
+ */
+function isOpen(node, { sourceCode }) {
+  const { program, getTypeAtLocation } = sourceCode.parserServices
+  const type = getTypeAtLocation(node)
+  const checker = program.getTypeChecker()
+  return (
+    node.parent.cases.some(({ test }) => test === null) &&
+    (type.types ?? [type]).some((part) =>
+      /^(string|number|bigint)$/.test(checker.typeToString(part)),
+    )
+  )
+}
 
 export const switchExhaustiveness = ({ context, report }) =>
   visitorOf({
     name: 'switch-exhaustiveness-check',
     options: [{ considerDefaultExhaustiveForUnions: false }],
     context,
-    report: ({ node }) => report(node),
+    report: ({ node }) => {
+      if (!isOpen(node, context)) report(node)
+    },
   })
 
 export const unusedCaughtErrors = ({ context, report }) =>

@@ -1,8 +1,10 @@
-// The imports that dependency-cruiser does not report, for the import-loop check:
-// `import.meta.glob(…)` and an `import()` whose path holds an expression.
+// `import.meta.glob(…)` and an `import()` whose path holds an expression. `import-loops` adds
+// them to the imports that dependency-cruiser reports. `dead-code` asks which files a glob
+// starts, as knip judges no export of those.
 //
 // Vendored from arcdev1/coding-standards. Do not edit: `standards:check` fails on a
-// hand edit. index.mjs adds what this finds to the imports that it read.
+// hand edit. The original is scripts/shared/late-imports.mjs there, and `pnpm build` copies
+// it into the folder of each check that lists it in its check.json.
 
 import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -40,15 +42,16 @@ function matchesOf({ source, patterns, files }) {
   )
 }
 
-/** Whether the options of `import.meta.glob` ask for the text or address of a file. */
-function readsText({ ts, options }) {
-  if (!options || !ts.isObjectLiteralExpression(options)) return false
-  return options.properties.some(
-    (p) =>
-      ts.isPropertyAssignment(p) &&
-      ['as', 'query'].includes(p.name.text) &&
-      /\b(raw|url)\b/.test(p.initializer.getText()),
-  )
+/** `raw` or `url` when the options of `import.meta.glob` ask for a file's text or address. */
+function textAskedBy({ ts, options }) {
+  if (!options || !ts.isObjectLiteralExpression(options)) return undefined
+  return options.properties
+    .filter(
+      (p) =>
+        ts.isPropertyAssignment(p) && ['as', 'query'].includes(p.name.text),
+    )
+    .map((p) => /\b(raw|url)\b/.exec(p.initializer.getText())?.[1])
+    .find(Boolean)
 }
 
 /** Whether `Object.keys(…)` holds the call, which then names files and loads none. */
@@ -61,17 +64,21 @@ function readsNames({ ts, call }) {
   )
 }
 
-/** The calls in one file: [{ line, written, patterns, computed }],
- * patterns null when unknown, computed for an `import()`. */
+/**
+ * The calls in one file: [{ line, written, patterns, computed, gives }]. `patterns` is null
+ * when unknown, `computed` stands for an `import()`, and `gives` is `raw`, `url` or `names`
+ * for a glob that loads no file as code.
+ */
 function callsIn({ ts, source, text }) {
   const file = ts.createSourceFile(source, text, ts.ScriptTarget.Latest, true)
   const calls = []
-  const add = ({ node, written, patterns, computed = false }) =>
+  const add = ({ node, written, patterns, computed = false, gives }) =>
     calls.push({
       line: file.getLineAndCharacterOfPosition(node.getStart()).line + 1,
       written: written.replace(/\s+/g, ' '),
       patterns,
       computed,
+      gives,
     })
   const visit = (node) => {
     ts.forEachChild(node, visit)
@@ -93,15 +100,16 @@ function callsIn({ ts, source, text }) {
     } else if (
       ts.isPropertyAccessExpression(node.expression) &&
       ts.isMetaProperty(node.expression.expression) &&
-      /^glob(Eager)?$/.test(node.expression.name.text) &&
-      !readsText({ ts, options }) &&
-      !readsNames({ ts, call: node })
+      /^glob(Eager)?$/.test(node.expression.name.text)
     ) {
       const list = ts.isArrayLiteralExpression(first) ? first.elements : [first]
       const literal = list.every(ts.isStringLiteralLike)
       add({
         ...{ node, written: first.getText() },
         patterns: literal ? list.map((e) => e.text) : null,
+        gives:
+          textAskedBy({ ts, options }) ??
+          (readsNames({ ts, call: node }) ? 'names' : undefined),
       })
     }
   }
@@ -126,7 +134,8 @@ export function addLateImports({ app, folder, modules }) {
     const text = existsSync(file) ? readFileSync(file, 'utf8') : ''
     if (!MAY_HOLD_ONE.test(text)) return module
     ts ??= loadTypeScript(app)
-    const late = callsIn({ ts, source, text }).flatMap((call) => {
+    const calls = callsIn({ ts, source, text }).filter(({ gives }) => !gives)
+    const late = calls.flatMap((call) => {
       const { line, written, patterns } = call
       const found = patterns ? matchesOf({ source, patterns, files }) : []
       // A glob may match no script: `*.md` leads to none.
@@ -140,4 +149,37 @@ export function addLateImports({ app, folder, modules }) {
     return { source, dependencies: [...dependencies, ...late] }
   })
   return { modules: added, unknown }
+}
+
+/** Whether a pattern takes in a file of any name in any folder of src/. */
+const takesAll = ({ source, pattern }) =>
+  ['ts', 'tsx', 'js', 'jsx'].some(
+    (ending) =>
+      matchesOf({ source, patterns: [pattern], files: [`src/a/b.${ending}`] })
+        .length > 0,
+  )
+
+/**
+ * The files of `files` that a glob in one of `sources` starts, as knip counts them: it reads
+ * the pattern alone, and passes over a glob for the text of a file. Every path is from the
+ * package's `folder`. A pattern for all of src/ starts none, so it excuses nothing.
+ */
+export function startedByGlob({ app, folder, sources, files }) {
+  let ts
+  return sources.flatMap((source) => {
+    const text = readFileSync(join(app, folder, source), 'utf8')
+    if (!/\bimport\.meta\.glob/.test(text)) return []
+    ts ??= loadTypeScript(app)
+    return callsIn({ ts, source, text })
+      .filter((call) => call.patterns && !call.computed && call.gives !== 'raw')
+      .flatMap(({ patterns }) =>
+        matchesOf({
+          source,
+          patterns: patterns.filter(
+            (pattern) => !takesAll({ source, pattern }),
+          ),
+          files,
+        }),
+      )
+  })
 }

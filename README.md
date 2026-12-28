@@ -109,7 +109,8 @@ them all. A reference or a check a later sync no longer names is removed.
 
 `node scripts/standards-sync.mjs --init` does the first sync and prints every step above
 that is still to do, with the exact commands and lines. It edits none of your own files,
-and you can run it again to see what is left.
+and you can run it again to see what is left. `--help` prints each flag, and a flag that the
+runner does not know is refused before it writes anything.
 
 - **`standards:sync`** fetches the core, your profiles, the references and checks they
   (or your config and local profiles) name, and `VERSION` at the canonical `main` HEAD, pins
@@ -146,7 +147,7 @@ to `standards/<name>/`. You import it, and never edit it.
 | ------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
 | `tanstack-lint`     | ESLint rules for a TanStack Start app, on ESLint 9 or 10                                     | `eslint`                                                |
 | `postgres-schema`   | A test that reads a migrated PostgreSQL 15+ database's catalog                               | `pg`, `vitest`                                          |
-| `import-loops`      | Refuses a loop of imports between files, an import that points up the layers, and one of another slice's repository | `dependency-cruiser` 18, `typescript`, a `tsconfig.json` |
+| `import-loops`      | Refuses a loop of imports between files or slices, an import that points up the layers, and one of another slice's repository | `dependency-cruiser` 18, `typescript`, a `tsconfig.json` |
 | `dead-code`         | Refuses a file, an export, a type or a package that nothing uses, and an export that only tests use | `knip` 6                                                |
 | `copied-code`       | Refuses a new copy of a piece of code, of 100 tokens or more                                 | `jscpd` 5                                               |
 | `ci-workflows`      | Rules for GitHub and Gitea workflow files                                                    | `yaml` 2                                                |
@@ -162,6 +163,7 @@ to `standards/<name>/`. You import it, and never edit it.
 | `test-isolation`    | A test run sends nothing outside and runs on a database of its own                           | `typescript` |
 | `signed-in`         | A service knows who is acting, and every role has one shell                                  | `typescript` |
 | `accessibility-suites` | The token test and the browser check cover each theme, token pair, page and state         | `typescript` |
+| `generated-code`    | The committed route tree is what the router's generator writes                               | `typescript` |
 | `host-rules`        | Asks GitHub or Gitea, on a schedule, whether the branch rules still hold                     | `yaml`                                                  |
 | `client-canary`     | Looks for server values in the client build, in CI                                           | `yaml`                                                  |
 | `agent-files`       | Refuses over 5,000 characters of `AGENTS.md`, `CLAUDE.md` and rules that an agent loads     | git                                                     |
@@ -567,8 +569,9 @@ entry that `entry` names, and an id that has another name, such as a slug.
 Only the owner approves a loosened guard (core §12). The check `loosening` lists what a change loosens:
 a higher count, a new exemption, a changed setting, a new hook for tests, a new file that counts as used for its
 name, a gate command that is gone or narrower, a vendored
-file that differs from its release, a test setting that allows more, a change of which tests run, or a
-new config that a tool may load in place of the old one. For CI it compares the workflow folder that each
+file that differs from its release, a test setting that allows more, a change of which tests run, a
+deny rule that is taken out of `.claude/settings.json`, or a new config that a tool may load in place of
+the old one. For CI it compares the workflow folder that each
 host reads. `standards:check` prints the list and fails nothing for it. The job `standards-approval` fails until the owner has approved each line.
 
 **A change to a profile is on the list too,** because a profile decides which rules of the vendored text
@@ -599,7 +602,13 @@ In CI the list needs the history: give the checkout of that step `fetch-depth: 0
 4. Then require the check in the rule of the default branch. Its name is `standards-approval` on GitHub,
    and `standards-approval / standards-approval (pull_request_target)` on Gitea. Require it on a release
    branch after the first promotion that carries the file.
-5. Keep "Dismiss stale approvals" off in the rule. An approval then stands after a new commit that adds
+5. In the same rule, require that a branch is up to date before it merges. On GitHub that is "Require
+   branches to be up to date before merging", `strict_required_status_checks_policy` in the API. On Gitea
+   it is "Block merge if pull request is outdated", `block_on_outdated_branch`. Why: the job compares with
+   the default branch of that moment, and nothing starts it when that branch moves. A green result can
+   then hide a loosening. An update of the branch starts the job again, and an approval stands. It starts
+   the rest of CI again too, so update the branch before you set `ready-to-merge`.
+6. Keep "Dismiss stale approvals" off in the rule. An approval then stands after a new commit that adds
    no loosening.
 
 **How the owner approves:**

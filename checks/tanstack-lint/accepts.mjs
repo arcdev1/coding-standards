@@ -202,7 +202,8 @@ function onlyParses(node, context) {
 const NEEDS_ELEMENT =
   /^(toHave(Attribute|Text|Class|CSS|Id|Values?|Role|JSProperty|AccessibleName|AccessibleDescription)|toContain(Text|Class)|toBe(Checked|Disabled|Enabled|Editable|Empty|Focused)|toMatchAriaSnapshot)$/
 const TAKES_LIST = /^to(Have|Contain)(Text|Class)$/
-const PRESENCE = /^(toBe(Visible|Attached|InViewport)|toHave(Count|URL|Title))$/
+const PRESENCE =
+  /^(toBe(Visible|Hidden|Attached|InViewport)|toHave(Count|URL|Title))$/
 // Playwright waits for the element before each of these.
 const ACTION =
   /^(click|dblclick|tap|fill|check|uncheck|selectOption|hover|setInputFiles)$/
@@ -231,7 +232,8 @@ function assertionOf(call, context) {
   const matcher = property.name
   const [first] = call.arguments
   const isAbsence = isNegated
-    ? !NEEDS_ELEMENT.test(matcher) ||
+    ? // `not.toBeHidden()` needs an element that shows.
+      !(NEEDS_ELEMENT.test(matcher) || matcher === 'toBeHidden') ||
       (TAKES_LIST.test(matcher) && !isOneText(first, context))
     : matcher === 'toBeHidden' ||
       (matcher === 'toHaveCount' && first?.value === 0)

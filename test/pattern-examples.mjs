@@ -359,6 +359,7 @@ export const patternExamples = {
       "Then('x', async ({ page }) => { await expect(row).not.toBeChecked(); await expect(a).toBeHidden() })",
       "Then('x', async ({ page }, name: string) => { await expect(page.getByRole('row')).not.toHaveText(name) })",
       "Then('x', async ({ page }) => { await expect(page.getByRole('row')).not.toHaveClass(/sent/) })",
+      "Then('x', async ({ page }) => { await expect(row).not.toBeHidden(); await expect(a).toHaveCount(0) })",
       // The step opens it first.
       "Then('x', async ({ page }) => { await page.getByRole('row').click(); await expect(a).toHaveCount(0) })",
       "import { openRow } from './support/ui'\nThen('x', async ({ page }) => { await openRow(page); await expect(a).toHaveCount(0) })",

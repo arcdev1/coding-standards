@@ -4,7 +4,12 @@
 // hand edit. index.mjs makes a rule of each entry. `selectors` takes the app's names
 // from app-names.mjs. `accept` turns down a match that other code shows to be right.
 
-import { accepts, hasErrorHandler, readsNoPage } from './accepts.mjs'
+import {
+  accepts,
+  catchesErrors,
+  hasErrorHandler,
+  readsNoPage,
+} from './accepts.mjs'
 
 /** A transaction: db.transaction(…) and the helper inTransaction(…). */
 const TX =
@@ -98,7 +103,7 @@ const PATTERNS = [
     name: 'owner-in-input',
     ...APP,
     message:
-      'Take the owner from `context`: a client that sends it can write to another owner (§8).',
+      'Take the owner from `context`: a client that sends it can write to another owner (§8). The fields that name an owner here are the "ownerFields" of tanstack-lint in .standards.json.',
     selectors: (s) =>
       when(s.ownerFields, [
         `CallExpression[callee.property.name=/^(object|strictObject|looseObject|extend|safeExtend)$/] > ObjectExpression > Property[key.name=${any(s.ownerFields)}]`,
@@ -158,7 +163,7 @@ const PATTERNS = [
     name: 'call-in-transaction',
     ...APP,
     message:
-      'Call it after the commit: here it holds a connection and row locks, and a rollback cannot take it back (§7.5).',
+      'Call it after the commit: here it holds a connection and row locks, and a rollback cannot take it back (§7.5). What sends something here goes under "transports" of tanstack-lint in .standards.json.',
     selectors: (s) => [
       `${TX} CallExpression[callee.name="fetch"]`,
       ...when(s.transports.context, [
@@ -174,7 +179,7 @@ const PATTERNS = [
     name: 'state-in-update',
     ...APP,
     message:
-      'Leave the state out: a form that saves the record would set any state it was sent. Give each move a call of its own (§8.2).',
+      'Leave the state out: a form that saves the record would set any state it was sent. Give each move a call of its own (§8.2). The columns that hold a state here are the "stateColumns" of tanstack-lint in .standards.json.',
     selectors: (s) =>
       when(s.stateColumns, [
         `VariableDeclarator[id.name=/update/i] CallExpression[callee.property.name=/^(object|strictObject|extend|safeExtend)$/] > ObjectExpression > Property[key.name=${any(s.stateColumns)}]`,
@@ -314,6 +319,8 @@ const PATTERNS = [
     files: ['src/start.ts'],
     message: (s) =>
       `Put \`${s.errorMiddleware}\` first: it catches only what runs after it (§9).${elsewhere('errorMiddleware')}`,
+    acceptFor: (s) =>
+      s.errorMiddleware === 'errorMiddleware' ? catchesErrors : undefined,
     selectors: (s) => [
       `Property[key.name="functionMiddleware"] > ArrayExpression > .elements:first-child:not([name="${s.errorMiddleware}"])`,
     ],

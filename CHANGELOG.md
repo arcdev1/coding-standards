@@ -74,7 +74,7 @@ setting that it does not know.
   version 29. The check prints a note that names the key. From version 29 on, `id-token: write` works where the
   cloud can reach the Gitea.
 - **`duplicate-code`:** the app's one function that reads the code and the constraint from the error's `cause`, in any
-  file. **`global-middleware`:** an error handler in `requestMiddleware` under another name.
+  file. **`global-middleware`** and **`error-middleware-first`:** an error handler under another name.
 - **`second-shell`:** a `nav` that links only to places on its own page, which is a table of contents.
 - **`client-canary-test-build`:** a test script that calls the build script, such as `"build:e2e": "DEMO=1 pnpm build"`.
 - **`ci-smoke-check`:** an upload of a test report with `aws s3 cp` or `sync`.

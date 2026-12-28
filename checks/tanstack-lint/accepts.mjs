@@ -269,10 +269,12 @@ function definedAs(name, context) {
 const bodyOfCalled = ({ callee }, context) =>
   callee.type === 'Identifier' ? definedAs(callee, context)?.body : undefined
 
-/** True for `src/start.ts` whose request middleware catches what fails after it. */
-export function hasErrorHandler(program, context) {
-  const catches = (node) =>
-    [...within(node, context)].some(
+/** True for the name of a middleware that catches what fails after it. */
+export function catchesErrors(name, context) {
+  const made = name?.type === 'Identifier' && definedAs(name, context)
+  return (
+    Boolean(made) &&
+    [...within(made, context)].some(
       ({ type, block, handler }) =>
         type === 'TryStatement' &&
         handler &&
@@ -280,18 +282,18 @@ export function hasErrorHandler(program, context) {
           (n) => n.type === 'CallExpression' && calleeName(n) === 'next',
         ),
     )
-  return [...within(program, context)].some(
+  )
+}
+
+/** True for `src/start.ts` whose request middleware holds such a one. */
+export const hasErrorHandler = (program, context) =>
+  [...within(program, context)].some(
     ({ type, key, value }) =>
       type === 'Property' &&
       key.name === 'requestMiddleware' &&
       value.type === 'ArrayExpression' &&
-      value.elements.some((element) => {
-        const made =
-          element?.type === 'Identifier' && definedAs(element, context)
-        return made && catches(made)
-      }),
+      value.elements.some((element) => catchesErrors(element, context)),
   )
-}
 
 /** True for the app's one function that reads the constraint from the error's `cause`. */
 function isOnlyHelper(node, context) {

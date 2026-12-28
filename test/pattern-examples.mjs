@@ -247,8 +247,10 @@ export const patternExamples = {
     file: 'src/start.ts',
     fail: [
       'export const startInstance = createStart(() => ({ requestMiddleware: [a], functionMiddleware: [contextMiddleware, errorMiddleware] }))',
+      "import { csrf, unhandled } from './error/unhandled'\nexport const startInstance = createStart(() => ({ requestMiddleware: [requestErrorMiddleware], functionMiddleware: [csrf, unhandled] }))",
     ],
     pass: [
+      "import { csrf, unhandled } from './error/unhandled'\nexport const startInstance = createStart(() => ({ requestMiddleware: [requestErrorMiddleware], functionMiddleware: [unhandled, csrf] }))",
       'export const startInstance = createStart(() => ({ requestMiddleware: [a], functionMiddleware: [errorMiddleware, contextMiddleware] }))',
     ],
   },

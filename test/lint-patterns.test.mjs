@@ -237,6 +237,9 @@ test('a rule that looks for a name says which setting holds it', () => {
     ['duplicate-code', 'duplicateModule'],
     ['random-source', 'randomModule'],
     ['transport-import', 'transportModules'],
+    ['owner-in-input', 'ownerFields'],
+    ['state-in-update', 'stateColumns'],
+    ['call-in-transaction', 'transports'],
   ])
     assert.ok(messages[name].includes(`"${setting}" of tanstack-lint`), name)
   assert.match(messages['global-middleware'], /`catchAll`/)

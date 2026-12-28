@@ -13,7 +13,7 @@ app records what it already has with `--baseline`, so none of its existing code 
 code is held to the check. `standards:check` still fails between the sync and that first
 `--baseline`, so both go in one pull request.
 
-## 6.4.0 — 2026-12-28
+## 6.5.0 — 2026-12-28
 
 Three lint rules hold the first parts of who owns the data. They are in `tanstack-lint`, so only a
 `tanstack-start` app gets them.
@@ -62,7 +62,7 @@ Rules whose meaning changes:
 **Not a check:** an owner id in a `*Payload` type. The payload of an administrator who picks an account looks
 the same as a faulty one, so that part is a judgment.
 
-## 6.3.2 — 2026-12-28
+## 6.4.1 — 2026-12-28
 
 Two rules are deleted, with the owner's yes (core §5.4). A tool could decide each of them, and neither is
 worth a check.

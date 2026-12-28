@@ -109,6 +109,9 @@ describe('the root files count together', () => {
       over({ 'CLAUDE.md': chars(LIMIT), '.claude/CLAUDE.md': chars(2) }),
       { 'CLAUDE.md': 2 },
     )
+    assert.deepEqual(over({ '.claude/CLAUDE.md': chars(LIMIT + 1) }), {
+      '.claude/CLAUDE.md': 1,
+    })
   })
 })
 

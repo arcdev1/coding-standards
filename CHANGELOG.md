@@ -13,6 +13,32 @@ app records what it already has with `--baseline`, so none of its existing code 
 code is held to the check. `standards:check` still fails between the sync and that first
 `--baseline`, so both go in one pull request.
 
+## 6.6.0 — 2026-12-28
+
+Fewer false alarms in the check for unused code, and more rules with a check. Old faults stay in the
+baseline, so only new code is held to the new rules.
+
+**What an app does,** in one pull request:
+
+1. **Sync.** Copy the new `scripts/standards-sync.mjs` into the app, then run it.
+2. **Baseline.** Run `node scripts/standards-sync.mjs --baseline`, and commit the file.
+3. **Clean up.** An `entry` of `dead-code` for a file that another file names is no longer needed. Delete it.
+
+<!-- rules -->
+
+Changed:
+
+- **`dead-code` counts a file as used when another file names it** with its ending, in a quoted path in code,
+  JSON or Terraform. In Terraform, a path to its folder counts too. A comment, a page, a list of files for a tool,
+  and a file that is unused itself name nothing. A name that two files share, or `index` or `main`, counts only
+  with its folder. When the last mention goes, the file is unused again.
+- **It knows two more files that start by their names:** `main.js` beside a `mod.json`, and `register` in a file
+  under `modules` of a `hooks.json`.
+- **An `@internal` hook counts only when a test imports it.** One that nothing imports is unused code, so
+  `dead-code` reports it and `loosening` does not ask the owner about it.
+- **`loosening` and `dead-code` read the path aliases in `tsconfig.json`,** and an import of a whole module. A hook
+  that production imports by `@/` gives no line.
+
 ## 6.5.0 — 2026-12-28
 
 Three new checks, and four new rules in the checks that are there. Only the owner accepts an exception, for

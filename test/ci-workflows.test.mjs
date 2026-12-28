@@ -899,28 +899,27 @@ test('an accepted finding of zizmor covers one place, and names why', () => {
   assert.deepEqual(left(audit([], AT)), [[], [AT]])
 })
 
-test('a Gitea that no cloud can reach may sign in with a stored key, for a reason', () => {
+test('a stored key is a finding on GitHub, and a note on Gitea', (t) => {
   const deploy = workflow({
     on: 'push:\n  branches: [main]',
     steps: `- run: scripts/deploy.sh\n  env:\n    AWS_SECRET_ACCESS_KEY: "\${{ secrets.AWS_KEY }}"`,
   })
-  const app = repo({ [CI]: deploy, '.gitea/workflows/deploy.yml': deploy })
-  const stored = (settings) =>
-    run({ app, settings })
+  const log = t.mock.method(console, 'log', () => {})
+  const stored = (files) =>
+    run({ app: repo(files) })
       .findings.filter(({ rule }) => rule.endsWith('ci-long-lived-credential'))
       .map(({ file }) => file)
-  assert.deepEqual(stored({}), [CI, '.gitea/workflows/deploy.yml'])
-  assert.deepEqual(stored({ closedForge: 'on the office network' }), [CI])
-  assert.throws(() => stored({ closedForge: ' ' }), /is the reason why/)
-  assert.throws(() => stored({ closedForge: true }), /is the reason why/)
-  assert.throws(
-    () =>
-      run({
-        app: repo({ [CI]: NIGHTLY }),
-        settings: { closedForge: 'on the office network' },
-      }),
-    /no workflow is in \.gitea/,
+  assert.deepEqual(stored({ [CI]: deploy }), [CI])
+  assert.equal(log.mock.callCount(), 0)
+  const both = { [CI]: deploy, '.gitea/workflows/deploy.yml': deploy }
+  assert.deepEqual(stored(both), [CI])
+  assert.equal(log.mock.callCount(), 1)
+  const [note] = log.mock.calls[0].arguments
+  assert.match(
+    note,
+    /\.gitea\/workflows\/deploy\.yml#build AWS_SECRET_ACCESS_KEY/,
   )
+  assert.doesNotMatch(note, /\.github/)
 })
 
 test('an accepted finding has a place and a reason, and the owner sees it', () => {
@@ -944,7 +943,7 @@ test('an accepted finding has a place and a reason, and the owner sees it', () =
   assert.throws(judged({ acepted: [] }), /"acepted" is not a setting/)
   // `loosening` shows the owner a setting that check.json names here, also a new one.
   const manifest = readJson(ROOT, 'checks/ci-workflows/check.json')
-  assert.deepEqual(manifest.exceptions, ['accepted', 'closedForge'])
+  assert.deepEqual(manifest.exceptions, ['accepted'])
   assert.match(manifest.settings[0], /^accepted: /)
 })
 

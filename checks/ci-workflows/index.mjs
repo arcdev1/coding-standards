@@ -45,8 +45,7 @@ import {
   yamlFiles,
 } from './read.mjs'
 
-const GITEA = '.gitea/workflows'
-const WORKFLOW_FOLDERS = ['.github/workflows', GITEA]
+const WORKFLOW_FOLDERS = ['.github/workflows', '.gitea/workflows']
 const BUILT_IN_TOKENS = ['GITHUB_TOKEN', 'GITEA_TOKEN', 'FORGEJO_TOKEN']
 
 /** The workflow files of the repository, without the approval job that the standard ships. */
@@ -67,20 +66,15 @@ export function workflowFiles(app) {
 
 const isText = (value) => typeof value === 'string' && value.trim() !== ''
 
-const SETTINGS = ['accepted', 'closedForge']
-
-/**
- * The settings, checked: the findings of zizmor that have to stay, as [{ at, reason }],
- * and why no cloud can reach the Gitea that runs the workflows, or undefined.
- */
+/** The settings, checked: the findings of zizmor that have to stay, as [{ at, reason }]. */
 export function readSettings(settings) {
   const stop = (message) => {
     throw new Error(`.standards.json, ci-workflows: ${message}`)
   }
-  const unknown = Object.keys(settings).find((key) => !SETTINGS.includes(key))
+  const unknown = Object.keys(settings).find((key) => key !== 'accepted')
   if (unknown !== undefined)
-    stop(`"${unknown}" is not a setting. There are ${SETTINGS.join(' and ')}`)
-  const { accepted = [], closedForge } = settings
+    stop(`"${unknown}" is not a setting. The only one is accepted`)
+  const { accepted = [] } = settings
   if (
     !Array.isArray(accepted) ||
     !accepted.every(
@@ -93,18 +87,12 @@ export function readSettings(settings) {
     stop(
       'each entry of "accepted" has only "at", as zizmor.mjs prints it, and a reason',
     )
-  if (closedForge !== undefined && !isText(closedForge))
-    stop('"closedForge" is the reason why no cloud can reach this Gitea')
-  return { accepted, closedForge }
+  return accepted
 }
 
 export function run({ app, owner, settings = {} }) {
-  const { closedForge } = readSettings(settings)
+  readSettings(settings)
   const { root, files } = workflowFiles(app)
-  if (closedForge && !files.some((file) => file.startsWith(GITEA)))
-    throw new Error(
-      `.standards.json, ci-workflows: "closedForge" is for a Gitea, and no workflow is in ${GITEA}. Delete it`,
-    )
   const workflows = files.map((file) => readWorkflow({ root, file }))
   const actions = localActions({ root, workflows })
   const appFolder = relative(root, app) || '.'
@@ -125,14 +113,7 @@ export function run({ app, owner, settings = {} }) {
       ...timeouts(workflow),
       ...smokeChecks({ workflow, actions, root, app, appFolder }),
       ...readyMark({ workflow, actions, owner }),
-      ...patterns({
-        workflow,
-        actions,
-        root,
-        app,
-        appFolder,
-        canSignIn: !(closedForge && workflow.file.startsWith(GITEA)),
-      }),
+      ...patterns({ workflow, actions, root, app, appFolder }),
     ]),
     ...[...actions.values()]
       .filter(Boolean)
@@ -147,8 +128,20 @@ export function run({ app, owner, settings = {} }) {
     ...protectedStores({ root }),
     ...schedule({ workflows, root }),
   ]
-  return { findings, explain }
+  const stored = findings.filter(isStoredOnGitea)
+  if (stored.length > 0)
+    console.log(
+      `ci-workflows: a deploy on Gitea signs in with a stored key, which works until somebody takes it back: ${stored.map(({ at }) => at).join(', ')}. Gitea gives a job no identity token before version 29. From then on, sign in with id-token: write in the job.`,
+    )
+  return {
+    findings: findings.filter((finding) => !isStoredOnGitea(finding)),
+    explain,
+  }
 }
+
+/** A stored key where the host may have nothing better. It is named, and no finding. */
+const isStoredOnGitea = ({ rule, file }) =>
+  rule === 'standards/ci-long-lived-credential' && file.startsWith('.gitea/')
 
 const explain = (fresh) =>
   fresh.map(

@@ -4,7 +4,7 @@
 // hand edit. The app's own typescript-eslint runs them, so they follow the TypeScript
 // version the app has. index.mjs counts them against the baseline.
 
-import { bare, variableOf } from './nodes.mjs'
+import { bare, functionsAround, variableOf } from './nodes.mjs'
 
 /** The app's typescript-eslint: its parser and its rules, from the package that has it. */
 async function loadTypeScriptLint() {
@@ -131,27 +131,30 @@ const returnsPromise = (node, { sourceCode }) =>
     .getCallSignatures()
     .some((signature) => signature.getReturnType().getProperty('then'))
 
-/** True for `done` and `done.finally(…)`, where `const done = work().then(yes, no)`. */
+/**
+ * True for a promise that cannot fail: `.catch(…)` or `.then(yes, no)` ends its chain, with
+ * at most a `.finally(…)` after it, also through a `const` of the same function.
+ */
 function isHandledBefore(node, context) {
   const call = bare(node)
-  if (call.type === 'Identifier') {
+  if (call?.type === 'Identifier') {
     const [definition] = variableOf(call, context)?.defs ?? []
-    const made =
+    return (
       definition?.type === 'Variable' &&
       definition.parent.kind === 'const' &&
-      bare(definition.node.init)
-    if (made?.type !== 'CallExpression') return false
-    const method = made.callee.property?.name
-    return (
-      (method === 'catch' && made.arguments.length > 0) ||
-      (method === 'then' && made.arguments.length > 1)
+      functionsAround(definition.node)[0] === functionsAround(call)[0] &&
+      isHandledBefore(definition.node.init, context)
     )
   }
+  if (call?.type !== 'CallExpression') return false
+  const { arguments: given, callee } = call
+  const method = callee.property?.name
+  if (method === 'catch') return given.length > 0
+  if (method === 'then') return given.length > 1
   return (
-    call.type === 'CallExpression' &&
-    call.callee.property?.name === 'finally' &&
-    !call.arguments.some((argument) => returnsPromise(argument, context)) &&
-    isHandledBefore(call.callee.object, context)
+    method === 'finally' &&
+    !given.some((argument) => returnsPromise(argument, context)) &&
+    isHandledBefore(callee.object, context)
   )
 }
 

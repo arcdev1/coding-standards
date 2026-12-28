@@ -970,6 +970,10 @@ export const examples = {
         'src/promise/v6.ts',
         "import { save } from './save'\nexport async function f(busy: Set<number>) {\n  const done = save().then(() => true, () => false)\n  void done.finally(() => busy.delete(1))\n  return await done\n}\n",
       ],
+      [
+        'src/promise/v9.ts',
+        "import { save } from './save'\nexport async function f(busy: Set<number>, show: () => void) {\n  const done = save().catch(show).finally(() => busy.delete(1))\n  void done\n  void save().then(() => true, () => false).finally(() => busy.delete(1))\n}\n",
+      ],
     ],
     fail: [
       [
@@ -984,6 +988,11 @@ export const examples = {
       [
         'src/promise/v8.ts',
         "import { save } from './save'\nexport async function f() {\n  const done = save().catch(() => false)\n  void done.finally(() => save())\n  return await done\n}\n",
+      ],
+      // What comes after the handler can fail.
+      [
+        'src/promise/v10.ts',
+        "import { save } from './save'\nexport async function f(show: () => void) {\n  const done = save().catch(show).then(() => save())\n  void done\n}\n",
       ],
     ],
   },

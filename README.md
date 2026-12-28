@@ -162,6 +162,7 @@ to `standards/<name>/`. You import it, and never edit it.
 | `test-isolation`    | A test run sends nothing outside and runs on a database of its own                           | `typescript` |
 | `signed-in`         | A service knows who is acting, and every role has one shell                                  | `typescript` |
 | `accessibility-suites` | The token test and the browser check cover each theme, token pair, page and state         | `typescript` |
+| `generated-code`    | The committed route tree is what the router's generator writes                               | `typescript` |
 | `host-rules`        | Asks GitHub or Gitea, on a schedule, whether the branch rules still hold                     | `yaml`                                                  |
 | `client-canary`     | Looks for server values in the client build, in CI                                           | `yaml`                                                  |
 | `agent-files`       | Refuses over 5,000 characters of `AGENTS.md`, `CLAUDE.md` and rules that an agent loads     | git                                                     |

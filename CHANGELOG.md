@@ -15,12 +15,25 @@ code is held to the check. `standards:check` still fails between the sync and th
 
 ## 6.7.0 — 2026-12-28
 
-Repairs of the checks that 6.6.0 brought, after a trial on real apps.
+Fewer wrong findings, after a trial of 6.6.0 on real apps, and three things more that a check finds.
 
-**New rule:**
+**What an app does,** in one pull request:
 
+1. **Sync.** Copy the new `scripts/standards-sync.mjs` into the app, then run it.
+2. **Baseline.** Run `node scripts/standards-sync.mjs --baseline`, and commit the file. The new rules, and the ones
+   below that can give new findings, put what they find there.
+3. **On the host, the owner** requires that a branch is up to date before it merges. On GitHub that is "Require
+   branches to be up to date before merging". On Gitea it is "Block merge if pull request is outdated".
+   Without it, a green result from before the default branch moved can hide a loosening.
+
+**New:**
+
+- **`route-tree-current`** (§0), in the new check `generated-code`: the committed route tree is what the app's own
+  router generator writes. It writes the tree in memory, and changes no file.
 - **`slice-loop`** (§4), in `import-loops`: a loop between slices that no single file closes, and a slice that
-  imports back a composition root. Shared homes and `sharedHomes` are no slice. The baseline takes the old ones.
+  imports back a composition root. Shared homes and `sharedHomes` are no slice.
+- **`loosening` lists a deny rule that is taken out of `.claude/settings.json`.** The same rule in another spelling, or
+  in a broader one, is not on the list.
 
 **`host-rules` asks the host for more:**
 
@@ -28,8 +41,7 @@ Repairs of the checks that 6.6.0 brought, after a trial on real apps.
   with or that holds a secret. One that more branches open is the gap `environment NAME`. An app accepts it
   under `"accepted"` with `"branch": "*"`. The token of the scheduled step cannot see everything, so an
   administrator runs `host.mjs` by hand.
-- **A pull request is up to date before it merges.** Otherwise it is the gap `outdated`. On GitHub, switch on
-  "Require branches to be up to date before merging". On Gitea, "Block merge if pull request is outdated".
+- **A branch is up to date before it merges.** Otherwise it is the gap `outdated`.
 - **`outdated` and `host-version` are notes until 2027-01-31.** From 2027-02-01 on they fail the scheduled step. Only
   the owner can close them, on the host. In 6.6.0, `host-version` failed at once.
 
@@ -38,26 +50,42 @@ Repairs of the checks that 6.6.0 brought, after a trial on real apps.
 `loosening` shows each new entry to the owner. An entry that covers nothing fails the step. `ci-workflows` now refuses a
 setting that it does not know.
 
-**Repaired:**
+**These checks no longer stop:**
 
-- **`schema-hand-edited`** compares an app whose index calls an extension's function by its schema, and one with
-  a column of an extension's type, such as `citext`. Both stopped the check.
-- **`other-record`** follows an id inside a nested object behind `.pick()`, and no longer reports one whose parent
-  `.omit()` takes away.
-- **`guard-test`** counts a test of an edge only for the guards that this edge has, itself or inside another
-  guard. Before, it counted for every guard of the same level. **An app can get new findings.**
-- **`app-config`** reads a config again when a plugin's hook in the same file writes to its own parameter, such as
-  `config(config)`. It took that for a change of the const `config`, and stopped at every value.
-- **`loosening`** judges a branch that met the default branch in two commits. It compares with the two merged, as
-  git does. With git before 2.44 it also judges a merge that is not committed yet. Both stopped the check.
-- **`dead-code`** still proves that knip looked when a config file names all of `src/`, as an alias does. Before,
-  it could pass although knip had judged nothing.
-- **`ci-deploy-on-pull-request`** also finds a deploy in a workflow that both a push and a pull request start. It
-  reads the `if` of the step, of its job and of the jobs that this one needs. **An app can get new findings.**
-- **`client-canary-test-build`** knows a test script that calls the build script, such as
-  `"build:e2e": "DEMO=1 pnpm build"`.
-- **`ci-smoke-check`** asks for no smoke check after an upload of a test report with `aws s3 cp` or `sync`.
-- **`drop-live-database`** names the right line in a shell script that has comments.
+- **`app-config`,** when a plugin's hook in a config file writes to its own parameter, such as `config(config)`.
+- **`schema-hand-edited`,** when an index calls an extension's function by its schema, such as `public.unaccent`, or
+  a column has an extension's type, such as `citext`.
+- **`loosening`,** when a branch met the default branch in two commits, and with git before 2.44 while a merge is not
+  committed yet.
+
+**No finding any more:**
+
+- **`schema-hand-edited`:** a table that Drizzle Kit renamed. It keeps the old names of its primary key and sequence.
+- **`other-record`:** a route that takes no id. The check reads the keys of the schema, of the type or of
+  `.get('…')`, and its message now names the id. The same holds for the auth library when a function makes it or the
+  handler reads the headers first, and for an id whose parent `.omit()` takes away.
+- **`guard-test`:** a guard that throws `NOT_AUTHENTICATED`, proven by a 401. A test can name a route by its address.
+- **`switch-exhaustive`:** a `default` for a `string` or a `number`, also with `null` or `undefined` beside it.
+- **`void-promise`:** a promise that handled its failure, by `.catch(…)` or `.then(yes, no)`, also through a `const`.
+- **`query-in-loop`:** a loop over a list whose length the code gives, such as a list of tables.
+- **`absence-only`:** a step that fails on an empty page. Its matcher needs the element, as `not.toHaveText('a')` does,
+  or it acts on an element first, itself or in a function that it calls. Also a step that reads no page.
+- **`ci-long-lived-credential`:** a stored key in a workflow of Gitea, which gives a job no identity token before
+  version 29. The check prints a note that names the key.
+- **`client-canary-test-build`:** a test script that calls the build script, such as `"build:e2e": "DEMO=1 pnpm build"`.
+- **`ci-smoke-check`:** an upload of a test report with `aws s3 cp` or `sync`.
+
+**These can give new findings,** as they passed what they must refuse:
+
+- **`dead-code`** proves that knip looked, also when a config file names all of `src/`, as an alias does. Before, it
+  could pass although knip had judged nothing.
+- **`guard-test`** counts a test of an edge only for the guards that this edge has. Before, it counted for every
+  guard of the same level. The word `GET` or `POST` in a test no longer counts for every route.
+- **`ci-deploy-on-pull-request`** finds a deploy in a workflow that both a push and a pull request start. It reads the
+  `if` of the step, of its job and of the jobs that this one needs.
+- **`other-record`** follows an id inside a nested object behind `.pick()`.
+
+**Also:** `drop-live-database` names the right line in a shell script that has comments.
 
 ## 6.6.0 — 2026-12-28
 

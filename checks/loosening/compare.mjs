@@ -21,6 +21,12 @@ import { toolConfigChanges } from './tool-configs.mjs'
 const GATE_SCRIPTS = ['check', 'lint', 'typecheck', 'test', 'standards:check']
 const RUNNER = 'scripts/standards-sync.mjs'
 const TEXT = /^CODING_STANDARDS(\.[\w-]+)?\.md$/
+// The files of the standard in an app, and the app's answers to it.
+const NAMES =
+  /^(CODING_STANDARDS(\.[\w-]+)?\.md|scripts\/standards-sync\.mjs|standards\/.+|\.standards(\.json|-version)|standards-baseline\.json)$/
+const ANY_CASE = new RegExp(NAMES, 'i')
+/** As a disk that ignores case reads a path: some letters are the same only in capitals. */
+const fold = (path) => path.toUpperCase().toLowerCase()
 const DEFAULT_PROFILES = ['tanstack-start']
 export const APPROVAL_FILE =
   /^\.(github|gitea)\/workflows\/standards-approval\.yml$/
@@ -78,7 +84,6 @@ function readApp({ tree, folder }) {
     meta,
     config,
     checks: config.checks ?? {},
-    profiles: (config.profiles ?? DEFAULT_PROFILES).map((p) => p.name ?? p),
     adopted: baseline.adopted ?? {},
     seeded: baseline.seeded ?? {},
     exempt: baseline.exempt ?? [],
@@ -232,7 +237,7 @@ function baselineChanges({ before, after, folder, changes, trees }) {
 const asList = (value) =>
   value === undefined || value === null ? [] : [].concat(value)
 
-function configChanges({ before, after, folder, changes, trees }) {
+function configChanges({ before, after }) {
   const lines = []
   const notes = []
   const [was, is] = [before.config, after.config]
@@ -243,26 +248,213 @@ function configChanges({ before, after, folder, changes, trees }) {
     lines.push(
       `owner in .standards.json: was ${show(was.owner)} and is ${show(is.owner)}`,
     )
-  for (const key of ['local', 'references']) {
-    const [old, now] = [was, is].map((config) => asList(config[key]).map(show))
-    for (const entry of old)
-      if (!now.includes(entry))
-        lines.push(`${key} in .standards.json: dropped ${entry}`)
-    for (const entry of now)
-      if (!old.includes(entry))
-        notes.push(`${key} in .standards.json: added ${entry}`)
+  const [old, now] = [was, is].map((config) =>
+    asList(config.references).map(show),
+  )
+  for (const entry of old)
+    if (!now.includes(entry))
+      lines.push(`references in .standards.json: dropped ${entry}`)
+  for (const entry of now)
+    if (!old.includes(entry))
+      notes.push(`references in .standards.json: added ${entry}`)
+  return { lines, notes }
+}
+
+// ---- the profiles: those of the standard, and the app's own ----
+
+/**
+ * What the entries of one profile cover, in words that differ whenever the scopes do: a
+ * folder stands in quotes, so none can read as the whole app.
+ */
+const coverOf = (entries) =>
+  [
+    ...new Set(
+      entries.map(({ scope }) =>
+        scope ? JSON.stringify(scope) : 'the whole app',
+      ),
+    ),
+  ]
+    .sort()
+    .join(' and ')
+
+/** The entries of `list` by the profile that `keyOf` names: a profile may stand there twice. */
+function byProfile(list, keyOf) {
+  const found = new Map()
+  for (const entry of list) {
+    const key = keyOf(entry)
+    found.set(key, [...(found.get(key) ?? []), entry])
   }
-  const entries = ({ profiles }) =>
-    new Map((profiles ?? DEFAULT_PROFILES).map((p) => [p.name ?? p, show(p)]))
-  const old = entries(was)
-  for (const [name, entry] of entries(is))
-    if (old.has(name) && old.get(name) !== entry)
-      lines.push(`profile ${name}: was ${old.get(name)} and is ${entry}`)
-  for (const entry of asList(was.local)) {
-    const path = posix.join(folder, entry.path ?? entry)
-    if (isTouched(changes, path) || trees.after.read(path) === null)
-      notes.push(`${path} changed, and this program does not judge its text`)
+  return found
+}
+
+const listed = (kind, names) =>
+  names.length > 0 ? `the ${kind} ${names.join(', ')}` : `no ${kind}`
+
+/**
+ * A profile decides where a label says `waiting`: by the checks and the references that it
+ * lists, and by the part of the app that it covers.
+ */
+async function standardProfileChanges({
+  before,
+  after,
+  trees,
+  folder,
+  standard,
+}) {
+  const lines = []
+  const notes = []
+  const [was, is] = [before, after].map(({ config }) =>
+    byProfile(
+      asList(config.profiles ?? DEFAULT_PROFILES).map((entry) =>
+        typeof entry === 'string' ? { name: entry } : entry,
+      ),
+      ({ name }) => name,
+    ),
+  )
+  for (const [name, entries] of was) {
+    if (!is.has(name))
+      lines.push(`profile ${name}: dropped, with its rules and checks`)
+    else if (coverOf(is.get(name)) !== coverOf(entries))
+      lines.push(
+        `profile ${name}: it covered ${coverOf(entries)} and now covers ${coverOf(is.get(name))}`,
+      )
   }
+  const added = [...is.keys()].filter((name) => !was.has(name))
+  if (added.length === 0 || after.meta === null) return { lines, notes }
+  const release = await standard?.(after.meta)
+  for (const name of added) {
+    const start = `profile ${name}: added. It covers ${coverOf(is.get(name))}`
+    const which = 'which labels of the standard that changes'
+    if (release === undefined) {
+      notes.push(`${start}, and only the approval job says ${which}`)
+      continue
+    }
+    const change = release.labelsWith?.({
+      config: after.config,
+      readApp: (path) => trees.after.read(posix.join(folder, path)),
+      name,
+      added,
+    })
+    if (!change) lines.push(`${start}, and nobody can say here ${which}`)
+    else if (change.labels.length > 0) {
+      const { checks, labels } = change
+      const [from, to] = labels[0]
+      const count = `${labels.length} label${labels.length > 1 ? 's' : ''}`
+      lines.push(
+        `${start}, and brings ${listed('checks', checks)}. That changes ${count} of the standard, such as ${from} to ${to}`,
+      )
+    }
+  }
+  return { lines, notes }
+}
+
+/** What a local profile lists in its front matter. */
+const LISTS = ['checks', 'references']
+
+/**
+ * The app's own profiles on one side, by their path in the repository. `lists` is null when
+ * nobody can say them: with a `problem` in the profile, or without `parseProfile`, which a
+ * runner from before 6.4 does not give.
+ */
+function ownProfiles({ tree, config, folder, parseProfile }) {
+  const entries = asList(config.local).map((entry) =>
+    typeof entry === 'string' ? { path: entry } : entry,
+  )
+  const listsOf = (text) => {
+    if (text !== null && !parseProfile) return { lists: null }
+    try {
+      const profile = text === null ? {} : parseProfile({ text })
+      const sorted = (kind) => [...new Set(profile[kind])].sort()
+      return {
+        lists: Object.fromEntries(LISTS.map((kind) => [kind, sorted(kind)])),
+      }
+    } catch (err) {
+      return { lists: null, problem: err.message }
+    }
+  }
+  const profiles = new Map()
+  for (const [path, same] of byProfile(entries, (entry) =>
+    posix.join(folder, entry.path),
+  )) {
+    const text = tree.read(path)
+    profiles.set(path, {
+      text,
+      cover: coverOf(same),
+      isPart: same.some(({ scope }) => scope),
+      ...listsOf(text),
+    })
+  }
+  return profiles
+}
+
+function ownProfileChanges(input) {
+  const { before, after, trees, folder, changes, parseProfile } = input
+  const lines = []
+  const notes = []
+  const [was, is] = [
+    [trees.before, before],
+    [trees.after, after],
+  ].map(([tree, { config }]) =>
+    ownProfiles({ tree, config, folder, parseProfile }),
+  )
+  const left = new Set([...was.keys()].filter((path) => !is.has(path)))
+  /** The path that a profile had before: its own, or the one that it moved from. */
+  const pathBefore = (path) => {
+    if (was.has(path)) return path
+    const from = [...left].find(
+      (old) =>
+        changes.renamed.get(path) === old ||
+        (was.get(old).text !== null &&
+          lf(was.get(old).text) === lf(is.get(path).text)),
+    )
+    left.delete(from)
+    return from
+  }
+  /** What stands in the lists of `a` and not in those of `b`, in words: '' for nothing. */
+  const extra = (a, b) =>
+    LISTS.flatMap((kind) => {
+      const names = a[kind].filter((name) => !b[kind].includes(name))
+      return names.length > 0 ? listed(kind, names) : []
+    }).join(' and ')
+  const unread = 'and this program does not judge its text'
+  for (const [path, { text, cover, isPart, lists, problem }] of is) {
+    const name = `local profile ${path}`
+    const from = pathBefore(path)
+    if (from === undefined) {
+      notes.push(`${name}: added, ${unread}`)
+      const what = problem
+        ? `, and nobody can say which checks and references it lists: ${problem} (${contentOf(text)})`
+        : lists
+          ? `, and lists ${LISTS.map((kind) => listed(kind, lists[kind])).join(' and ')}`
+          : ''
+      const isEmpty = LISTS.every((kind) => !lists?.[kind].length)
+      if (isPart || problem || !isEmpty)
+        lines.push(`${name}: added. It covers ${cover}${what}`)
+      continue
+    }
+    if (from !== path) notes.push(`${name}: it was ${from}, ${unread}`)
+    else if (isTouched(changes, path) || text === null)
+      notes.push(`${path} changed, ${unread}`)
+    const old = was.get(from)
+    if (old.cover !== cover)
+      lines.push(`${name}: it covered ${old.cover} and now covers ${cover}`)
+    const why = problem ?? old.problem
+    if (why && lf(old.text) !== lf(text))
+      lines.push(
+        `${name}: for ${cover}, nobody can say whether it lists other checks or references: ${why} (${contentOf(text ?? '')})`,
+      )
+    if (!lists || !old.lists) continue
+    const more = extra(lists, old.lists)
+    const less = extra(old.lists, lists)
+    const what = [
+      ...(more ? [`now lists ${more}`] : []),
+      ...(less ? [`no longer lists ${less}`] : []),
+    ]
+    if (what.length > 0)
+      lines.push(`${name}: for ${cover}, it ${what.join(', and ')}`)
+  }
+  for (const path of left)
+    lines.push(`local profile ${path}: dropped, with its rules and checks`)
   return { lines, notes }
 }
 
@@ -270,9 +462,6 @@ function configChanges({ before, after, folder, changes, trees }) {
 
 function checkChanges({ before, after }) {
   const lines = []
-  for (const name of before.profiles)
-    if (!after.profiles.includes(name))
-      lines.push(`profile ${name}: dropped, with its rules and checks`)
   const isOff = ({ checks }, name) => checks[name]?.off !== undefined
   for (const [name, { off }] of Object.entries(after.checks))
     if (off !== undefined && !isOff(before, name))
@@ -353,14 +542,6 @@ function isLower(a, b) {
   return at !== -1 && x[at] < y[at]
 }
 
-const body = (text) => {
-  const plain = lf(text)
-  const end = plain?.indexOf('-->\n\n') ?? -1
-  return plain?.startsWith('<!--\n  GENERATED') && end !== -1
-    ? plain.slice(end + 5)
-    : plain
-}
-
 /** Where a vendored file comes from in the standard's repository, or null. */
 function sourceOf(file) {
   if (file === RUNNER) return RUNNER
@@ -370,8 +551,8 @@ function sourceOf(file) {
 
 /**
  * Compares the vendored files with the release that .standards-version names. `standard`
- * is asked only when one of them changed: ({ version, sha }) => { read, reference,
- * assemble }, or { problem }.
+ * is asked only when one of them changed: ({ version, sha }) => { read, filesOf },
+ * { read, textsProblem } or { problem }.
  */
 async function ownFileChanges(input) {
   const { trees, before, after, folder, changes, standard } = input
@@ -387,6 +568,15 @@ async function ownFileChanges(input) {
   const [old, now] = [before.meta?.version, after.meta.version]
   if (old && isLower(now, old))
     lines.push(`the coding standard went from ${old} to ${now}`)
+
+  for (const file of trees.after.files.filter((f) => isTouched(changes, f))) {
+    const isOf = (path, start, names) =>
+      path.startsWith(start) && names.test(path.slice(start.length))
+    if (isOf(fold(file), fold(folder), ANY_CASE) && !isOf(file, folder, NAMES))
+      lines.push(
+        `${file}: a name of the standard in another case. A disk that ignores case puts it in the place of the real file (${contentOf(trees.after.read(file))})`,
+      )
+  }
 
   const ofApp = ({ files }) =>
     files
@@ -434,26 +624,28 @@ async function ownFileChanges(input) {
         `${compared.length} files of the standard changed, and only the approval job compares them with the release`,
       ],
     }
-  if (release.problem) lines.push(release.problem)
+  const isText = (path) => TEXT.test(path.slice(folder.length))
+  const problemOf = (path) =>
+    release.problem ?? (isText(path) ? release.textsProblem : undefined)
+  lines.push(...new Set(compared.map(problemOf).filter(Boolean)))
 
+  let files
   const isAsReleased = (path) => {
     const text = trees.after.read(path)
     if (APPROVAL_FILE.test(path))
       return lf(text) === lf(release.read(SHIPPED_APPROVAL_FILE))
     const file = path.slice(folder.length)
     if (sourceOf(file)) return lf(text) === lf(release.read(sourceOf(file)))
-    const [, name] = file.match(/^CODING_STANDARDS\.([\w-]+)\.md$/) ?? []
-    const wantedText = name
-      ? release.reference(name)
-      : release.assemble({
-          config: after.config,
-          readApp: (local) => trees.after.read(posix.join(folder, local)),
-        })
-    return body(text) === wantedText
+    files ??=
+      release.filesOf({
+        config: after.config,
+        readApp: (local) => trees.after.read(posix.join(folder, local)),
+      }) ?? {}
+    return lf(text) === files[file]
   }
   for (const path of compared) {
     const content = contentOf(trees.after.read(path))
-    if (release.problem)
+    if (problemOf(path))
       lines.push(`${path} cannot be compared with a release (${content})`)
     else if (!isAsReleased(path))
       lines.push(
@@ -594,9 +786,16 @@ function hostChanges({ before, after, scripts }) {
 
 /**
  * What a change loosens. `before` and `after` are trees, `changes` is what git says of the
- * two, and `standard` reads a release of the coding standard.
+ * two, `standard` reads a release of the coding standard, and `parseProfile` is the
+ * runner's own. This file cannot import the runner, which waits for it in standards:check.
  */
-export async function compare({ before, after, changes, standard }) {
+export async function compare({
+  before,
+  after,
+  changes,
+  standard,
+  parseProfile,
+}) {
   const trees = { before, after }
   const results = []
   const scripts = { before: {}, after: {} }
@@ -607,6 +806,7 @@ export async function compare({ before, after, changes, standard }) {
       folder,
       changes,
       standard,
+      parseProfile,
       before: readApp({ tree: before, folder }),
       after: readApp({ tree: after, folder }),
     }
@@ -614,6 +814,10 @@ export async function compare({ before, after, changes, standard }) {
     Object.assign(scripts.after, app.after.scripts)
     const ofApp = [
       configChanges(app),
+      // An app that had no standard has no profile that changes.
+      ...(app.before.meta === null
+        ? []
+        : [await standardProfileChanges(app), ownProfileChanges(app)]),
       baselineChanges(app),
       checkChanges(app),
       settingChanges(app),

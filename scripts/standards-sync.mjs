@@ -52,8 +52,8 @@
 //                <dest>/.standards-version           { version, sha, profiles, bodyHash, … }
 //                <dest>/standards/<name>/*           the checks, verbatim
 //   --check    Network-free: recompute the local body hash (and each reference's, each
-//              check file's and each local profile's hash) and compare them to
-//              .standards-version; fail if a vendored file was hand-edited, a local
+//              check file's and each local profile's hash) and compare them, and each
+//              generated header, to .standards-version; fail if a vendored file was hand-edited, a local
 //              profile changed without a re-sync, a check of the app's profiles is
 //              missing, or a label names a check that the app does not have. Fail too if
 //              a check is not wired in, or the baseline grew. Run the lint rules with
@@ -108,7 +108,7 @@ const NAME = /^[\w-]+$/
 // One flat folder per check. Markdown is refused: every consumer's CI treats it as
 // documentation, and a check is code.
 const CHECK_FILE = /^(?!.*\.md$)[\w-]+(\.[\w-]+)+$/i
-const REFERENCE_FILE = /^CODING_STANDARDS\.[\w-]+\.md$/
+const REFERENCE_FILE = /^CODING_STANDARDS\.([\w-]+)\.md$/
 const VERSION_PATH = 'VERSION'
 const CONFIG_FILE = '.standards.json'
 const DEFAULT_PROFILES = ['tanstack-start']
@@ -212,6 +212,55 @@ export function partialChecks({ profiles, checks }) {
     const bring = profiles.filter((profile) => profile.checks.includes(name))
     return bring.length > 0 && bring.length < profiles.length
   })
+}
+
+/**
+ * The text of the standard and of each reference as the sync writes them for one app,
+ * without their headers: { body, references, profiles }, the last two parsed, and `core`,
+ * the part of the body that no profile fills. filesFor() adds the headers. `profiles` and
+ * `locals` are
+ * { text, scope }, `references` are texts, and `checks` are the manifests of the checks
+ * that the app has.
+ */
+export function textsFor({ core, profiles, locals, references, checks }) {
+  const own = locals.map(parseProfile)
+  // A local profile without a scope adds rules to the whole app, and is no part of it.
+  const parts = [
+    ...profiles.map(parseProfile),
+    ...own.filter(({ scope }) => scope),
+  ]
+  /** `readers` are the profiles that the text is for. */
+  const labelled = (text, readers) =>
+    labelsFor({
+      text,
+      checks,
+      partial: partialChecks({ profiles: readers, checks }),
+    })
+  const parsedReferences = references.map((text) => {
+    const { name } = parseReference({ text })
+    const readers = parts.filter((p) => p.references.includes(name))
+    return parseReference({
+      text: labelled(text, readers.length > 0 ? readers : parts),
+    })
+  })
+  const parsedProfiles = [
+    ...profiles.map(({ text, scope }, i) =>
+      parseProfile({ text: labelled(text, [parts[i]]), scope }),
+    ),
+    // A local profile keeps its labels: the checks they name are the app's own.
+    ...own,
+  ]
+  const labelledCore = labelled(core, parts)
+  return {
+    core: labelledCore,
+    body: assemble({
+      core: labelledCore,
+      profiles: parsedProfiles,
+      references: parsedReferences,
+    }),
+    references: parsedReferences,
+    profiles: parsedProfiles,
+  }
 }
 
 /** The file a reference is vendored to, beside the standard. */
@@ -400,8 +449,8 @@ function sha256(text) {
   return createHash('sha256').update(lf(text), 'utf8').digest('hex')
 }
 
-// Exact inverse of renderVendored(): the body is everything after the generated
-// header's `-->\n\n` separator. Returns input unchanged if no header.
+// The body is everything after the generated header's `-->\n\n` separator. Returns input
+// unchanged if no header.
 const HEADER_END = '-->\n\n'
 function stripHeader(fileText) {
   const text = lf(fileText)
@@ -410,19 +459,40 @@ function stripHeader(fileText) {
   return idx === -1 ? text : text.slice(idx + HEADER_END.length)
 }
 
-function renderVendored({ body, version, shortSha, profileNames, reference }) {
+/**
+ * What stands above a vendored text, to the byte. `sha` is the commit that the app pins, and
+ * `reference` the name of the reference, for a text that is one.
+ */
+function headerFor({ version, sha, profileNames, reference }) {
   const from = reference
     ? `${REFERENCE_DIR}/${reference}.md`
     : `standard/ (core + ${profileNames.join(', ')})`
-  const header =
+  return (
     `<!--\n` +
     `  GENERATED — DO NOT EDIT.\n` +
     `  Source: ${CANONICAL_REPO} · ${from}\n` +
-    `  Version: ${version} · commit: ${shortSha}\n` +
+    `  Version: ${version} · commit: ${sha.slice(0, 7)}\n` +
     `  Edit upstream (${CANONICAL_REPO})${reference ? '' : ", or this repo's local profile,"} and re-run\n` +
     `  \`pnpm standards:sync\`. Local edits here are overwritten on the next sync.\n` +
     `-->\n\n`
-  return header + body
+  )
+}
+
+/**
+ * The standard and its references as the sync of `version` at `sha` writes them, headers
+ * included: { file: text }. `texts` is what textsFor() gives. The check `loosening` compares
+ * an app's files with these.
+ */
+export function filesFor({ texts, version, sha }) {
+  const { body, references, profiles } = texts
+  const profileNames = profiles.map(({ name }) => name)
+  return Object.fromEntries([
+    [STANDARD_PATH, headerFor({ version, sha, profileNames }) + body],
+    ...references.map(({ name, body: text }) => [
+      referenceFile(name),
+      headerFor({ version, sha, reference: name }) + text,
+    ]),
+  ])
 }
 
 // ---- config ----
@@ -741,6 +811,18 @@ async function runCheck(dest) {
       process.exit(1)
     }
   }
+  // The hashes are of the text below the header, and say nothing of what stands in it.
+  for (const file of [
+    STANDARD_PATH,
+    ...Object.keys(meta.referenceHashes ?? {}),
+  ])
+    if (!hasOwnHeader({ dest, meta, file })) {
+      console.error(
+        `standards:check FAILED — the header of ${file} is not the one that the sync wrote.\n` +
+          `It is generated, as the rest of the file is. Re-run \`pnpm standards:sync\`.`,
+      )
+      process.exit(1)
+    }
   const { local } = readConfig(dest)
   const recorded = meta.localHashes ?? {}
   const locals = readLocalProfiles({ dest, local })
@@ -787,6 +869,17 @@ async function runCheck(dest) {
     console.log(
       `Not run here, because ${typed.length > 1 ? 'they need' : 'it needs'} types: ${typed.join(', ')}. The app's own \`lint\` script runs ${typed.length > 1 ? 'them' : 'it'}.`,
     )
+}
+
+/** True when a vendored text starts with the header of the sync that `meta` records. */
+function hasOwnHeader({ dest, meta, file }) {
+  const header = headerFor({
+    version: meta.version,
+    sha: meta.sha,
+    profileNames: meta.profiles ?? DEFAULT_PROFILES,
+    reference: file.match(REFERENCE_FILE)?.[1],
+  })
+  return lf(readFileSync(join(dest, file), 'utf8')).startsWith(header)
 }
 
 /**
@@ -1210,8 +1303,8 @@ async function lintProblems({ dest, check }) {
 }
 
 /**
- * Runs a check of the "run" kind. Its index.mjs exports `run({ app, settings, owner })`, which
- * returns { findings: [{ rule, at }], explain?(fresh) } and throws when it cannot
+ * Runs a check of the "run" kind. Its index.mjs exports
+ * `run({ app, settings, owner, parseProfile })`, which returns { findings: [{ rule, at }], explain?(fresh) } and throws when it cannot
  * judge the app. `explain` turns the findings the baseline does not allow into messages.
  */
 async function runVendored({ dest, check }) {
@@ -1221,7 +1314,7 @@ async function runVendored({ dest, check }) {
   let result
   try {
     const { run } = await import(pathToFileURL(path).href)
-    result = await run({ app: dest, settings, owner })
+    result = await run({ app: dest, settings, owner, parseProfile })
   } catch (err) {
     throw new Error(`${check.name} could not judge this app: ${err.message}`)
   }
@@ -1721,70 +1814,44 @@ async function runSync({ dest, source }) {
       ),
     ]),
   )
-  // A local profile keeps its labels: the checks they name are the app's own.
-  const manifests = checks.map(({ manifest }) => manifest)
-  // A local profile without a scope adds rules to the whole app, and is no part of it.
-  const parts = [
-    ...config.profiles.map((p, i) =>
-      parseProfile({ text: profileTexts[i], scope: p.scope }),
-    ),
-    ...localParsed
-      .map((p, i) => ({ ...p, scope: locals[i].entry.scope }))
-      .filter(({ scope }) => scope),
-  ]
-  /** `readers` are the profiles that the text is for. */
-  const labelled = (text, readers) =>
-    labelsFor({
-      text,
-      checks: manifests,
-      partial: partialChecks({ profiles: readers, checks: manifests }),
-    })
-  const references = referenceTexts.map((text) => {
-    const { name } = parseReference({ text })
-    const readers = parts.filter((p) => p.references.includes(name))
-    return parseReference({
-      text: labelled(text, readers.length > 0 ? readers : parts),
-    })
+  const texts = textsFor({
+    core,
+    profiles: config.profiles.map(({ scope }, i) => ({
+      text: profileTexts[i],
+      scope,
+    })),
+    locals: locals.map(({ entry, text }) => ({ text, scope: entry.scope })),
+    references: referenceTexts,
+    checks: checks.map(({ manifest }) => manifest),
   })
-  const profiles = [
-    ...config.profiles.map((p, i) =>
-      parseProfile({
-        text: labelled(profileTexts[i], [parts[i]]),
-        scope: p.scope,
-      }),
-    ),
-    ...locals.map(({ entry, text }) =>
-      parseProfile({ text, scope: entry.scope }),
-    ),
-  ]
-  const body = assemble({ core: labelled(core, parts), profiles, references })
+  const { body, references, profiles } = texts
   const expectedBodyHash = `sha256:${sha256(body)}`
   const referenceHashes = Object.fromEntries(
     references.map((r) => [referenceFile(r.name), `sha256:${sha256(r.body)}`]),
   )
-  const vendoredHash = (file) => {
-    const path = join(dest, file)
-    return existsSync(path)
-      ? `sha256:${sha256(stripHeader(readFileSync(path, 'utf8')))}`
-      : null
-  }
   const localHashes = Object.fromEntries(
     locals.map(({ entry, hash }) => [entry.path, hash]),
   )
-  const mdPath = join(dest, STANDARD_PATH)
   const local = readLocalMeta(dest)
-  const currentBodyHash = existsSync(mdPath)
-    ? `sha256:${sha256(stripHeader(readFileSync(mdPath, 'utf8')))}`
-    : null
 
-  // Skip only when the file is BOTH current (SHA matches) AND untampered (body
-  // matches). A hand-edit or a changed local profile leaves the SHA equal but the
-  // body hash different, so this still repairs it — sync is self-healing.
-  const referencesCurrent =
-    Object.keys(local?.referenceHashes ?? {})
+  // Skip only when the files are BOTH current (SHA matches) AND untampered (each text is
+  // what the last sync wrote, its header too). A hand-edit or a changed local profile
+  // leaves the SHA equal but a text different, so this still repairs it — sync is
+  // self-healing. The header names the version of that sync: a release that touches
+  // nothing of this app's leaves its files as they are.
+  const isWritten = ([file, text]) => {
+    const path = join(dest, file)
+    return existsSync(path) && lf(readFileSync(path, 'utf8')) === text
+  }
+  const textsCurrent =
+    local?.sha === sha &&
+    local.profiles?.join() === profiles.map(({ name }) => name).join() &&
+    Object.keys(local.referenceHashes ?? {})
       .sort()
       .join() === Object.keys(referenceHashes).sort().join() &&
-    Object.entries(referenceHashes).every(([f, h]) => vendoredHash(f) === h)
+    Object.entries(filesFor({ texts, version: local.version, sha })).every(
+      isWritten,
+    )
   const checksCurrent =
     JSON.stringify(local?.checks ?? {}) === JSON.stringify(checkHashes) &&
     Object.entries(checkHashes).every(([name, files]) =>
@@ -1792,13 +1859,7 @@ async function runSync({ dest, source }) {
         ([f, hash]) => hashFile(join(dest, checkPath(name, f))) === hash,
       ),
     )
-  if (
-    local &&
-    local.sha === sha &&
-    currentBodyHash === expectedBodyHash &&
-    referencesCurrent &&
-    checksCurrent
-  ) {
+  if (textsCurrent && checksCurrent) {
     console.log(
       `standards:sync — already up to date (v${version}, ${shortSha}). No changes.`,
     )
@@ -1818,16 +1879,8 @@ async function runSync({ dest, source }) {
     source: CANONICAL_REPO,
     syncedAt: new Date().toISOString(),
   }
-  writeFileSync(
-    mdPath,
-    renderVendored({ body, version, shortSha, profileNames }),
-  )
-  for (const r of references) {
-    writeFileSync(
-      join(dest, referenceFile(r.name)),
-      renderVendored({ body: r.body, version, shortSha, reference: r.name }),
-    )
-  }
+  for (const [file, text] of Object.entries(filesFor({ texts, version, sha })))
+    writeFileSync(join(dest, file), text)
   // A reference the last sync vendored and this one does not is removed, by the
   // exact name the last sync recorded.
   for (const file of Object.keys(local?.referenceHashes ?? {})) {

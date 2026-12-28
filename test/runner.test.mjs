@@ -14,6 +14,7 @@ import { test } from 'node:test'
 import {
   commitAll,
   ESLINTS,
+  HEADER_EDITS,
   lint,
   makeApp,
   makeSource,
@@ -535,7 +536,60 @@ test('a sync repairs a hand-edited check file', () => {
   assert.match(sync(app), /already up to date/)
 })
 
+test('--check compares the generated header too, and a sync repairs it', () => {
+  const app = adopted()
+  for (const file of ['CODING_STANDARDS.md', 'CODING_STANDARDS.postgres.md']) {
+    const written = readFileSync(join(app, file), 'utf8')
+    for (const [what, tamper] of Object.entries(HEADER_EDITS)) {
+      edit(app, file, tamper)
+      const { code, out } = runner(app, ['--check'])
+      assert.equal(code, 1, `${file}, ${what}: passed`)
+      assert.ok(out.includes(file), out)
+      assert.match(out, /pnpm standards:sync/)
+      assert.match(sync(app), /rebuilt/, what)
+      assert.equal(readFileSync(join(app, file), 'utf8'), written, what)
+    }
+  }
+  assertCheck(app)
+  assert.match(sync(app), /already up to date/)
+})
+
+test('a sync repairs the names of the profiles in .standards-version', () => {
+  const app = adopted()
+  const meta = readJson(app, '.standards-version')
+  write(app, { '.standards-version': { ...meta, profiles: ['rust-cli'] } })
+  assertCheck(app, /pnpm standards:sync/)
+  assert.match(sync(app), /rebuilt/)
+  assertCheck(app)
+})
+
+test('--check prints a change of the checks that a local profile lists', () => {
+  const app = adopted()
+  const git = (...args) => execFileSync('git', ['-C', app, ...args])
+  write(app, { '.gitignore': 'node_modules\n' })
+  commitAll(app)
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+  const { checks } = readJson(app, '.standards.json')
+  write(app, {
+    '.standards.json': { checks, local: 'docs/own.md' },
+    'docs/own.md': '---\nname: own\nchecks: import-loops\n---\n',
+  })
+  sync(app)
+  const { code, out } = runner(app, ['--check'])
+  assert.equal(code, 0, out)
+  assert.match(
+    out,
+    /local profile docs\/own\.md: added\. It covers the whole app, and lists the checks import-loops/,
+  )
+})
+
 test('line endings do not count as a hand edit', () => {
+  const text = adopted()
+  for (const file of ['CODING_STANDARDS.md', 'CODING_STANDARDS.postgres.md'])
+    edit(text, file, (lines) => lines.replaceAll('\n', '\r\n'))
+  assertCheck(text)
+  assert.match(sync(text), /already up to date/)
+
   const app = adopted()
   edit(app, 'standards/tanstack-lint/index.mjs', (text) =>
     text.replaceAll('\n', '\r\n'),

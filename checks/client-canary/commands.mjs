@@ -55,14 +55,14 @@ function forgiven({ line, pipefail }) {
 }
 
 /**
- * Every command line `text` leads to, as { line, names, via, forgiven }. `names` are the
- * package scripts it runs, and `via` those that led to it, each as { name, line } with the
- * line that calls it. `forgiven` says why a failure of the line does not fail the step, or is
+ * Every command line `text` leads to, as { line, names, via, from, forgiven }. `names` are
+ * the package scripts it runs, and `via` those that led to it, each as { name, line } with
+ * the line that calls it. `from` are the lines that led to it, also through a shell script. `forgiven` says why a failure of the line does not fail the step, or is
  * null.
  */
 export function commandLines({ text, root, folders, scripts, pipefail }) {
   const seen = new Set()
-  const visit = ({ body, excuse, piped, via }) => {
+  const visit = ({ body, excuse, piped, via, from }) => {
     const safe = piped || /\bpipefail\b/.test(body)
     return linesOf(body).flatMap((line) => {
       const why = excuse ?? forgiven({ line, pipefail: safe })
@@ -82,10 +82,15 @@ export function commandLines({ text, root, folders, scripts, pipefail }) {
         .filter(({ name }) => !seen.has(`${name} ${why}`))
         .flatMap(({ name, text: script, via: by }) => {
           seen.add(`${name} ${why}`)
-          return visit({ body: script, excuse: why, piped: false, via: by })
+          return visit({
+            ...{ body: script, excuse: why, piped: false, via: by },
+            from: [...from, line],
+          })
         })
-      return [{ line, names, via, forgiven: why }, ...inside]
+      return [{ line, names, via, from, forgiven: why }, ...inside]
     })
   }
-  return visit({ body: text, excuse: null, piped: pipefail, via: [] })
+  return visit({
+    ...{ body: text, excuse: null, piped: pipefail, via: [], from: [] },
+  })
 }

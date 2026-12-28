@@ -202,24 +202,30 @@ async function askGitea({ get, repo, branch, isProduction, owner, about }) {
   }
 }
 
-/** From this day on, a gap that only the owner can close on the host fails the check. */
+const gapOf = (rule) => ({
+  gaps: [{ rule, say: FIX[rule] }],
+  notes: [],
+  unseen: [],
+})
+
+/** From this day on, a default branch that takes an outdated pull request fails the check. */
 const DUE = new Date('2027-02-01T00:00:00Z')
 
-/** Such a gap: a note before DUE. No pull request of the app can close it. */
-const ownersGap = ({ rule, now }) =>
+/** That gap: a note before DUE. No pull request of the app can close it. */
+const outdatedGap = (now) =>
   now >= DUE
-    ? { gaps: [{ rule, say: FIX[rule] }], notes: [], unseen: [] }
+    ? gapOf('outdated')
     : {
         gaps: [],
         notes: [
-          `${FIX[rule]}. Only the owner can, and from 2027-02-01 on this fails the check`,
+          `${FIX.outdated}. Only the owner can, and from 2027-02-01 on this fails the check`,
         ],
-        unseen: [rule],
+        unseen: ['outdated'],
       }
 const NOTHING = { gaps: [], notes: [], unseen: [] }
 
 /** Gitea's own answer is `1.26.1`, and Forgejo's `13.0.2+gitea-1.22.0`. */
-async function giteaVersion({ get, now }) {
+async function giteaVersion(get) {
   const answer = await get('/version', { without: [401, 403, 404] })
   const version = String(answer?.version ?? '')
   const major = Number(version.match(/^v?(\d+)\./)?.[1] ?? NaN)
@@ -231,7 +237,7 @@ async function giteaVersion({ get, now }) {
       ],
       unseen: ['host-version'],
     }
-  return major < 29 ? ownersGap({ rule: 'host-version', now }) : NOTHING
+  return major < 29 ? gapOf('host-version') : NOTHING
 }
 
 /** Every gap and note of the repository's branches. */
@@ -279,8 +285,8 @@ export async function judge(input) {
     })
     if (branch === trunk)
       for (const host of [
-        gitea ? await giteaVersion({ get, now }) : NOTHING,
-        found.isOutdatedTaken ? ownersGap({ rule: 'outdated', now }) : NOTHING,
+        gitea ? await giteaVersion(get) : NOTHING,
+        found.isOutdatedTaken ? outdatedGap(now) : NOTHING,
       ]) {
         found.gaps.push(...host.gaps)
         found.notes.push(...host.notes)

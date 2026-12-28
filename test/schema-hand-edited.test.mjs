@@ -126,7 +126,7 @@ test('the role that owns the database, and no more, can compare', async () => {
   const client = await postgres.database()
   const { rows } = await client.query('SELECT current_database() AS name')
   await client.query(
-    `CREATE ROLE plain; ALTER DATABASE ${rows[0].name} OWNER TO plain; SET ROLE plain; ${sql}`,
+    `CREATE FUNCTION of_another_role() RETURNS int LANGUAGE sql AS 'SELECT 1'; CREATE ROLE plain; ALTER DATABASE ${rows[0].name} OWNER TO plain; SET ROLE plain; ${sql}`,
   )
   assert.deepEqual(await differencesFromSnapshot({ client, app }), [])
 })

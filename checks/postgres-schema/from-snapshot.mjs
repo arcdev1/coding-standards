@@ -89,7 +89,8 @@ DO $standards$ DECLARE name text; routine text; BEGIN
     EXECUTE format('ALTER SCHEMA %I RENAME TO %I', name, 'was_' || name);
     EXECUTE format('CREATE SCHEMA %I', name);
     FOR routine IN SELECT p.oid::regprocedure::text FROM pg_proc p
-      WHERE p.pronamespace = quote_ident('was_' || name)::regnamespace AND NOT EXISTS (
+      WHERE p.pronamespace = quote_ident('was_' || name)::regnamespace
+        AND pg_has_role(p.proowner, 'USAGE') AND NOT EXISTS (
         SELECT 1 FROM pg_depend d
         WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
     LOOP

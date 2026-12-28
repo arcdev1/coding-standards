@@ -4,6 +4,7 @@
   "files": [
     "index.mjs",
     "endpoint-proof.mjs",
+    "endpoint-sign-in.mjs",
     "files.mjs",
     "pages.mjs",
     "git-ignored.mjs"
@@ -23,6 +24,7 @@
     { "id": "standards/hidden-edge", "section": "8.1" },
     { "id": "standards/test-endpoint", "section": "11.1" },
     { "id": "standards/test-endpoint-proof", "section": "11.1" },
+    { "id": "standards/test-endpoint-sign-in", "section": "11.1" },
     { "id": "standards/page-guard", "section": "8.1" }
   ]
 }

@@ -9,6 +9,7 @@ import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { unprovedEndpoints } from './endpoint-proof.mjs'
+import { uncheckedSignIns } from './endpoint-sign-in.mjs'
 import { ROUTE_TREE, read, sourceFiles } from './files.mjs'
 import { pageReader } from './pages.mjs'
 
@@ -91,6 +92,7 @@ export function run({ app, settings }) {
   ]
   findings.push(
     ...unprovedEndpoints({ ts, app, edges: closer.edges, texts, fileOf }),
+    ...uncheckedSignIns({ ts, edges: closer.edges, files, parse, fileOf }),
   )
   const note = silence
     ? ` Git did not say which files it ignores, so a build counts as source here: ${silence}`

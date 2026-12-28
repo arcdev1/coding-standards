@@ -19,6 +19,7 @@ const SOURCE = 'standards/guard-source'
 const HIDDEN = 'standards/hidden-edge'
 const TEST_ENDPOINT = 'standards/test-endpoint'
 const TEST_ENDPOINT_PROOF = 'standards/test-endpoint-proof'
+const TEST_ENDPOINT_SIGN_IN = 'standards/test-endpoint-sign-in'
 const PAGE = 'standards/page-guard'
 
 const middleware = `import { createMiddleware } from '@tanstack/react-start'
@@ -471,7 +472,16 @@ test('every rule the check reports is in its manifest', () => {
   )
   assert.deepEqual(
     rules.map(({ id }) => id),
-    [OPEN, SIGNED_IN, SOURCE, HIDDEN, TEST_ENDPOINT, TEST_ENDPOINT_PROOF, PAGE],
+    [
+      OPEN,
+      SIGNED_IN,
+      SOURCE,
+      HIDDEN,
+      TEST_ENDPOINT,
+      TEST_ENDPOINT_PROOF,
+      TEST_ENDPOINT_SIGN_IN,
+      PAGE,
+    ],
   )
 })
 

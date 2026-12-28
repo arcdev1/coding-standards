@@ -1,7 +1,7 @@
 // Rule: the browser check and the token test go through each theme that the app ships.
 import { TOKEN_TEST, themeOf } from './read.mjs'
 
-export const RULE = 'standards/a11y-themes'
+export const RULE = 'standards/accessibility-themes'
 
 export function find({ styles, browser, tokenTest }) {
   const themes = new Set((styles ?? []).map(themeOf))

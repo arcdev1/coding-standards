@@ -6,7 +6,7 @@ import { run } from '../checks/accessibility-suites/index.mjs'
 import { makeApp, only } from './support.mjs'
 
 const BROWSER = `import AxeBuilder from '@axe-core/playwright'
-import exemptions from '../../a11y-exemptions.json'
+import exemptions from '../../accessibility-exemptions.json'
 
 export const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa']
 const sizes = { narrow: { width: 390, height: 844 } }
@@ -68,7 +68,7 @@ const GOOD = {
   'src/styles.css': STYLES,
   'src/styles.contrast.test.ts': TOKEN_TEST,
   'src/test/contrast.ts': 'export const ratio = () => 21\n',
-  'a11y-exemptions.json': {
+  'accessibility-exemptions.json': {
     tokens: [],
     pages: [{ rule: 'region', route: '/map', reason: 'the map has none' }],
   },
@@ -98,12 +98,12 @@ const browserWith = (part, other) => {
 test('an app that follows §10.2 has no finding', () => finds({}))
 
 test('65: a theme that ships is named by both checks', () => {
-  finds(browserWith("'dark'", 'theme'), `a11y-themes ${A11Y}: dark`)
+  finds(browserWith("'dark'", 'theme'), `accessibility-themes ${A11Y}: dark`)
   finds(
     {
       'src/styles.contrast.test.ts': TOKEN_TEST.replace(", '.dark'", ''),
     },
-    'a11y-themes src/styles.contrast.test.ts: dark',
+    'accessibility-themes src/styles.contrast.test.ts: dark',
   )
   // One theme only: there is none to switch to.
   finds({
@@ -115,40 +115,40 @@ test('65: a theme that ships is named by both checks', () => {
 test('67: the check runs after each outcome, at 390px, and fails the step', () => {
   finds(
     { 'features/steps/fixtures.ts': HOOK.replaceAll('AfterStep', 'After') },
-    `a11y-browser-run ${A11Y}: AfterStep`,
+    `accessibility-browser-run ${A11Y}: AfterStep`,
   )
   finds(
     { 'features/steps/fixtures.ts': HOOK.replace("'Outcome'", 'any') },
-    `a11y-browser-run ${A11Y}: Outcome`,
+    `accessibility-browser-run ${A11Y}: Outcome`,
   )
-  finds(browserWith('390', '400'), `a11y-browser-run ${A11Y}: 390`)
+  finds(browserWith('390', '400'), `accessibility-browser-run ${A11Y}: 390`)
   finds(
     browserWith("throw new Error('violations')", 'console.log(violations)'),
-    `a11y-browser-run ${A11Y}: fails`,
+    `accessibility-browser-run ${A11Y}: fails`,
   )
 })
 
 test('68: an exemption stands in the file, with its reason', () => {
   finds(
-    { 'a11y-exemptions.json': { tokens: [], pages: [{ rule: 'region' }] } },
-    'a11y-exemptions a11y-exemptions.json: pages {"rule":"region"}',
+    { 'accessibility-exemptions.json': { tokens: [], pages: [{ rule: 'region' }] } },
+    'accessibility-exemptions accessibility-exemptions.json: pages {"rule":"region"}',
   )
   finds(
     browserWith('.analyze()', ".disableRules(['region']).analyze()"),
-    `a11y-exemptions ${A11Y}: disableRules region`,
+    `accessibility-exemptions ${A11Y}: disableRules region`,
   )
   finds(browserWith('.analyze()', '.disableRules(listed).analyze()'))
-  finds({ 'a11y-exemptions.json': null })
+  finds({ 'accessibility-exemptions.json': null })
 })
 
 test('69: the checks stand in the files that the standard names', () => {
-  finds({ 'src/test/contrast.ts': null }, 'a11y-files src/test/contrast.ts')
+  finds({ 'src/test/contrast.ts': null }, 'accessibility-files src/test/contrast.ts')
   finds(
     {
       'src/styles.contrast.test.ts': null,
       'src/theme-contrast.test.ts': TOKEN_TEST,
     },
-    'a11y-files src/styles.contrast.test.ts',
+    'accessibility-files src/styles.contrast.test.ts',
   )
   // A check that is nowhere is a finding of app-config.
   finds({ 'src/styles.contrast.test.ts': null, 'src/test/contrast.ts': null })
@@ -170,7 +170,7 @@ test('69: the checks stand in the files that the standard names', () => {
       'features/steps/axe.ts': BROWSER,
       'features/steps/fixtures.ts': HOOK.replace('./a11y', './axe'),
     },
-    `a11y-files ${A11Y}`,
+    `accessibility-files ${A11Y}`,
   )
 })
 
@@ -182,7 +182,7 @@ test('70: the token test reads the stylesheet as text', () => {
         "''",
       ),
     },
-    'a11y-token-test src/styles.contrast.test.ts',
+    'accessibility-token-test src/styles.contrast.test.ts',
   )
   // Through a helper is as good.
   finds({
@@ -196,15 +196,15 @@ test('70: the token test reads the stylesheet as text', () => {
 })
 
 test('71: the browser check is axe, with the tags of WCAG 2.2 A and AA', () => {
-  finds(browserWith(", 'wcag22aa'", ''), `a11y-axe ${A11Y}: tags`)
-  finds(browserWith('@axe-core/playwright', 'axe-core'), `a11y-axe ${A11Y}`)
+  finds(browserWith(", 'wcag22aa'", ''), `accessibility-axe ${A11Y}: tags`)
+  finds(browserWith('@axe-core/playwright', 'axe-core'), `accessibility-axe ${A11Y}`)
   finds({ [A11Y]: null, 'features/steps/fixtures.ts': null })
 })
 
 test('72: an automatic fixture sees each page that a scenario opens', () => {
   finds(
     browserWith('auto: true', 'auto: false'),
-    `a11y-opened-pages ${A11Y}: auto`,
+    `accessibility-opened-pages ${A11Y}: auto`,
   )
   const blind = browserWith('newContext', 'other')
   finds(blind)
@@ -214,7 +214,7 @@ test('72: an automatic fixture sees each page that a scenario opens', () => {
       'features/steps/guest.ts':
         'export const open = (browser) => browser.newContext()\n',
     },
-    `a11y-opened-pages ${A11Y}: newContext`,
+    `accessibility-opened-pages ${A11Y}: newContext`,
   )
 })
 
@@ -226,22 +226,22 @@ test('73: the check holds the page still and puts it back', () => {
         '',
       ),
     },
-    `a11y-page-state ${A11Y}: transitions`,
+    `accessibility-page-state ${A11Y}: transitions`,
   )
   finds(
     browserWith('page.viewportSize()', 'sizes.wide'),
-    `a11y-page-state ${A11Y}: viewport`,
+    `accessibility-page-state ${A11Y}: viewport`,
   )
   finds(
     browserWith('document.activeElement.focus()', 'null'),
-    `a11y-page-state ${A11Y}: focus`,
+    `accessibility-page-state ${A11Y}: focus`,
   )
 })
 
 test('74: a page without scripts is skipped, and the test records it', () => {
   finds(
     browserWith('testInfo.annotations.push', 'console.log'),
-    `a11y-no-script ${A11Y}`,
+    `accessibility-no-script ${A11Y}`,
   )
   const unaware = browserWith('options?.javaScriptEnabled === false', 'false')
   finds(unaware)
@@ -251,7 +251,7 @@ test('74: a page without scripts is skipped, and the test records it', () => {
       'features/steps/plain.ts':
         'export const plain = { javaScriptEnabled: false }\n',
     },
-    `a11y-no-script ${A11Y}`,
+    `accessibility-no-script ${A11Y}`,
   )
 })
 
@@ -266,7 +266,7 @@ test('66: the token test lists each pair of tokens that a class sets', () => {
     ),
   }
   finds({ ...styles, ...page('bg-primary text-primary-foreground text-sm') })
-  const muted = 'a11y-token-pairs text-primary on bg-muted'
+  const muted = 'accessibility-token-pairs text-primary on bg-muted'
   finds({ ...styles, ...page('bg-muted text-primary') }, muted)
   finds({ ...styles, ...page('p-2 hover:bg-muted hover:text-primary') }, muted)
   // The test may name a token by the variable behind it.

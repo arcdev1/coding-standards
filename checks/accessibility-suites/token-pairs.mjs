@@ -4,7 +4,7 @@
 // It leaves out a translucent color, as the class does not say what lies under it.
 import { TOKEN_TEST, filesUnder } from './read.mjs'
 
-export const RULE = 'standards/a11y-token-pairs'
+export const RULE = 'standards/accessibility-token-pairs'
 const NOT_SHIPPED =
   /\.(test|spec|gen|stories)\.\w+$|^src\/(test|test-support|design-system)\//
 

@@ -15,7 +15,7 @@ coverage](CODING_STANDARDS.md#111-end-to-end-coverage).
 
 - **Read `src/styles.css` as text in the token test** (`readFileSync`), because Vitest stubs
   stylesheet imports. [waiting] The test takes `:root` for light, and `.dark` over it for dark.
-- **List `styles.css` in `forceRerunTriggers`** in `vitest.config.ts`. [waiting] A token change then
+- **List `styles.css` in `forceRerunTriggers`** in `vitest.config.ts`. [check: stylesheet-rerun] A token change then
   reruns the token test under a related-files run.
 - **Use `@axe-core/playwright` for the browser check**, with
   `.withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'])`. [check: accessibility-check; waiting] Run it
@@ -35,7 +35,7 @@ coverage](CODING_STANDARDS.md#111-end-to-end-coverage).
 
 ## 2. Worker databases in Vitest
 
-- **Migrate the worker databases once, in Vitest's `globalSetup`.** [waiting] It creates and
+- **Migrate the worker databases once, in Vitest's `globalSetup`.** [check: migrate-once] It creates and
   migrates the databases for worker ids 1 to `maxWorkers`. It hands the list to the
   workers with `project.provide`, and they read it with `inject`.
 - **A setup file (`setupFiles`) loads only the database driver and the per-file work.** [waiting] It

@@ -1,7 +1,7 @@
 // Rule: the token test reads the stylesheet as text, because Vitest stubs a stylesheet import.
 import { STYLES, TOKEN_TEST } from './read.mjs'
 
-export const RULE = 'standards/a11y-token-test'
+export const RULE = 'standards/accessibility-token-test'
 
 export function find({ styles, tokenTest }) {
   if (!styles || !tokenTest) return []

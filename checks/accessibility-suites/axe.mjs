@@ -1,5 +1,5 @@
 // Rule: the browser check is @axe-core/playwright, with the tags of WCAG 2.2 A and AA.
-export const RULE = 'standards/a11y-axe'
+export const RULE = 'standards/accessibility-axe'
 const PACKAGE = '@axe-core/playwright'
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa']
 

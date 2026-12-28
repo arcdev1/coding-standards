@@ -1,5 +1,5 @@
 // Rule: a page whose context has scripts turned off is skipped, and the test records it.
-export const RULE = 'standards/a11y-no-script'
+export const RULE = 'standards/accessibility-no-script'
 
 export function find({ browser }) {
   if (!browser) return []

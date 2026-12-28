@@ -39,7 +39,7 @@ machine.
     merge leaves HEAD unreachable.
   - Registration alone does not make a worktree live. A finished agent worktree stays
     registered indefinitely, and its unused databases stay with it.
-- **Never drop a database with live connections.** [waiting]
+- **Never drop a database with live connections.** [check: drop-live-database]
 - **On a shared development host, also run a host-level reaper that reads the same naming
   scheme.** [judgment: people] The in-repo prune runs only when that repository's tests run. The reaper covers
   repositories nobody is testing, and does not replace the prune.

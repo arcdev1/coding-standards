@@ -1,5 +1,5 @@
 // Rule: the browser check holds transitions still, and puts back what it changes on the page.
-export const RULE = 'standards/a11y-page-state'
+export const RULE = 'standards/accessibility-page-state'
 
 const PARTS = [
   [

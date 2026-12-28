@@ -1,10 +1,10 @@
-// Rule: exemptions stand in a11y-exemptions.json, each with its reason. `loosening` lists each
+// Rule: exemptions stand in accessibility-exemptions.json, each with its reason. `loosening` lists each
 // new entry, so this rule does not compare the file with an older one.
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-export const RULE = 'standards/a11y-exemptions'
-export const FILE = 'a11y-exemptions.json'
+export const RULE = 'standards/accessibility-exemptions'
+export const FILE = 'accessibility-exemptions.json'
 const LISTS = ['tokens', 'pages']
 
 export function readExemptions(app) {

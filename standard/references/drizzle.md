@@ -49,8 +49,8 @@ pool.on('error', (err) => logger.error({ err }, 'idle pg client error'))
 export const db = drizzle({ client: pool, schema })
 ```
 
-- **Leave `maxLifetimeSeconds` off** unless credentials must be re-checked. [waiting]
-- **Set `allowExitOnIdle` only in scripts and tests.** [waiting]
+- **Leave `maxLifetimeSeconds` off** unless credentials must be re-checked. [check: pool-options-off]
+- **Set `allowExitOnIdle` only in scripts and tests.** [check: pool-options-off]
 - **`min` keeps connections once opened.** [note] It does not open them at boot.
 - **Behind a pooler, keep the idle timeout under the pooler's `client_idle_timeout`** when an
   operator sets one (PgBouncer leaves it off). [waiting]
@@ -78,7 +78,7 @@ END $$;
   that wait in mind.
 - **A copy made with `TEMPLATE`, or a restore from a plain dump, does not have the setting.** [note]
 
-`pg` can also send them as pool options. [waiting] Use the pool options only on a direct connection,
+`pg` can also send them as pool options. [check: pool-options-off] Use the pool options only on a direct connection,
 because `pg` sends them as startup parameters. PgBouncer rejects those unless they are listed
 in its `ignore_startup_parameters`, and then ignores them.
 
@@ -97,7 +97,7 @@ const pool = new Pool({
 **A second pool** (an audit writer with its own small budget): build it the same way, name it
 for its role, and count it in the budget. [waiting]
 
-**Tests:** [waiting] build their pool with a small `max` and `allowExitOnIdle: true`. The core caps
+**Tests:** [check: test-pool] build their pool with a small `max` and `allowExitOnIdle: true`. The core caps
 workers at eight, and each worker has a pool.
 
 ## 2. Related rows: one statement, not N+1
@@ -112,7 +112,7 @@ for (const o of orders) {
 }
 ```
 
-Load the children with the parents. [waiting] The relational query API compiles the whole tree to
+Load the children with the parents. [check: query-per-item, query-in-loop] The relational query API compiles the whole tree to
 **a single SQL statement** [1]:
 
 ```ts
@@ -137,11 +137,11 @@ const lines = await db
   .orderBy(asc(orderLine.position))
 ```
 
-A `limit` on a join counts joined rows, so it leaves out some of the last parent's children. [waiting]
+A `limit` on a join counts joined rows, so it leaves out some of the last parent's children. [check: limit-on-join]
 To page parents with their children, limit the parents (the relational query above).
 
 When the parents come from elsewhere (another module, an earlier step), fetch the children for
-all of them in **one** query by key, and group them in memory: [waiting]
+all of them in **one** query by key, and group them in memory: [check: query-per-item, query-in-loop]
 
 ```ts
 const lines = await db
@@ -188,7 +188,7 @@ multi-row `INSERT`, never a statement per child. [waiting]
 - **Select columns** with `db.select({ … })`, or with `columns: { … }` in a relational query. [waiting; judgment]
   Drizzle selects them in SQL, so the rest never leaves the database [1].
 - **Count in SQL** with `db.$count(table, filter)`, which wraps `count(*)` [4], never with
-  `(await db.select().from(t)).length`. [waiting] It also works as a subquery column, so a list and its
+  `(await db.select().from(t)).length`. [check: count-in-sql] It also works as a subquery column, so a list and its
   per-row counts are one statement:
 
   ```ts
@@ -199,16 +199,16 @@ multi-row `INSERT`, never a statement per child. [waiting]
   ```
 
 - **Test existence** with `limit(1)` on a selected key, or `exists()` in a `where`,
-  never by loading the rows. [waiting]
+  never by loading the rows. [check: count-in-sql]
 - **Filter in SQL.** [waiting] Write a date range, a status, or an owner scope as a `where` clause on an
   indexed column, never as a `.filter()` after a fetch.
 
 ## 5. Pages
 
-For a list a person scrolls or pages through, use a cursor over a unique, indexed ordering [6], as below. [check: list-offset; waiting]
+For a list a person scrolls or pages through, use a cursor over a unique, indexed ordering [6], as below. [check: list-offset, limit-without-order; waiting]
 Offset pagination needs an `orderBy` with a unique tie-breaker, and slows as the offset grows [5].
 
-Carry the cursor's timestamp as text, at the column's full precision. [waiting] PostgreSQL stores microseconds
+Carry the cursor's timestamp as text, at the column's full precision. [check: cursor-precision] PostgreSQL stores microseconds
 and a JavaScript `Date` holds milliseconds, so a `Date` cursor can skip rows from the same
 millisecond.
 
@@ -267,7 +267,7 @@ Build an index on a populated table `CONCURRENTLY`, in a tracked custom migratio
 
 ## 7. Transactions
 
-- **Use one transaction per unit of work.** [waiting; judgment] The outermost caller opens it and passes it down as
+- **Use one transaction per unit of work.** [check: one-statement-transaction; judgment] The outermost caller opens it and passes it down as
   `context.tx`. A tenant check, a rate-limit spend, and the write they guard share one
   `BEGIN … COMMIT`:
 
@@ -293,7 +293,7 @@ Build an index on a populated table `CONCURRENTLY`, in a tracked custom migratio
   so the send starts after the commit. When `placeOrder` used a caller's transaction, that caller
   schedules the send after its own commit.
 
-- **Never let the callback call anything outside the process.** [waiting] Put no `await mail.send`, no
+- **Never let the callback call anything outside the process.** [check: call-in-transaction] Put no `await mail.send`, no
   `fetch`, and no PDF render inside `db.transaction(…)`. The callback holds a pooled client and
   its locks until it returns. Put the send in one of these places:
   - after the transaction
@@ -302,10 +302,10 @@ Build an index on a populated table `CONCURRENTLY`, in a tracked custom migratio
 - **Make session settings transaction-local.** [check: session-setting; waiting] Write a row-level security setting as
   `select set_config('app.tenant_id', ${tenantId}, true)`, the first statement in the transaction.
   Never use a session-level `SET` (see the PostgreSQL reference on transaction-mode poolers).
-- **Abort with a throw.** [waiting] `tx.rollback()` throws to roll back. An app error thrown from the
+- **Abort with a throw.** [check: transaction-result] `tx.rollback()` throws to roll back. An app error thrown from the
   callback does the same ([§5.2](CODING_STANDARDS.md#52-return-values)). Nested
   `tx.transaction(…)` is a savepoint [8].
-- **Use no transaction for a single statement.** [waiting] `db.transaction` around one `insert` adds a
+- **Use no transaction for a single statement.** [check: one-statement-transaction] `db.transaction` around one `insert` adds a
   `begin` and a `commit`, two round trips. The exception is a transaction-local setting the
   statement depends on (the row-level security tenant id above).
 
@@ -367,7 +367,7 @@ In production, Drizzle's logger feeds a per-request counter [12]. [waiting] Keep
 
 ## 10. Gotchas
 
-- **Name the columns a caller needs.** [waiting] `columns: { secret: false }` returns every other column, a
+- **Name the columns a caller needs.** [check: columns-false] `columns: { secret: false }` returns every other column, a
   set that grows.
 - **Put a `limit` inside `with` to bound the children too.** [waiting] In a relational query with `with` on a
   one-to-many relation, the outer `limit` limits only the parents.

@@ -1,5 +1,5 @@
 // Rule: an automatic fixture tracks each page that a scenario opens, in each context.
-export const RULE = 'standards/a11y-opened-pages'
+export const RULE = 'standards/accessibility-opened-pages'
 
 export function find({ browser }) {
   if (!browser) return []

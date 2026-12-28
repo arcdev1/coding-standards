@@ -1,5 +1,5 @@
 // Rule: the browser check runs after each outcome step, also at 390px, and fails the step.
-export const RULE = 'standards/a11y-browser-run'
+export const RULE = 'standards/accessibility-browser-run'
 
 const PARTS = [
   ['AfterStep', ['AfterStep'], 'runs from no `AfterStep` hook'],

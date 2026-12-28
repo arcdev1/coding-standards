@@ -1,46 +1,140 @@
-// Rule: the checks stand in the files that the standard names. A check that is nowhere is a
-// finding of app-config, and a11y-exemptions.json is not asked for: an app without it has no
-// exemption.
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+// Which files of the app the census reads.
 
-import { BROWSER_CHECK, TOKEN_TEST, filesUnder } from './read.mjs'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { join, posix, relative, sep } from 'node:path'
+import { gitIgnored } from './git-ignored.mjs'
 
-export const RULE = 'standards/a11y-files'
-const COLORS = 'src/test/contrast.ts'
+const SOURCE = /(?<!\.d)\.[cm]?[jt]sx?$/
+// What a test run or a build leaves behind, when "dirs" names a folder that holds it.
+// Under src/ such a name is the app's own.
+const LEFTOVER =
+  /^(?!src\/|.*\/src\/)(.*\/|)(playwright-report|test-results|blob-report|storybook-static|dist|(dist|coverage)-[^/]*)\//
+const TEST = /\.(test|spec)\.[cm]?[jt]sx?$/
+// A test in src/ is named *.test.*, so a *.spec.* there may be the app's own code.
+const SPEC = /\.spec\.[^/]*$/
+const IN_SRC = /(^|\/)src\//
+export const ROUTE_TREE = /(^|\/)routeTree\.gen\.[jt]s$/
 
-/** True when code that ships imports what the token test measures with. */
-function isShared({ app, reader, test }) {
-  const uses = (path) =>
-    reader
-      .factsAt(path)
-      .imports.map((name) => reader.resolve(path, name))
-      .filter((file) => /contrast|colou?r/.test(file ?? ''))
-  const helpers = uses(test)
-  return filesUnder(app, 'src')
-    .filter((path) => !/\.(test|spec)\.|^src\/test\//.test(path))
-    .some((path) => uses(path).some((file) => helpers.includes(file)))
+export function read(app, path) {
+  try {
+    return readFileSync(join(app, path), 'utf8')
+  } catch (err) {
+    throw new Error(`${path} cannot be read (${err.code})`)
+  }
 }
 
-export function find({ app, reader, browser }) {
-  const missing = (file) => !existsSync(join(app, file))
-  // contrast.test.ts tests the color code itself, and is no token test.
-  const [test] = filesUnder(app, 'src').filter((file) =>
-    /[^/]contrast[^/]*\.(test|spec)\.\w+$/.test(file),
+/** Every script in a folder: [{ path, plain }]. One that is not `plain` hides. */
+function filesIn({ app, dir, plain = true }) {
+  let names
+  try {
+    names = readdirSync(join(app, dir))
+  } catch (err) {
+    throw new Error(`${dir} cannot be read (${err.code})`)
+  }
+  return names.flatMap((name) => {
+    const path = posix.join(dir, name)
+    const isDotted = name.startsWith('.')
+    if (name === 'node_modules' || (isDotted && !IN_SRC.test(path))) return []
+    let stat
+    try {
+      stat = statSync(join(app, path))
+    } catch (err) {
+      if (isDotted) return []
+      throw new Error(`${path} cannot be read (${err.code})`)
+    }
+    if (stat.isDirectory())
+      return LEFTOVER.test(`${path}/`)
+        ? []
+        : filesIn({ app, dir: path, plain: plain && !isDotted })
+    if (!SOURCE.test(name)) return []
+    if (!TEST.test(name)) return [{ path, plain: plain && !isDotted }]
+    return SPEC.test(name) && IN_SRC.test(path) ? [{ path, plain: false }] : []
+  })
+}
+
+/**
+ * The files to read, as { path, text, plain }. The `plain` ones are what "dirs" holds.
+ * The others are easy to miss: a *.spec.* file or a dot folder in src/, and what the
+ * plain ones import from anywhere else in the repository. A file that git ignores counts
+ * only when another file imports it.
+ *
+ * `fileOf(from, importer)` is the path that an import leads to, or undefined for a
+ * package and for a name that leads nowhere. `entries` are the files
+ * that are a way into the server by their place alone. `silence` is why git gave no
+ * answer, if so.
+ */
+export function sourceFiles({ ts, app, dirs }) {
+  const { ignores, silence } = gitIgnored(app)
+  const found = new Map(
+    dirs.flatMap((dir) =>
+      filesIn({ app, dir }).map(({ path, plain }) => [path, plain]),
+    ),
   )
-  return [
-    test &&
-      !isShared({ app, reader, test }) && [
-        COLORS,
-        `the color parsing and the WCAG ratio that ${test} uses`,
-      ],
-    test && [TOKEN_TEST, `what ${test} holds`],
-    browser && [BROWSER_CHECK, `what ${browser.at} holds`],
-  ]
-    .filter((one) => one && missing(one[0]))
-    .map(([file, holds]) => ({
-      rule: RULE,
-      at: file,
-      why: `${file} is not there. Move ${holds} into it`,
-    }))
+  const fileOf = moduleResolver({ ts, app })
+  const texts = new Map()
+  // A Set also visits what is added to it during the walk.
+  const reached = new Set(
+    [...found].flatMap(([path, plain]) =>
+      plain && (!ignores(path) || ROUTE_TREE.test(path)) ? [path] : [],
+    ),
+  )
+  for (const path of reached) {
+    texts.set(path, read(app, path))
+    const { importedFiles } = ts.preProcessFile(texts.get(path), true, true)
+    for (const { fileName } of importedFiles) {
+      const target = fileOf(fileName, path)
+      if (target) reached.add(target)
+    }
+  }
+  for (const [path, plain] of found)
+    if (!plain && !ignores(path)) reached.add(path)
+  // Start's own entry, and the folder that Nitro serves files from.
+  const entries = [
+    ...[...found.keys()].filter((path) =>
+      dirs.some((dir) => /^server\.[^/]+$/.test(posix.relative(dir, path))),
+    ),
+    ...(existsSync(join(app, 'server'))
+      ? filesIn({ app, dir: 'server' })
+      : []
+    ).map(({ path }) => path),
+  ].filter((path) => !ignores(path))
+  const files = [...reached].sort().map((path) => ({
+    path,
+    text: texts.get(path) ?? read(app, path),
+    plain: found.get(path) === true,
+  }))
+  return { files, fileOf, entries: [...new Set(entries)], silence }
+}
+
+/** Resolves an import by the paths and aliases of the app's tsconfig.json. */
+function moduleResolver({ ts, app }) {
+  const { config = {} } = ts.readConfigFile(
+    join(app, 'tsconfig.json'),
+    ts.sys.readFile,
+  )
+  // Only the options are wanted, so no file is listed.
+  const host = { ...ts.sys, readDirectory: () => [] }
+  const options = {
+    ...ts.parseJsonConfigFileContent(config, host, app).options,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    module: ts.ModuleKind.ESNext,
+    allowJs: true,
+    preserveSymlinks: true,
+  }
+  const cache = ts.createModuleResolutionCache(app, (name) => name, options)
+  const resolved = (from, importer) =>
+    ts.resolveModuleName(from, join(app, importer), options, ts.sys, cache)
+      .resolvedModule
+  return (from, importer) => {
+    // Vite also adds these two endings, and TypeScript does not.
+    const target =
+      resolved(from, importer) ??
+      resolved(`${from}.mjs`, importer) ??
+      resolved(`${from}.mts`, importer)
+    if (!target) return
+    const path = relative(app, target.resolvedFileName).split(sep).join('/')
+    return SOURCE.test(path) && !/(^|\/)node_modules\//.test(path)
+      ? path
+      : undefined
+  }
 }

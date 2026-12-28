@@ -195,7 +195,7 @@ with another, the step keeps its name and runs the combined command.
 
 ## 3. Naming
 
-- **Follow the language's naming conventions** for files, modules, types, and functions. [check: file-name; waiting]
+- **Follow the language's naming conventions** for files, modules, types, and functions. [check: file-name, naming; waiting]
   The stack rules below state them.
 - **The service has no layer tag: the slice name alone is the service.** [check: file-name; waiting] Every other
   layer has a suffix ([§4](#4-project-structure)). The module without one is therefore
@@ -357,7 +357,7 @@ on. The stack rules below give the shape.
 - **A data-access function never returns a `Result`**
   ([§7.2](#72-data-access-modules-repositories)). [check: repo-result; waiting] The service classifies what a finder
   returned.
-- **Unexpected failures still throw.** [waiting] Let a dropped connection or a bug propagate as a
+- **Unexpected failures still throw.** [check: unused-caught-error; waiting] Let a dropped connection or a bug propagate as a
   throw. Never wrap arbitrary code in a catch-all that turns every error into a
   `Result`.
 
@@ -932,7 +932,7 @@ gets it wrong fails no check.
   refunded order goes back to draft". If you cannot name one, leave the code alone.
   Flags that vary independently are not state machines. Neither is a predicate computed
   from other state (`isOverdue(order)`).
-- **Replace an invalid combination with one tagged union.** [waiting; judgment: design] One field names the state.
+- **Replace an invalid combination with one tagged union.** [check: switch-exhaustive; waiting; judgment: design] One field names the state.
   Each state carries only the data that exists in it, so the invalid combination does
   not type-check. Code that branches on the state is exhaustive, so a new state fails
   the type check wherever it is not handled.
@@ -1220,7 +1220,7 @@ from 320px. Level AAA is not a target.
     and fake transports that capture what they were sent, on the real test database. A
     test then names only what it varies (`testContext({ clock: at('2026-01-01') })`).
   - **Register work that is started and not awaited** (a mail sent after the response,
-    an audit write). [check: floating-promise; waiting] It goes through one register a test can drain, so a check that
+    an audit write). [check: floating-promise, void-promise; waiting] It goes through one register a test can drain, so a check that
     nothing happened waits for everything that could have.
   - **Let a test hold a queue.** [judgment: design] Code that queues or batches has a way to hold and
     release its work. A test of ordering or of a bound holds the queue until every

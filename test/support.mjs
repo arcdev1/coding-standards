@@ -173,6 +173,10 @@ export function makeApp({ eslint = 'eslint10', files = {} } = {}) {
     'yaml',
   ])
     symlinkSync(join(ROOT, 'node_modules', name), join(modules, name))
+  write(modules, {
+    'knip/package.json': { version: '6.0.0', bin: { knip: 'knip.mjs' } },
+    'knip/knip.mjs': readFileSync(join(ROOT, 'test/quiet-knip.mjs'), 'utf8'),
+  })
   // A file that imports a check which is off would import a file that is not there.
   const { checks = {} } = files['.standards.json'] ?? {}
   const uses = (name) => checks[name]?.off === undefined

@@ -118,6 +118,7 @@ const DEFAULT_PROFILES = ['tanstack-start']
 export const PROFILE_CHECKS = {
   'capacitor-pwa': [
     'import-loops',
+    'dead-code',
     'ci-workflows',
     'migrations',
     'agent-files',
@@ -130,6 +131,7 @@ export const PROFILE_CHECKS = {
     'tanstack-lint',
     'postgres-schema',
     'import-loops',
+    'dead-code',
     'ci-workflows',
     'migrations',
     'permission-census',
@@ -143,7 +145,12 @@ export const PROFILE_CHECKS = {
     'loosening',
   ],
 }
-export const REQUIRED_CHECKS = ['agent-files', 'import-loops', 'loosening']
+export const REQUIRED_CHECKS = [
+  'agent-files',
+  'dead-code',
+  'import-loops',
+  'loosening',
+]
 const HEADER_SIGNATURE = '<!--\n  GENERATED — DO NOT EDIT.'
 
 // ---- assembly: core + profiles → one standard ----

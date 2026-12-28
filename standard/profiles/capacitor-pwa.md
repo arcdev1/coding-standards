@@ -3,7 +3,7 @@ name: capacitor-pwa
 title: Offline-first PWA with Capacitor
 summary: The client of an offline-first app: a Vite React SPA on TanStack Router, installable as a PWA, wrapped by Capacitor, with domain data on the device in Dexie and an optional small server API.
 references: ci, test-harness, visual-directions
-checks: import-loops, ci-workflows, migrations, agent-files, loosening
+checks: import-loops, dead-code, ci-workflows, migrations, agent-files, loosening
 ---
 
 <!-- slot: stack -->

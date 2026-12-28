@@ -233,6 +233,12 @@ test('a server function that takes the id of a record needs a test', () => {
         'z.union([z.object({ note: z.string() }), z.object({ id: z.string() })])',
       ),
       fn('z.object({ id: z.string(), note: z.string() }).pick({ id: true })'),
+      fn(
+        'z.object({ lines: z.array(z.object({ productId: z.string() })), note: z.string() }).pick({ lines: true })',
+      ),
+      fn(
+        'z.object({ lines: z.array(z.object({ productId: z.string() })), note: z.string() }).omit({ note: true })',
+      ),
       fn('z.object({ ...{ id: z.string() } })'),
       fn('z.string()'),
       fn('z.uuid()'),
@@ -299,6 +305,9 @@ test('a server function that takes no id needs none', () => {
       fn('z.object({ idempotencyKey: z.uuid(), note: z.string() })'),
       fn('z.object({ id: z.string(), note: z.string() }).omit({ id: true })'),
       fn('z.object({ id: z.string(), note: z.string() }).pick({ note: true })'),
+      fn(
+        'z.object({ lines: z.array(z.object({ productId: z.string() })), note: z.string() }).omit({ lines: true })',
+      ),
       fn(`z.enum(['paid', 'open'])`),
       fn('z.object({})'),
       fn('(data: { note: string }) => data'),

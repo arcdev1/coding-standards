@@ -15,7 +15,8 @@ import { dirname, join, posix, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gitIgnored } from './git-ignored.mjs'
 import { addLateImports } from './late-imports.mjs'
-import { TEST, upwardImports } from './layers.mjs'
+import { TEST, placer, upwardImports } from './layers.mjs'
+import { explainSliceLoops, sliceLoops } from './slice-loops.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const RULE = 'standards/import-loop'
@@ -664,7 +665,7 @@ export function run({ app, settings = {} }) {
   const note = silence
     ? `\n  Git did not say which files it ignores, so a build counts as source here: ${silence}`
     : ''
-  let imports, computed, upward
+  let imports, computed, upward, place
   try {
     const workspace = packageFolders({ app, settings, ignores })
     const { modules, unknown } = workspace
@@ -672,7 +673,8 @@ export function run({ app, settings = {} }) {
       : readApp({ app, ignores })
     imports = importsOf(modules)
     computed = computedImports(unknown)
-    upward = upwardImports({ app, imports, settings })
+    place = placer({ app, settings })
+    upward = upwardImports({ imports, place })
   } catch (err) {
     throw new Error(`${err.message}${note}`)
   }
@@ -685,11 +687,18 @@ export function run({ app, settings = {} }) {
     .flat()
     .map(({ at }) => at)
     .filter((at) => !known.has(at))
+  const slices = sliceLoops({
+    ...{ imports, place, loopsIn, shortestLoop },
+    inFileLoop: new Set([...direct, ...indirect]),
+  })
   return {
     findings: [
       ...direct.map((at) => ({ rule: RULE, at })),
       ...indirect.map((at) => ({ rule: INDIRECT, at })),
-      ...[...upward, ...computed].map(({ rule, at }) => ({ rule, at })),
+      ...[...upward, ...computed, ...slices].map(({ rule, at }) => ({
+        rule,
+        at,
+      })),
     ],
     explain(fresh) {
       const of = (rule) => fresh.filter((f) => f.rule === rule)
@@ -703,6 +712,10 @@ export function run({ app, settings = {} }) {
             (i) =>
               `${i.rule} (§${i.section}): ${placeOf({ app, ...i })}.\n  ${i.why}`,
           ),
+        ...explainSliceLoops({
+          fresh: slices.filter(isFresh),
+          placeOf: (i) => placeOf({ app, ...i }),
+        }),
         ...computed.filter(isFresh).map(({ message }) => message),
       ].map((message) => `${message}${note}`)
     },

@@ -1,10 +1,10 @@
 // Each guard has a test that expects its refusal (§8.1). The census proves that an edge
 // names a guard. Only a test proves that the guard lets nobody through.
 //
-// A test counts when its code names the guard, or an edge that has it, and also the
-// refusal: FORBIDDEN or 403 for a permission, NOT_AUTHENTICATED or 401 for a sign-in. It is
-// read as text and never run, so the reviewer looks whether the two belong together. A
-// guard that a package declares has its tests there.
+// A test counts when its code names the guard, or an edge that has this very guard, itself
+// or inside another guard, and also the refusal: FORBIDDEN or 403 for a permission,
+// NOT_AUTHENTICATED or 401 for a sign-in. It is read as text and never run, so the reviewer
+// looks whether the two belong together. A guard that a package declares has its tests there.
 
 import { readdirSync } from 'node:fs'
 import { join, posix } from 'node:path'
@@ -20,17 +20,14 @@ const REFUSALS = {
   guards: {
     said: /\b(FORBIDDEN|403)\b/,
     wanted: 'FORBIDDEN',
-    levels: ['guard'],
   },
   signedIn: {
     said: /\b(NOT_AUTHENTICATED|UNAUTHENTICATED|UNAUTHORIZED|401)\b/i,
     wanted: 'NOT_AUTHENTICATED or 401',
-    levels: ['guard', 'signedIn'],
   },
   testGuards: {
     said: /\b(FORBIDDEN|NOT_FOUND|403|404)\b/,
     wanted: '404 outside tests',
-    levels: ['testGuards'],
   },
 }
 
@@ -38,12 +35,14 @@ export function untestedGuards({ ts, app, names, homes, edges, parse }) {
   const tests = testFiles(app).map((path) =>
     wordsOf({ ts, path, text: read(app, path) }),
   )
-  return Object.entries(REFUSALS).flatMap(([kind, { said, wanted, levels }]) =>
+  return Object.entries(REFUSALS).flatMap(([kind, { said, wanted }]) =>
     names[kind]
       .filter(({ name }) => homes.get(name))
       .filter(({ name }) => {
         const users = edges
-          .filter(({ level }) => levels.includes(level))
+          .filter(({ guards = [] }) =>
+            guards.some((guard) => holds({ guard, name, homes, parse })),
+          )
           .map((edge) => edge.name)
         const named = new Set([name, ...users])
         return !tests.some(
@@ -64,6 +63,27 @@ export function untestedGuards({ ts, app, names, homes, edges, parse }) {
         const { line } = node.getLineAndCharacterOfPosition(at)
         return { at: `${path}#${name}`, path, line: line + 1, name, wanted }
       }),
+  )
+}
+
+/** Whether a guard is `name`, or its declaration uses it, as a permission uses the sign-in. */
+function holds({ guard, name, homes, parse, seen = [] }) {
+  if (guard === name) return true
+  const path = homes.get(guard)
+  if (!path || seen.includes(guard)) return false
+  const { own, imports } = parse(path)
+  const text = own.get(guard)?.getText() ?? ''
+  const uses = (other) =>
+    // The name that this file has for it, which an import can change.
+    [
+      other,
+      ...[...imports].filter(([, i]) => i.name === other).map(([n]) => n),
+    ].some((n) => text.split(/[^\w$]+/).includes(n))
+  return [...homes.keys()].some(
+    (other) =>
+      other !== guard &&
+      uses(other) &&
+      holds({ guard: other, name, homes, parse, seen: [...seen, guard] }),
   )
 }
 

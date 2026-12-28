@@ -65,7 +65,10 @@ export function inputReader({ ts, parse, fileOf, reader, accounts }) {
     )
   }
 
-  /** Each key of a schema, at any depth: [{ name, isId }], or { why } for a part unread. */
+  /**
+   * Each key of a schema, at any depth: [{ name, isId, top }], or { why } for a part unread.
+   * `top` is the key of the outermost object that it is in, which `pick` and `omit` name.
+   */
   const keysOf = (written, from, seen = []) => {
     const { node, source } = resolve(written, from)
     if (seen.includes(node)) return []
@@ -79,7 +82,10 @@ export function inputReader({ ts, parse, fileOf, reader, accounts }) {
         if (name === undefined) return unknown(p)
         const value = p.initializer ?? p.name
         const isId = isIdSchema(value, source) && !RANDOM.test(name)
-        return [{ name, isId }, ...inside(value)]
+        return [{ name, isId }, ...inside(value)].map((key) => ({
+          ...key,
+          top: name,
+        }))
       })
     if (ts.isArrayLiteralExpression(node)) return node.elements.flatMap(inside)
     if (ts.isCallExpression(node))
@@ -137,7 +143,8 @@ export function inputReader({ ts, parse, fileOf, reader, accounts }) {
     if ((method === 'pick' || method === 'omit') && args[0]) {
       const listed = new Set(inside(args[0]).map(({ name }) => name))
       return base.filter(
-        ({ name, why }) => why || listed.has(name) === (method === 'pick'),
+        ({ top }) =>
+          top === undefined || listed.has(top) === (method === 'pick'),
       )
     }
     const isDetail = [DETAILS, VALUE, ID_SCHEMA].some((names) =>

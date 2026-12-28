@@ -13,10 +13,10 @@ const settings = {
   testGuards: ['testOnlyMiddleware'],
 }
 const PERMISSION = `it('refuses a role', () => expect(call(requirePermission({ order: ['read'] }))).rejects.toMatchObject({ code: 'FORBIDDEN' }))\n`
-const SIGN_IN = `it('refuses a stranger', async () => { expect((await fetch(listOrdersFn.url)).status).toBe(401) })\n`
+const SIGN_IN = `it('refuses a stranger', async () => { expect((await fetch(listMineFn.url)).status).toBe(401) })\n`
 const FOR_TESTS = `it('is closed', async () => { expect((await fetch(base + '/api/test/reset')).status).toBe(404) })\n`
 
-function untested(files) {
+function untested(files, more = {}) {
   const app = tempDir('guard-test')
   write(app, {
     'package.json': {},
@@ -26,7 +26,8 @@ export const testOnlyMiddleware = createMiddleware().server(({ next }) => next()
 export function requirePermission(request) { return createMiddleware().server(({ next }) => next()) }\n`,
     'src/order/order-fns.ts': `import { createServerFn } from '@tanstack/react-start'
 import { authMiddleware, requirePermission } from '../auth/middleware'
-export const listOrdersFn = createServerFn().middleware([requirePermission({ order: ['read'] })]).handler(() => 1)\n`,
+export const listOrdersFn = createServerFn().middleware([requirePermission({ order: ['read'] })]).handler(() => 1)
+export const listMineFn = createServerFn().middleware([authMiddleware]).handler(() => 1)\n`,
     ...files,
   })
   mkdirSync(join(app, 'node_modules'))
@@ -34,7 +35,7 @@ export const listOrdersFn = createServerFn().middleware([requirePermission({ ord
     join(ROOT, 'node_modules/typescript'),
     join(app, 'node_modules/typescript'),
   )
-  const { findings } = run({ app, settings })
+  const { findings } = run({ app, settings: { ...settings, ...more } })
   return findings
     .filter(({ rule }) => rule === 'standards/guard-test')
     .map(({ at }) => at.split('#')[1])
@@ -75,5 +76,36 @@ test('a guard that no test shows to refuse is reported', () => {
     'requirePermission',
     'authMiddleware',
     'testOnlyMiddleware',
+  ])
+})
+
+test('a test of an edge counts for the guards of that edge alone', () => {
+  const app = {
+    'src/auth/other.ts': `import { createMiddleware } from '@tanstack/react-start'
+import { authMiddleware } from './middleware'
+export function requireOwner(request) { return createMiddleware().middleware([authMiddleware]).server(({ next }) => next()) }\n`,
+    'src/order/owner-fns.ts': `import { createServerFn } from '@tanstack/react-start'
+import { requireOwner } from '../auth/other'
+export const removeOrderFn = createServerFn().middleware([requireOwner({ order: ['remove'] })]).handler(() => 1)\n`,
+  }
+  const refused = (name, code) =>
+    `it('refuses', () => expect(${name}()).rejects.toMatchObject({ code: '${code}' }))\n`
+  const more = { guards: ['requirePermission', 'requireOwner'] }
+  const of = (text) =>
+    untested({ ...app, 'src/a.test.ts': FOR_TESTS + text }, more)
+
+  assert.deepEqual(of(refused('listOrdersFn', 'FORBIDDEN')), [
+    'requireOwner',
+    'authMiddleware',
+  ])
+  // requireOwner asks for the sign-in itself, and requirePermission does not.
+  assert.deepEqual(of(refused('removeOrderFn', 'NOT_AUTHENTICATED')), [
+    'requirePermission',
+    'requireOwner',
+  ])
+  assert.deepEqual(of(refused('listOrdersFn', 'NOT_AUTHENTICATED')), [
+    'requirePermission',
+    'requireOwner',
+    'authMiddleware',
   ])
 })

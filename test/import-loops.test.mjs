@@ -1446,3 +1446,59 @@ export const y: X[] = [x0, x1, x2]
     }),
   )
 })
+
+const SLICES = 'standards/slice-loop'
+// Each file is in no loop, and the two slices are.
+const PAIR = {
+  'src/order/order.ts': `import { total } from '#/invoice/total'\nexport const order = total\n`,
+  'src/order/size.ts': 'export const size = 1\n',
+  'src/invoice/total.ts': 'export const total = 1\n',
+  'src/invoice/invoice.ts': `import { size } from '#/order/size'\nexport const invoice = size\n`,
+}
+
+test('a loop between slices that no file closes is found', () => {
+  const out = assertFails(
+    appWith(PAIR),
+    `${SLICES} (§4)`,
+    'src/order/order.ts:1 imports src/invoice/total.ts',
+    'src/invoice/invoice.ts:1 imports src/order/size.ts',
+  )
+  assert.ok(!out.includes(`${RULE} (`), out)
+  assertPasses(appWith(PAIR, { seed: true }))
+})
+
+test('shared homes, tests and one direction make no loop between slices', () => {
+  const { 'src/invoice/invoice.ts': back, ...oneWay } = PAIR
+  assertPasses(appWith(oneWay))
+  assertPasses(appWith({ ...oneWay, 'src/invoice/invoice.test.ts': back }))
+  // What two shared homes, or the interface, share is no slice.
+  assertPasses(
+    appWith({
+      'src/lib/a.ts': `import { e } from '#/error/e'\nexport const a = e\n`,
+      'src/lib/b.ts': 'export const b = 1\n',
+      'src/error/e.ts': 'export const e = 1\n',
+      'src/error/f.ts': `import { b } from '#/lib/b'\nexport const f = b\n`,
+    }),
+  )
+  assertPasses(
+    appWith(PAIR, { settings: { sharedHomes: ['src/order/size.ts'] } }),
+  )
+})
+
+test('a composition root may import its slices, and they never import it back', () => {
+  const settings = { compositionRoots: ['src/order/wiring.ts'] }
+  const { 'src/order/order.ts': wires, ...rest } = PAIR
+  const wired = { ...rest, 'src/order/wiring.ts': wires }
+  assertPasses(appWith(wired, { settings }))
+  assertFails(
+    appWith(
+      {
+        ...wired,
+        'src/invoice/late.ts': `import { order } from '#/order/wiring'\nexport const late = order\n`,
+      },
+      { settings },
+    ),
+    `${SLICES} (§4)`,
+    'src/invoice/late.ts:1 imports src/order/wiring.ts',
+  )
+})

@@ -20,8 +20,10 @@ import {
   textOf,
   variableOf,
 } from './nodes.mjs'
+import { writesApart } from './one-transaction.mjs'
 import { optionalScopes, requestOwners, sessionSettings } from './owner.mjs'
 import { floatingPromises, misusedPromises, parser } from './promises.mjs'
+import { timestampLocks } from './timestamp-lock.mjs'
 
 // This file is <app>/standards/tanstack-lint/index.mjs.
 const APP = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -1308,6 +1310,14 @@ const rules = {
     "This setting outlives its transaction, and the next request gets the connection with it. Send `select set_config('app.tenant_id', ${tenantId}, true)` as the first statement of the transaction. Set what is the same for every request on the database or the role, in a migration (§7.5).",
     sessionSettings,
   ),
+  'timestamp-lock-type': rule(
+    'This update compares a timestamp and sets it, so the timestamp is its lock. It loses precision on the round trip, and every update conflicts. Lock on an integer `version` (§7.3).',
+    timestampLocks,
+  ),
+  'writes-apart': rule(
+    'This function writes twice, and its handle opens no transaction, so a failure of the second write leaves the first. Put both in one transaction: the one of the caller, or a new one (§7.2).',
+    writesApart,
+  ),
 }
 
 const plugin = { meta: { name: 'arcnovus-standards' }, rules }
@@ -1598,4 +1608,9 @@ export default [
   }),
   block({ files: [REPO], ignores: TEST_CODE, names: ['optional-scope'] }),
   block({ files: [SOURCE], ignores: TEST_CODE, names: ['session-setting'] }),
+  block({
+    files: [REPO],
+    ignores: TEST_CODE,
+    names: ['timestamp-lock-type', 'writes-apart'],
+  }),
 ]

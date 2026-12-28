@@ -22,6 +22,8 @@ import {
   startsOnCommit,
   timeouts,
 } from './gates.mjs'
+import { ignoreReasons } from './ignore-reasons.mjs'
+import { protectedStores } from './protected-stores.mjs'
 import {
   actionFolder,
   asList,
@@ -88,6 +90,8 @@ export function run({ app, owner }) {
       ]),
     ...gates({ workflows, actions, root, app, appFolder }),
     ...azureSmokeChecks(root),
+    ...ignoreReasons({ root, appFolder }),
+    ...protectedStores({ root }),
   ]
   return { findings, explain }
 }

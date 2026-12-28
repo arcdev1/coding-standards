@@ -226,7 +226,7 @@ give the layer names.
   keeping it there would cost a fast pure test or remove a deliberate boundary.
 - **Name a test after its module and put it beside the module.** [waiting] Where the toolchain
   expects a separate test tree, mirror the module's path instead.
-- **Put cross-cutting code that no slice owns in its fixed home.** [waiting; judgment: design] The stack rules below
+- **Put cross-cutting code that no slice owns in its fixed home.** [check: general-folder; waiting; judgment: design] The stack rules below
   list the homes. As soon as one slice owns such a module, move it out of the shared
   home.
 
@@ -245,7 +245,7 @@ understood, tested, and moved together, and each new import makes the group larg
 - **A module that wires slices together may import the slices it wires.** [check: shared-home-import, import-loop; waiting] This is the
   composition root, here the auth singleton. The slices it wires never import it back.
   The project's settings name each one.
-- **A slice enters another slice through its service, never through its data access.** [check: slice-repo-import; judgment: design]
+- **A slice enters another slice through its service, never through its data access.** [check: slice-repo-import, renamed-service-repo-import; judgment: design]
   A type may come from there.
   - A slice with only a data-access module has no service to call, so the logic of the
     others calls that module. A service that only passed the calls on would hide nothing
@@ -598,7 +598,7 @@ driver, with no business rules. [check: query-outside-repo; judgment]
       error as the cause. A service that needs other wording catches the `CONFLICT` and
       throws its own. Why: only this layer then knows the database's error codes and
       constraint names.
-- **Write an aggregate in one transaction.** [waiting] On update, **replace the child collections
+- **Write an aggregate in one transaction.** [check: writes-apart; waiting] On update, **replace the child collections
   it owns completely**: delete the rows and insert them again with new ordinals. Do not
   reconcile them in place. Child rows have no identity worth keeping, and inserting them
   again avoids reordering in place under the unique `position`.
@@ -625,7 +625,7 @@ non-null `integer` named `version`, default `0`.
 
 - **Increment in SQL, never in app code.** [check: version-increment; waiting] With a read-modify-write (`version: justRead +
   1`), two writers can again overwrite each other.
-- **Never use `updated_at`, or any timestamp, as the lock token.** [check: timestamp-lock; waiting] Postgres stores
+- **Never use `updated_at`, or any timestamp, as the lock token.** [check: timestamp-lock, timestamp-lock-type; waiting] Postgres stores
   microseconds, and a client date type may hold less (JavaScript's `Date` holds
   milliseconds). The comparison then matches zero rows, and every update conflicts.
 
@@ -905,7 +905,7 @@ shows the change. The menu cannot offer what the server refuses.
   middleware. The middleware refuses the call with `FORBIDDEN` before the handler runs.
   An edge that needs only a signed-in caller (the caller's own sign-in settings), or not
   even that (a public read), is listed by name with the reason.
-- **Every page has a guard on its own route or on a parent route.** [check: page-guard; waiting] A page with none is
+- **Every page has a guard on its own route or on a parent route.** [check: page-guard, browser-guard; waiting] A page with none is
   listed by name with its reason, as a public edge is. The guard runs on the server. Why:
   a page that checks the session only in the browser is sent to anyone.
 - **Use one signed-in shell for every role.** [waiting] Every signed-in page renders under one
@@ -1609,7 +1609,7 @@ it, so every branch can read any secret that check can read.
   pipeline.
 - **Give the CI token read access only.** [check: ci-permissions, ci-job-permissions; judgment] A job that needs more asks for it in its own
   configuration.
-- **Scan every pull request's commits for secrets.** [check: ci-secret-scan; waiting] A finding fails the check. A known
+- **Scan every pull request's commits for secrets.** [check: ci-secret-scan, ci-ignore-reason; waiting] A finding fails the check. A known
   false positive goes in the scanner's ignore file with a comment saying why.
 
 **A deploy secret opens only for the branch that deploys.**
@@ -1618,7 +1618,7 @@ it, so every branch can read any secret that check can read.
   group, a secure file, a service connection, or an environment. A plain pipeline
   variable cannot carry one, so it never holds a secret.
 - **Give each store a branch check naming the one ref allowed to read it**, the
-  production-aligned branch for a production secret. [waiting] Authorize the store for its own
+  production-aligned branch for a production secret. [check: ci-protected-store; waiting] Authorize the store for its own
   pipeline only. The check is on the store, so a branch that edits the pipeline file
   still cannot read it.
 - **Add a step that reads a protected store only to runs of the allowed branch, when the

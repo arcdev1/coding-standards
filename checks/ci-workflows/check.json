@@ -6,6 +6,8 @@
     "read.mjs",
     "commands.mjs",
     "gates.mjs",
+    "ignore-reasons.mjs",
+    "protected-stores.mjs",
     "ready-mark.mjs",
     "git-ignored.mjs"
   ],
@@ -29,6 +31,8 @@
     { "id": "standards/ci-gate-step", "section": "12.1" },
     { "id": "standards/ci-secret-scan", "section": "12.1" },
     { "id": "standards/ci-smoke-check", "section": "12.1" },
-    { "id": "standards/ci-ready-mark", "section": "12.1" }
+    { "id": "standards/ci-ready-mark", "section": "12.1" },
+    { "id": "standards/ci-ignore-reason", "section": "12.1" },
+    { "id": "standards/ci-protected-store", "section": "12.1" }
   ]
 }

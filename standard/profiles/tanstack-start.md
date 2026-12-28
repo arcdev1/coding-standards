@@ -460,10 +460,10 @@ export function roleAuthorizes(role: string | null, request: Permissions): boole
 ```
 
 - **`requirePermission(request)` makes a function middleware**
-  (`createMiddleware({ type: 'function' })`). [check: edge-guard, edge-permission; waiting] The middleware runs the session middleware, reads the
+  (`createMiddleware({ type: 'function' })`). [check: edge-guard, edge-permission, guard-test; waiting] The middleware runs the session middleware, reads the
   caller's role, and throws `AppError('FORBIDDEN')` unless `roleAuthorizes` grants the request. A
   server function lists it alone: `.middleware([requirePermission({ order: ['refund'] })])`.
-- **`permission-census` checks every edge, page and test endpoint.** [check: permission-census; waiting] It proves that a guard is there.
+- **`permission-census` checks every edge, page and test endpoint.** [check: permission-census, guard-test] It proves that a guard is there.
   The guard's own test proves that it refuses.
 - **Write the navigation as data.** [waiting] One module lists the entries (label, route, icon, and
   `requires`, the permission its page needs). `navFor(role)` keeps the entries `roleAuthorizes`
@@ -642,7 +642,7 @@ playwright-bdd compiles the feature files into Playwright specs with `bddgen`. [
   ```
 
   Or assert on what the page shows, which Playwright's `expect` retries.
-- **Put no logic in the route files under `src/routes/api/test/`.** [waiting] They only call into `src/test-support/`
+- **Put no logic in the route files under `src/routes/api/test/`.** [check: test-route-logic] They only call into `src/test-support/`
   ([§4](#4-project-structure)).
 
 The suite's files have these fixed homes: [waiting]

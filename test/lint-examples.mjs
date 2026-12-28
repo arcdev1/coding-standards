@@ -2287,4 +2287,49 @@ export const stop = (client) => client.query('RESET ROLE')
       ],
     ],
   },
+  // Their own tests, with the types of Drizzle: timestamp-lock.test.mjs and
+  // one-transaction.test.mjs.
+  'timestamp-lock-type': {
+    pass: [
+      [
+        'src/order/lock-pa-repo.ts',
+        'export const f = (o, q) => db.update(o).set({ version: 2 }).where(eq(o.version, q.version))\n',
+      ],
+    ],
+    fail: [
+      [
+        'src/order/lock-ra-repo.ts',
+        `interface Column { _: { columnType: 'PgTimestamp' } }
+declare const order: { touched: Column }
+declare const db: any, eq: any
+export const f = (at: Date) =>
+  db.update(order).set({ touched: at }).where(eq(order.touched, at))
+`,
+      ],
+    ],
+  },
+  'writes-apart': {
+    pass: [
+      [
+        'src/order/writes-pa-repo.ts',
+        `import { db } from '../db/client'
+export const f = () => db.transaction(async (tx) => {
+  await tx.insert(a).values({})
+  await tx.insert(b).values({})
+})
+`,
+      ],
+    ],
+    fail: [
+      [
+        'src/order/writes-ra-repo.ts',
+        `import { db } from '../db/client'
+export async function f() {
+  await db.insert(a).values({})
+  await db.insert(b).values({})
+}
+`,
+      ],
+    ],
+  },
 }

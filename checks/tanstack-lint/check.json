@@ -5,8 +5,10 @@
     "index.mjs",
     "git-ignored.mjs",
     "nodes.mjs",
+    "one-transaction.mjs",
     "owner.mjs",
-    "promises.mjs"
+    "promises.mjs",
+    "timestamp-lock.mjs"
   ],
   "packages": ["eslint"],
   "wiring": {
@@ -305,6 +307,16 @@
     {
       "id": "standards/session-setting",
       "section": "7.5",
+      "probe": "src/order/order-repo.ts"
+    },
+    {
+      "id": "standards/timestamp-lock-type",
+      "section": "7.3",
+      "probe": "src/order/order-repo.ts"
+    },
+    {
+      "id": "standards/writes-apart",
+      "section": "7.2",
       "probe": "src/order/order-repo.ts"
     }
   ]

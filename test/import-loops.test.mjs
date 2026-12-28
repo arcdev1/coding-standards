@@ -1143,21 +1143,28 @@ export const y: [X, Row] = [x, total, report]
   )
 })
 
-test('its own slice, a test, a composition root and a shared file are free', () => {
-  const files = {
-    ...SERVED,
-    'src/order/refund/refund.ts': importing('order/order-repo'),
-    'src/invoice/invoice.test.ts': importing('order/order-repo'),
-    'src/test/orders.ts': importing('order/order-repo'),
-    'src/invoice/wiring.ts': importing('order/order-repo'),
-    'src/invoice/invoice.ts': importing('order/kept-repo'),
-    'src/order/kept-repo.ts': X,
-  }
-  const settings = {
-    compositionRoots: ['src/invoice/wiring.ts'],
-    sharedHomes: ['src/order/kept-repo.ts'],
-  }
-  assertPasses(appWith(files, { settings }))
+test('its own slice and a test may import a repository', () => {
+  assertPasses(
+    appWith({
+      ...SERVED,
+      'src/order/refund/refund.ts': importing('order/order-repo'),
+      'src/invoice/invoice.test.ts': importing('order/order-repo'),
+      'src/test/orders.ts': importing('order/order-repo'),
+    }),
+  )
+})
+
+test('no setting for one file opens a repository', () => {
+  const app = appWith(
+    { ...SERVED, 'src/invoice/invoice.ts': importing('order/order-repo') },
+    {
+      settings: {
+        compositionRoots: ['src/invoice/invoice.ts'],
+        sharedHomes: ['src/order/order-repo.ts'],
+      },
+    },
+  )
+  assertFails(app, `${CLOSED} (§4): src/invoice/invoice.ts:1`)
 })
 
 test('a shared home that imports a repository has one finding, not two', () => {

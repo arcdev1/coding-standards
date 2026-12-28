@@ -137,6 +137,81 @@ const standards = (checks, more = {}) => ({
 })
 const CENSUS = BASE['.standards.json'].checks.census
 
+describe('a hook for tests', () => {
+  const RULE = 'standards/test-only-export'
+  const adopted = {
+    '.standards-version': {
+      ...BASE['.standards-version'],
+      checks: { census: {}, loops: {}, dead: {} },
+    },
+    'standards/dead/check.json': {
+      ...manifest('dead', []),
+      rules: [{ id: RULE, section: '11', takesHooks: true }],
+    },
+  }
+  const hook = (reason, name = 'drain') =>
+    `/** @internal ${reason} */\nexport const ${name} = 1\n`
+  const change = (before, after, more) => ({
+    before: { ...adopted, 'src/queue.ts': before },
+    after: { 'src/queue.ts': after },
+    ...more,
+  })
+  const line = (reason, name = 'drain', file = 'src/queue.ts') =>
+    `${RULE}: ${file}, \`${name}\` is a hook for tests. Reason given: "${reason}"`
+
+  test('a new one gives a line with the file, the name and the reason', () =>
+    blocks(change('', hook('Tests wait for it.')), line('Tests wait for it.')))
+
+  test('another reason gives a new line, also where it changes further down', () =>
+    Promise.all([
+      blocks(change(hook('Old.'), hook('New.')), line('New.')),
+      blocks(
+        change(hook('Tests\n * wait.'), hook('Tests\n * run.')),
+        line('Tests run.'),
+      ),
+    ]))
+
+  test('the same reason for another export, or in another file, gives a line', () =>
+    Promise.all([
+      blocks(change(hook('Why.'), hook('Why.', 'hold')), line('Why.', 'hold')),
+      blocks(
+        change(hook('Why.'), '', {
+          after: { 'src/queue.ts': '', 'src/other.ts': hook('Why.') },
+        }),
+        line('Why.', 'drain', 'src/other.ts'),
+      ),
+    ]))
+
+  test('one that goes, stays, or moves with its file gives none', () =>
+    Promise.all([
+      passes(change(hook('Why.'), '')),
+      passes(change(hook('Why.'), `${hook('Why.')}export const more = 1\n`)),
+      passes({
+        before: { ...adopted, 'src/queue.ts': hook('Why.') },
+        move: [['src/queue.ts', 'src/late/queue.ts']],
+      }),
+    ]))
+
+  test('what the check does not take as a hook gives none', () =>
+    passes({
+      before: adopted,
+      after: {
+        'src/a.ts': '/** @internal */\nexport const a = 1\n',
+        'src/a.test.ts': hook('Why.'),
+        'src/test/a.ts': hook('Why.'),
+        'scripts/a.ts': hook('Why.'),
+      },
+    }))
+
+  test('a change that takes the check in gives a line for each one there', async () => {
+    const { blocked } = await listOf({
+      before: { 'src/queue.ts': hook('Why.') },
+      after: adopted,
+    })
+    assert.ok(blocked.includes(line('Why.')), blocked.join('\n'))
+  })
+})
+
 describe('the baseline', () => {
   test('a count that rises, and a new place, are loosenings', () =>
     blocks(

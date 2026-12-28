@@ -36,7 +36,7 @@ decide is a judgment, and the text says what the reviewer looks at and writes do
 5. Run `node scripts/standards-sync.mjs --baseline`. It records what is left, once, and the number may
    only shrink.
 
-The check takes about four seconds in an app with a few hundred files.
+The check took two to four seconds in the app it was tried on.
 
 Added:
 
@@ -46,11 +46,13 @@ Added:
   - `test-only-export` (core §11): an export or a file under `src/` that only tests use. One that its own
     file uses is left alone, because §4 asks for it. So is a type, because a fake needs the type of what it
     replaces.
-  - Each run plants an unused export in every file that knip reads, in memory. It fails when knip does not
-    report them, so settings that hide the app cannot pass as a clean result.
+  - Each run plants an unused export in every file that knip reads, in memory. It fails when knip misses
+    more than a tenth of the files that it should judge, and more than five. Settings that hide the app
+    then do not pass as a clean result.
 - `import-loops` has the rule `slice-repo-import` (core §4): a slice imports no repository of another
   slice that has a service, except for its types. `sharedHomes` and `compositionRoots` apply to it.
-- Core §4: another slice's other files are a judgment, and so is a slice that has only a repository.
+- Core §4: a slice that has only a repository has no service to call, so the logic of other slices may call
+  that repository. An import of any other file of another slice is a judgment.
 - Core §5: four questions for each module, exported function and interface that a change adds. What does it
   hide? Does it only pass its arguments on? Does its interface have two real implementations? Does a caller
   need all that it offers?

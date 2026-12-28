@@ -45,12 +45,7 @@ const RULES = [
   {
     rule: 'standards/slice-repo-import',
     breaks: ({ from, to, typeOnly }) =>
-      from.slice &&
-      to.slice &&
-      from.folder !== to.folder &&
-      !from.wires &&
-      !typeOnly &&
-      to.served,
+      from.slice && from.folder !== to.folder && !typeOnly && to.served,
     why: 'Call the service of that slice, so that nothing passes its rules by. Where the service does not offer it yet, add it there.',
   },
 ]
@@ -111,8 +106,11 @@ export function upwardImports({ app, imports, settings }) {
       shared: (SHARED.includes(folder) || named) && !roots.has(path),
       folder,
       slice: !HOMES.has(folder) && !named,
-      served: isServed({ app, path, sliceService }),
-      wires: roots.has(path),
+      // No setting for one file opens a repository.
+      served:
+        !HOMES.has(folder) &&
+        !homes.has(`${prefix}src/${folder}`) &&
+        isServed({ app, path, sliceService }),
       shown: INTERFACE.includes(folder) || HOOK.test(path),
     }
   }

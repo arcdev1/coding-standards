@@ -418,11 +418,13 @@ test('no way to write a tag hides anything', async () => {
     ...['/** Text (@public) */', '/** `@public` */', '/** {@public} */'],
     ...['/** @public-api */', '/** see @public/x */', "/** '@public/x' */"],
     ...['// @public', '/* @beta text */', '/**@alias*/'],
+    ...["export const q = /'/; /** it's (@public) */", "/** '@public' */"],
   ]
   const hooks = [
-    ...['/** `@internal` */', '/** (@internal) text */', '// @internal'],
+    ...['/** `@internal` */', '/** (@internal) text */', '// @internal text'],
     ...['/** @internal @deprecated */', '/** see the @internal tag */'],
     ...['/** @internal/kit has it */', '/** @internal: text */'],
+    '/* @internal text */',
   ]
   const exporting = (list, name) =>
     list.map((note, i) => `${note}\nexport const ${name}${i} = 1\n`).join('')
@@ -431,7 +433,7 @@ test('no way to write a tag hides anything', async () => {
     {
       ...adding(
         'src/order/total.ts',
-        `${exporting(notes, 'open')}${exporting(hooks, 'hook')}// @internal The test holds it.
+        `${exporting(notes, 'open')}${exporting(hooks, 'hook')}/** @internal The test holds it. */
 export const held = 1
 `,
       ),
@@ -440,6 +442,7 @@ export const held = 1
 `,
     },
     [
+      `${EXPORT} src/order/total.ts#q`,
       ...names(notes, 'open').map((n) => `${EXPORT} src/order/total.ts#${n}`),
       ...names(hooks, 'hook').map(
         (n) => `${TEST_ONLY} src/order/total.ts#${n}`,
@@ -483,10 +486,21 @@ test('a route counts before its generated tree exists', () => {
   return run({ app }).then(({ findings }) => assert.deepEqual(findings, []))
 })
 
-test('a route counts when git ignores the generated tree', async () => {
+test('git ignores the generated tree, and the check reads it all the same', async () => {
   const routes = Array.from({ length: 12 }, (_, i) => `r${i}`)
   const app = shopWith({
-    '.gitignore': 'node_modules\nsrc/routeTree.gen.ts\n',
+    '.gitignore': 'node_modules\nsrc/routeTree.gen.ts\nout/\nsrc/try.ts\n',
+    'src/routeTree.gen.ts':
+      SHOP['src/routeTree.gen.ts'] +
+      routes
+        .map(
+          (n) =>
+            `import { Route as ${n} } from './routes/${n}'\ntree.push(${n})\n`,
+        )
+        .join(''),
+    // What only this machine has uses nothing, and nobody judges it.
+    'out/old.js': `import '../src/lib/kept.ts'\nexport const x = 1\n`,
+    'src/try.ts': 'export const x = 1\n',
     ...Object.fromEntries(
       routes.map((name) => [
         `src/routes/${name}.tsx`,
@@ -523,8 +537,13 @@ test('what a package script runs is production, unless the script is a test', ()
           worker: 'node src/worker.ts',
           'db:migrate':
             'NODE_ENV=production node --import=./src/db/env.ts ./src/db/migrate.ts && echo done',
-          mail: 'node mail.ts',
+          mail: 'tsx watch mail.ts',
           'test:load': 'node src/load.ts',
+          'unit-test': 'node src/load.ts',
+          coverage:
+            'node --test src/lib/e.test.ts && vitest run src/lib/e.test.ts',
+          check:
+            'prettier --check src/lib/e.ts && node scripts/seed.ts src/load.ts',
         },
       },
       'src/worker.ts': using('a'),
@@ -724,37 +743,151 @@ test('in a workspace, each package that the settings name is judged', async () =
   ])
 })
 
-test('a package may offer all its files with a pattern in "exports"', async () => {
-  const files = Array.from({ length: 12 }, (_, i) => `part${i}`)
-  for (const target of ['./src/*.ts', './dist/*.js']) {
+test('a JSDoc import in a .js file uses the package and the file', () =>
+  finds(
+    {
+      ...listing('dependencies', ['@internal/kit']),
+      'src/order/shape.ts': 'export type Shape = 1\n',
+      'acme.config.js': `/** @typedef {import('@internal/kit').K} K */
+/** @type {import('./src/order/shape.ts').Shape} */
+export default {}
+`,
+    },
+    [],
+  ))
+
+test('without its generated tree, a route counts and what is beside it does not', async () => {
+  const names = Array.from({ length: 12 }, (_, i) => `r${i}`)
+  const files = {
+    ...Object.fromEntries(
+      names.map((n) => [`src/routes/${n}.tsx`, 'export const Route = 1\n']),
+    ),
+    'src/routes/-old.tsx': 'export const Old = 1\n',
+    'src/routes/-parts/dead.tsx': 'export const Dead = 1\n',
+  }
+  const app = shopWith(files)
+  rmSync(join(app, 'src/routeTree.gen.ts'))
+  const listed = async () =>
+    (await run({ app })).findings.map(({ rule, at }) => `${rule} ${at}`).sort()
+  const beside = [
+    `${FILE} src/routes/-old.tsx`,
+    `${FILE} src/routes/-parts/dead.tsx`,
+  ]
+  assert.deepEqual(await listed(), beside)
+  // Another framework finds no route by its name.
+  const { '@tanstack/react-router': _, ...dependencies } = PACKAGE.dependencies
+  delete dependencies['@tanstack/react-start']
+  write(app, { 'package.json': { ...PACKAGE, dependencies } })
+  const found = await listed()
+  for (const n of names)
+    assert.ok(found.includes(`${FILE} src/routes/${n}.tsx`), found.join('\n'))
+})
+
+test('a package that is left out uses the others, also where it is not installed', async () => {
+  const app = makeApp({
+    files: {
+      '.standards.json': {
+        checks: only({
+          'import-loops': {
+            packages: ['packages/shop.com'],
+            leftOut: [{ folders: ['tools/w'], reason: 'on its own' }],
+          },
+        }),
+      },
+      'package.json': {
+        ...pkg('root'),
+        // Names a folder, and no file.
+        scripts: { dev: 'cd packages/shop.com && node packages/shop.com' },
+      },
+      'pnpm-workspace.yaml': 'packages: [packages/*]\n',
+      'packages/shop.com/package.json': pkg('shop'),
+      'packages/shop.com/src/index.ts': `import { a } from './a'\na\n`,
+      'packages/shop.com/src/a.ts':
+        'export const a = 1\nexport const b = 1\nexport const c = 1\n',
+      'packages/shop.com/src/dead.ts': 'export {}\n',
+      'tools/w/package.json': pkg('w', { vite: '*' }),
+      'tools/w/vite.config.ts': `import { defineConfig } from 'vite'\nexport default defineConfig({})\n`,
+      'tools/w/src/job.ts': `import { b } from '../../../packages/shop.com/src/a'\nb\n`,
+      'tools/w/tests/x.test.ts': `import { c } from '../../../packages/shop.com/src/a'\nc\n`,
+    },
+  })
+  useRealKnip(app)
+  const { findings } = await run({ app })
+  assert.deepEqual(findings.map(({ rule, at }) => `${rule} ${at}`).sort(), [
+    `${TEST_ONLY} packages/shop.com/src/a.ts#c`,
+    `${FILE} packages/shop.com/src/dead.ts`,
+  ])
+})
+
+// ---- no other way past the check ----
+
+test('a line in .gitignore hides no file that git tracks', async () => {
+  const app = shopWith({ 'src/order/old.ts': 'export {}\n' })
+  const git = (...args) =>
+    execFileSync('git', ['-C', app, '-c', 'user.name=t', ...args])
+  git('init', '-q')
+  git('add', '-f', 'src')
+  write(app, { '.gitignore': 'node_modules\nsrc/order/old.ts\n' })
+  const { findings } = await run({ app })
+  assert.deepEqual(
+    findings.map(({ rule, at }) => `${rule} ${at}`),
+    [`${FILE} src/order/old.ts`],
+  )
+})
+
+test('an import in a comment uses nothing', () =>
+  finds(
+    {
+      'src/order/old.ts': 'export type Old = 1\n',
+      'src/order/older.ts': 'export type Older = 1\n',
+      ...adding(
+        'src/lib/money.ts',
+        `/** @type {import('../order/old').Old} */
+/** @import { Older } from '../order/older' */
+`,
+      ),
+    },
+    [`${FILE} src/order/old.ts`, `${FILE} src/order/older.ts`],
+  ))
+
+test('a package that offers a file in "exports" does not use it', async () => {
+  const names = Array.from({ length: 12 }, (_, i) => `part${i}`)
+  for (const exports of [
+    { './*': './src/*.ts' },
+    Object.fromEntries(names.map((n) => [`./${n}`, `./src/${n}.ts`])),
+  ]) {
     const app = makeApp({
       files: {
         '.standards.json': {
-          checks: only({ 'import-loops': { packages: ['packages/kit'] } }),
+          checks: only({
+            'import-loops': { packages: ['apps/web', 'packages/kit'] },
+          }),
         },
         'package.json': pkg('root'),
-        'pnpm-workspace.yaml': 'packages: [packages/*]\n',
-        'packages/kit/package.json': {
-          ...pkg('kit'),
-          exports: { '.': './src/part0.ts', './*': { default: target } },
-        },
-        'packages/kit/tsconfig.json': {
-          compilerOptions: { rootDir: 'src', outDir: 'dist' },
-        },
+        'pnpm-workspace.yaml': 'packages: [apps/*, packages/*]\n',
+        'apps/web/package.json': pkg('web', { kit: 'workspace:*' }),
+        'apps/web/src/index.ts': names
+          .slice(2)
+          .map((n) => `import { x as ${n} } from 'kit/${n}'\n${n}\n`)
+          .join(''),
+        'packages/kit/package.json': { ...pkg('kit'), exports },
         ...Object.fromEntries(
-          files.map((name) => [
-            `packages/kit/src/${name}.ts`,
-            `import '../${name}'\nexport const x = 1\n`,
+          names.map((n) => [
+            `packages/kit/src/${n}.ts`,
+            'export const x = 1\nexport const old = 1\n',
           ]),
         ),
-        'packages/kit/old.ts': 'export {}\n',
       },
     })
     useRealKnip(app)
+    linkKit(app, 'apps/web')
     const { findings } = await run({ app })
     assert.deepEqual(
-      findings.map(({ rule, at }) => `${rule} ${at}`),
-      [`${FILE} packages/kit/old.ts`],
+      findings.map(({ rule, at }) => `${rule} ${at}`).sort(),
+      [
+        ...names.slice(0, 2).map((n) => `${FILE} packages/kit/src/${n}.ts`),
+        ...names.slice(2).map((n) => `${EXPORT} packages/kit/src/${n}.ts#old`),
+      ].sort(),
     )
   }
 })
@@ -852,11 +985,11 @@ each('each message says what to do', async () => {
   const { findings, explain } = await run({ app })
   assert.deepEqual(explain(findings).sort(), [
     `${TEST_ONLY} (§11): only tests use src/lib/for-tests.ts. Delete it with its tests, or move a test helper to src/test/.`,
-    `${TEST_ONLY} (§11): src/lib/money.ts:2 exports cents, and only tests use it. Delete it with its tests, or move a test helper to src/test/. A hook that a test needs has the tag @internal, with the reason on the same line.`,
+    `${TEST_ONLY} (§11): src/lib/money.ts:2 exports cents, and only tests use it. Delete it with its tests, or move a test helper to src/test/. Where a test needs a hook, pass it in through \`context\`. Where that is not possible, write /** @internal and the reason */ above the export, and the owner approves that.`,
     `${DEPENDENCY} (§2): package.json lists left-pad, and nothing uses it. Remove it.`,
     `${EXPORT} (§2): src/order/total.ts:3 exports half, and no other file imports it. Delete it. When its own file uses it, delete only the word export.`,
     `${EXPORT} (§2): src/order/total.ts:4 exports the type Half, and no other file imports it. Delete it. When its own file uses it, delete only the word export.`,
-    `${FILE} (§2): nothing uses src/order/old.ts. Delete it. When a framework or a tool finds it by its name, name it under "entry" of dead-code in .standards.json, with the reason.`,
+    `${FILE} (§2): nothing uses src/order/old.ts. Delete it. When people run it by hand, give it a script in package.json. When a framework or a tool finds it by its name, name it under "entry" of dead-code in .standards.json, with the reason, and the owner approves that.`,
   ])
 })
 

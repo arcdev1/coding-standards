@@ -1,14 +1,19 @@
 // The knip settings of every app (§2, §11): what starts by its name, and what does not count.
 //
 // Vendored from arcdev1/coding-standards. Do not edit: `standards:check` fails on a hand
-// edit. index.mjs runs knip with this file, in place of a knip.json of the app. By hand:
-//
-//   pnpm exec knip --config standards/dead-code/knip.mjs
+// edit. index.mjs runs knip with this file, in place of a knip.json of the app.
 //
 // An app adds only `entry` and `env`, in .standards.json. What has to stay unused is an
-// "exempt" entry in standards-baseline.json, with its reason.
+// "exempt" entry in standards-baseline.json, with its reason. The owner approves both.
 
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import {
+  existsSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  statSync,
+} from 'node:fs'
+import { createRequire } from 'node:module'
 import { dirname, join, posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gitIgnored } from './git-ignored.mjs'
@@ -63,19 +68,42 @@ export function isJudged(app) {
   }
 }
 
-/** The files that a command names, as paths from the app's root. */
-const filesIn = ({ app, folder = '.', command }) =>
-  String(command)
-    .split(/[\s=;&|()'"]+/)
-    .filter((word) => /\w\.\w+$/.test(word))
-    .map((word) => posix.join(folder, word))
-    .filter((path) => existsSync(join(app, path)))
+const RUNNER = /^(?:.*\/)?(?:node|tsx|ts-node|vite-node|bun|jiti)$/
+const LOADED = /^(?:--import|--require|--loader|-r)(?:=(.+))?$/
+const SCRIPT = /\.[cm]?[jt]sx?$/
 
-/** The files that a script of the package in `folder` runs, unless it runs tests. */
-const filesOfScripts = ({ app, folder }) =>
+/** The files that a command starts, and not those that it reads: a formatter runs none. */
+function startedBy({ app, folder = '.', command }) {
+  const pathOf = (word) => posix.join(folder, word)
+  const isScript = (word) =>
+    SCRIPT.test(word) &&
+    statSync(join(app, pathOf(word)), { throwIfNoEntry: false })?.isFile()
+  return String(command)
+    .split(/&&|\|\||[;|&]/)
+    .flatMap((part) => {
+      const words = part.replace(/["']/g, '').trim().split(/\s+/)
+      const at = words.findIndex((word) => RUNNER.test(word))
+      const given = at < 0 ? [] : words.slice(at + 1)
+      if (given.includes('--test')) return []
+      const loaded = given.flatMap((word, i) => {
+        const [flag, value] = LOADED.exec(word) ?? []
+        return flag ? [value ?? given[i + 1]] : []
+      })
+      const main = given.find(
+        (word) => isScript(word) && !loaded.includes(word),
+      )
+      return [...loaded, main].filter((word) => word && isScript(word))
+    })
+    .map(pathOf)
+}
+
+/** The files that a script of the package in `folder` starts, unless it is there for tests. */
+const startedByScripts = ({ app, folder }) =>
   Object.entries(readJson(join(app, folder, 'package.json')).scripts ?? {})
-    .filter(([name]) => !/(^|:)(pre|post)?(test|e2e)(:|$)/.test(name))
-    .flatMap(([, command]) => filesIn({ app, folder, command }))
+    .filter(
+      ([name]) => !/(^|[:_-])(pre|post)?(tests?|e2e|bdd)([:_-]|$)/.test(name),
+    )
+    .flatMap(([, command]) => startedBy({ app, folder, command }))
 
 /** The files and folders that start by their name, as the app's settings and scripts say. */
 export function entriesOf(app) {
@@ -86,18 +114,30 @@ export function entriesOf(app) {
   const scripts = [...new Set(['.', ...packagesOf(app)])]
   return [
     ...named.flatMap(({ files }) => files),
-    ...commands.flatMap((command) => filesIn({ app, command })),
-    ...scripts.flatMap((folder) => filesOfScripts({ app, folder })),
+    ...commands.flatMap((command) => startedBy({ app, command })),
+    ...scripts.flatMap((folder) => startedByScripts({ app, folder })),
   ]
 }
 
 /**
  * Whether the routes of a package start by their names. The generated tree names each one,
- * but a fresh checkout may not have it yet, and knip reads no file that git ignores.
+ * but a fresh checkout may not have it yet.
  */
-export const routesStart = ({ app, folder }) =>
-  !existsSync(join(app, folder, TREE)) ||
-  gitIgnored(app).ignores(posix.join(folder, TREE))
+export function areRoutesNamed({ app, folder }) {
+  const { dependencies } = readJson(join(app, folder, 'package.json'))
+  return (
+    !existsSync(join(app, folder, TREE)) &&
+    ['@tanstack/react-start', '@tanstack/react-router'].some(
+      (name) => dependencies?.[name] !== undefined,
+    )
+  )
+}
+// The router reads no file or folder whose name starts with a dash.
+const ROUTES = [
+  `src/routes/**/*.${CODE}!`,
+  '!src/routes/**/-*',
+  '!src/routes/**/-*/**',
+]
 
 /** The folders beside src/ whose code uses the app's, such as scripts/ and server/. */
 const usersBeside = (dir) =>
@@ -142,10 +182,14 @@ function configFor({ app, folder, production }) {
     )
   const byName = [
     `{,src/}{index,cli,main}.${CODE}!`,
-    ...(routesStart({ app, folder }) ? [`src/routes/**/*.${CODE}!`] : []),
+    ...(areRoutesNamed({ app, folder }) ? ROUTES : []),
     ...named,
   ]
   return {
+    // knip starts from a file that another package imports by the name of this one, and
+    // judges no export of such a file without this.
+    includeEntryExports:
+      readJson(join(dir, 'package.json')).exports !== undefined,
     entry: production
       ? [...byName, ...usersBeside(dir), ...usedByConfigs(dir)]
       : [
@@ -159,15 +203,48 @@ function configFor({ app, folder, production }) {
     project: [
       `**/*.{${EXTENSIONS},css}!`,
       ...not(NOT_SOURCE),
+      ...not(onlyHere({ app, folder })),
       ...(production ? not(TESTS) : []),
     ],
   }
 }
 
-/** A package that is left out: nothing in it is judged, and it uses the others. */
-const LEFT_OUT = {
-  entry: [`**/*.${CODE}!`, ...not(NOT_SOURCE), ...not(TESTS)],
-  project: [`**/*.${CODE}!`, ...not(NOT_SOURCE), ...not(TESTS)],
+/**
+ * What git ignores beside src/, such as the output of a build. knip does not ask git itself,
+ * because it would pass over a file that git tracks and .gitignore names.
+ */
+function onlyHere({ app, folder }) {
+  const { ignores } = gitIgnored(app)
+  return readdirSync(join(app, folder), { withFileTypes: true })
+    .filter(({ name }) => name !== 'src')
+    .map((entry) => (entry.isDirectory() ? `${entry.name}/**` : entry.name))
+    .filter((path) => ignores(posix.join(folder, path)))
+}
+
+/**
+ * A package that is left out: nothing in it is judged, and it uses the others. No plugin of
+ * knip reads it, because each one loads a config file, and a package that is on its own may
+ * not be installed.
+ */
+function leftOut({ production }) {
+  const plugins = join(
+    dirname(realpathSync(process.argv[1])),
+    '../dist/plugins',
+  )
+  const patterns = [
+    `**/*.${CODE}!`,
+    ...not(NOT_SOURCE),
+    ...(production ? not(TESTS) : []),
+  ]
+  return {
+    ...Object.fromEntries(
+      readdirSync(plugins, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory() && !entry.name.startsWith('_'))
+        .map(({ name }) => [name, false]),
+    ),
+    entry: patterns,
+    project: patterns,
+  }
 }
 
 /** The packages that the vendored checks need. No file of the app imports them. */
@@ -180,39 +257,58 @@ function packagesOfChecks() {
   )
 }
 
-// `@public` and two more tags hide an export from knip, and so does `@internal` in
-// production mode. knip takes them from any place in a comment. `@internal` marks a hook
-// for tests when it starts its line and a reason follows. knip does not see the others. The
-// text keeps its length, and so the line numbers.
-const QUOTED_OR_COMMENT =
-  /(['"])(?:\\.|(?!\1)[^\\\n])*\1|\/\/.*|\/\*[\s\S]*?\*\//g
+// `@public` and three more tags hide an export from knip, from any place in a comment, so
+// knip sees none of them. index.mjs reads the hooks for tests. In TypeScript, where code
+// names its types itself, an import in a comment is taken away too. The text keeps its
+// length, and so the line numbers.
 const TAG =
-  /@(?=(?:public|beta|alias)(?!\w))|(?<!^[\s*/]*)@(?=internal(?!\w))|@(?=internal(?!\w)(?![ \t]+[^\s*@]))/gm
-const withoutTags = (text) =>
-  text.replace(QUOTED_OR_COMMENT, (part) =>
-    part.startsWith('/') ? part.replace(TAG, ' ') : part,
+  /(?<!(?:\bimport\s*\(|\bfrom)\s*['"])@(?=(?:public|beta|alias|internal)(?!\w))/g
+const IMPORT = /\bimport(?=\s*\()|@import\b/g
+const LANGUAGE = { ts: 'ts', mts: 'ts', cts: 'ts', tsx: 'tsx' }
+
+/** What knip reads of a file. Its own parser says where the comments are. */
+function readerFor(extension) {
+  const { parseSync } = createRequire(realpathSync(process.argv[1]))(
+    'oxc-parser',
   )
+  const lang = LANGUAGE[extension] ?? 'jsx'
+  const blank = (found) => ' '.repeat(found.length)
+  return (text) => {
+    if (!text.includes('@')) return text
+    let out = ''
+    let last = 0
+    for (const { start, end } of parseSync(`file.${extension}`, text, { lang })
+      .comments) {
+      const comment = text.slice(start, end)
+      const plain = lang === 'jsx' ? comment : comment.replace(IMPORT, blank)
+      out += text.slice(last, start) + plain.replace(TAG, ' ')
+      last = end
+    }
+    return out + text.slice(last)
+  }
+}
 
 /**
  * An unused export at the end of a file, in what knip reads and not on the disk. index.mjs
  * asks for it, and a run that does not report it did not judge that file.
  */
 export const PLANTED = 'plantedByTheDeadCodeCheck'
-const planted = (text) => `${withoutTags(text)}\nexport const ${PLANTED} = 0\n`
+const plant = (text) => `${text}\nexport const ${PLANTED} = 0\n`
 
 export default function knipConfig({ production = false } = {}) {
   const app = process.cwd()
   // knip loads the configs of the app's tools next, in this process.
   Object.assign(process.env, settingsOf(app)['dead-code']?.env)
-  const read = process.env.STANDARDS_PLANT ? planted : withoutTags
   return {
     workspaces: Object.fromEntries([
-      ...leftOutOf(app).map((folder) => [folder, LEFT_OUT]),
+      ...leftOutOf(app).map((folder) => [folder, leftOut({ production })]),
       ...packagesOf(app).map((folder) => [
         folder,
         configFor({ app, folder, production }),
       ]),
     ]),
+    // What a package offers under "exports" is used when another one imports it.
+    includeSubpathExports: true,
     include: ['files', 'dependencies', 'exports', 'types'],
     ignoreDependencies: packagesOfChecks(),
     // §4: a pure rule stays in the file that uses it, and its own test imports it there.
@@ -225,7 +321,10 @@ export default function knipConfig({ production = false } = {}) {
       ...(production && { '**/src/test-support/**': ['exports', 'files'] }),
     },
     compilers: Object.fromEntries(
-      EXTENSIONS.map((extension) => [extension, read]),
+      EXTENSIONS.map((extension) => {
+        const read = readerFor(extension)
+        return [extension, (text) => plant(read(text))]
+      }),
     ),
   }
 }

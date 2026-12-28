@@ -2,7 +2,7 @@
   "name": "dead-code",
   "title": "No unused file, export, type or dependency, and no export that only tests use",
   "required": true,
-  "files": ["index.mjs", "git-ignored.mjs", "knip.mjs"],
+  "files": ["index.mjs", "git-ignored.mjs", "hooks.mjs", "knip.mjs"],
   "packages": ["knip@6.58.0"],
   "wiring": { "kind": "run" },
   "settings": [
@@ -14,6 +14,6 @@
     { "id": "standards/unused-file", "section": "2" },
     { "id": "standards/unused-export", "section": "2" },
     { "id": "standards/unused-dependency", "section": "2" },
-    { "id": "standards/test-only-export", "section": "11" }
+    { "id": "standards/test-only-export", "section": "11", "takesHooks": true }
   ]
 }

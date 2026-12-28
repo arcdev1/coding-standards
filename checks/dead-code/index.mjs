@@ -23,12 +23,13 @@ import { tmpdir } from 'node:os'
 import { dirname, join, posix, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gitIgnored } from './git-ignored.mjs'
+import { hooksIn } from './hooks.mjs'
 import {
+  areRoutesNamed,
   entriesOf,
   isJudged,
   packagesOf,
   PLANTED,
-  routesStart,
 } from './knip.mjs'
 
 const CONFIG = join(dirname(fileURLToPath(import.meta.url)), 'knip.mjs')
@@ -107,15 +108,12 @@ async function runKnip({ app, production }) {
     ...(production ? ['--production'] : []),
     // Only the baseline of `standards:check` allows what is there.
     ...['--no-suppressions', '--no-progress', '--no-config-hints'],
+    // A line in .gitignore would hide a file that git tracks.
+    '--no-gitignore',
     // A config file that knip loads can print, so the result goes to a file.
     ...['--reporter', 'json', '--output-file', `json=${file}`],
   ]
-  const options = {
-    cwd: app,
-    encoding: 'utf8',
-    maxBuffer: 1024 ** 3,
-    env: { ...process.env, STANDARDS_PLANT: '1' },
-  }
+  const options = { cwd: app, encoding: 'utf8', maxBuffer: 1024 ** 3 }
   try {
     const { code, out } = await new Promise((done) =>
       execFile(process.execPath, args, options, (error, stdout, stderr) =>
@@ -162,7 +160,8 @@ const NOT_JUDGED = [
   /^src\/(index|cli|main|router|start|client|server)\.\w+$/,
 ]
 
-const withoutExtension = (path) => path.replace(/(\.d)?\.[cm]?[jt]sx?$/, '')
+// As in knip.mjs.
+const ROUTE = /^src\/routes\/(?!(.*\/)?-)/
 
 /** The paths under src/ that a tool's config in `dir` names. */
 const namedByConfigs = (dir) =>
@@ -173,52 +172,27 @@ const namedByConfigs = (dir) =>
         /['"](?:\.\/src|src|#)\/([^'"*]+)/g,
       ),
     ])
-    .map(([, path]) => `src/${withoutExtension(path)}`)
-
-const textsIn = (value) =>
-  value && typeof value === 'object'
-    ? Object.values(value).flatMap(textsIn)
-    : [value].filter((text) => typeof text === 'string')
-
-/** Whether the package in `dir` offers a file to others, by its name or by a pattern. */
-function offeredBy(dir) {
-  const { exports, main, module, browser, bin, types, typings } = JSON.parse(
-    readFileSync(join(dir, 'package.json'), 'utf8'),
-  )
-  const offered = textsIn([exports, main, module, browser, bin, types, typings])
-    .map((path) => withoutExtension(posix.normalize(path)))
-    // The build writes dist/a.js from src/a.ts.
-    .flatMap((path) => [path, path.replace(/^[^/]+/, 'src')])
-    .map((path) =>
-      path.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')),
-    )
-    .map((parts) => new RegExp(`^${parts.join('.*')}$`))
-  return (path) =>
-    offered.some((pattern) => pattern.test(withoutExtension(path)))
-}
+    .map(([, path]) => `src/${path.replace(CODE, '')}`)
 
 /** Throws when `issues` does not hold the export planted in the files of a package. */
-function assertLooked({ app, issues }) {
+function assertLooked({ app, issues, ignores }) {
   const seen = new Set(
     issues
       .filter(({ type, name }) => type === 'files' || name === PLANTED)
       .map(({ file }) => file),
   )
-  const { ignores } = gitIgnored(app)
   const entries = entriesOf(app)
   for (const folder of packagesOf(app)) {
     const src = join(app, folder, 'src')
     if (!existsSync(src)) continue
     const named = namedByConfigs(join(app, folder))
-    const isOffered = offeredBy(join(app, folder))
-    const areRoutesNamed = routesStart({ app, folder })
+    const isRoute = areRoutesNamed({ app, folder }) ? ROUTE : /^$/
     const files = readdirSync(src, { recursive: true })
       .map((path) => posix.join('src', path.replaceAll('\\', '/')))
       .filter((path) => CODE.test(path))
       .filter((path) => !NOT_JUDGED.some((names) => names.test(path)))
       .filter((path) => !named.some((start) => path.startsWith(start)))
-      .filter((path) => !isOffered(path))
-      .filter((path) => !(areRoutesNamed && path.startsWith('src/routes/')))
+      .filter((path) => !isRoute.test(path))
       .map((path) => posix.join(folder, path))
       .filter((path) => !entries.some((e) => `${path}/`.startsWith(`${e}/`)))
       .filter((path) => !ignores(path))
@@ -227,19 +201,26 @@ function assertLooked({ app, issues }) {
     // imported as a namespace and handed on. So a few may be missing.
     if (missed.length > Math.max(5, files.length * 0.1))
       throw new Error(
-        `knip did not judge ${missed.length} of ${files.length} files, such as ${missed.slice(0, 3).join(', ')}. When a tool starts them by name, name them under "entry" of dead-code in .standards.json, with the reason.`,
+        `knip did not judge ${missed.length} of ${files.length} files, such as ${missed.slice(0, 3).join(', ')}. When a tool starts them by name, name them under "entry" of dead-code in .standards.json, with the reason. The owner approves each entry.`,
       )
   }
 }
 
 // ---- the check ----
 
+/** Whether an export says why the tests need it. `loosening` lists each one for the owner. */
+const isHook = ({ app, type, file, name }) =>
+  type === 'exports' &&
+  hooksIn(readFileSync(join(app, file), 'utf8')).some(
+    (hook) => hook.name === name,
+  )
+
 const placeOf = ({ type, file, name }) =>
   type === 'files' ? file : `${file}#${name}`
 
 const MESSAGES = {
   [FILE]: ({ file }) =>
-    `${FILE} (§2): nothing uses ${file}. Delete it. When a framework or a tool finds it by its name, name it under "entry" of dead-code in .standards.json, with the reason.`,
+    `${FILE} (§2): nothing uses ${file}. Delete it. When people run it by hand, give it a script in package.json. When a framework or a tool finds it by its name, name it under "entry" of dead-code in .standards.json, with the reason, and the owner approves that.`,
   [EXPORT]: ({ type, file, name, line }) =>
     `${EXPORT} (§2): ${file}:${line} exports ${type === 'types' ? 'the type ' : ''}${name}, and no other file imports it. Delete it. When its own file uses it, delete only the word export.`,
   [DEPENDENCY]: ({ file, name }) =>
@@ -247,7 +228,7 @@ const MESSAGES = {
   [TEST_ONLY]: ({ type, file, name, line }) =>
     type === 'files'
       ? `${TEST_ONLY} (§11): only tests use ${file}. Delete it with its tests, or move a test helper to src/test/.`
-      : `${TEST_ONLY} (§11): ${file}:${line} exports ${name}, and only tests use it. Delete it with its tests, or move a test helper to src/test/. A hook that a test needs has the tag @internal, with the reason on the same line.`,
+      : `${TEST_ONLY} (§11): ${file}:${line} exports ${name}, and only tests use it. Delete it with its tests, or move a test helper to src/test/. Where a test needs a hook, pass it in through \`context\`. Where that is not possible, write /** @internal and the reason */ above the export, and the owner approves that.`,
 }
 
 /**
@@ -262,9 +243,13 @@ export async function run({ app, settings = {} }) {
   const [all, shipped] = await Promise.all(
     [false, true].map((production) => runKnip({ app, production })),
   )
-  assertLooked({ app, issues: all })
-  assertLooked({ app, issues: shipped })
+  const { ignores } = gitIgnored(app)
+  assertLooked({ app, issues: all, ignores })
+  assertLooked({ app, issues: shipped, ignores })
   const inApp = isJudged(app)
+  const entries = entriesOf(app)
+  const isStarted = (file) =>
+    entries.some((e) => `${file}/`.startsWith(`${e}/`))
   const unused = new Set(all.map((issue) => `${issue.type} ${placeOf(issue)}`))
   const findings = [
     ...all.map((issue) => ({ rule: RULE_OF[issue.type], ...issue })),
@@ -273,9 +258,12 @@ export async function run({ app, settings = {} }) {
       .filter(({ type }) => type === 'files' || type === 'exports')
       .filter(({ file }) => /(^|\/)src\//.test(file) && CODE.test(file))
       .filter((issue) => !unused.has(`${issue.type} ${placeOf(issue)}`))
+      .filter((issue) => !isHook({ app, ...issue }))
       .map((issue) => ({ rule: TEST_ONLY, ...issue })),
   ]
     .filter(({ name, file }) => name !== PLANTED && inApp(file))
+    .filter(({ file }) => !ignores(file))
+    .filter(({ type, file }) => type === 'files' || !isStarted(file))
     .map((issue) => ({ ...issue, at: placeOf(issue) }))
   return {
     findings,

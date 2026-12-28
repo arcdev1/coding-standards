@@ -13,6 +13,10 @@ app records what it already has with `--baseline`, so none of its existing code 
 code is held to the check. `standards:check` still fails between the sync and that first
 `--baseline`, so both go in one pull request.
 
+## 6.7.0 — 2026-12-28
+
+Repairs of the checks that 6.6.0 brought, after a trial on real apps.
+
 ## 6.6.0 — 2026-12-28
 
 Fewer false alarms in the check for unused code, and more rules with a check. Old faults stay in the

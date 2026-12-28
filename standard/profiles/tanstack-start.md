@@ -3,7 +3,7 @@ name: tanstack-start
 title: TanStack Start
 summary: Full-stack React on TanStack Start, with Drizzle over PostgreSQL, Better Auth, shadcn/ui, Vitest and playwright-bdd.
 references: postgres, drizzle, ci, test-harness, tanstack-testing, visual-directions
-checks: tanstack-lint, postgres-schema, import-loops, dead-code, copied-code, ci-workflows, migrations, permission-census, app-config, indexed-access, text-entries, bdd-coverage, statement-counts, other-owner, owner-scope, test-isolation, signed-in, accessibility-suites, host-rules, client-canary, agent-files, loosening
+checks: tanstack-lint, postgres-schema, import-loops, dead-code, copied-code, generated-code, ci-workflows, migrations, permission-census, app-config, indexed-access, text-entries, bdd-coverage, statement-counts, other-owner, owner-scope, test-isolation, signed-in, accessibility-suites, host-rules, client-canary, agent-files, loosening
 ---
 
 <!-- slot: stack -->
@@ -115,6 +115,8 @@ The sync copies these checks into `standards/`, beside this file: [note]
   files of the app's tools, so one that needs a variable gets a value under `env` in `.standards.json`.
   `entry` there names, with the reason, a file that a tool finds by its name and knip does not know,
   and the owner approves each one.
+- **`generated-code`** writes the route tree again, in memory, with the app's own router
+  generator, and refuses a committed one that differs.
 - **`copied-code`** runs jscpd, and refuses a new copy of a piece of code in `src/`.
 - **`ci-workflows`** reads the GitHub and Gitea workflow files.
 - **`migrations`** compares the Drizzle migrations with their journal, their snapshots, the schema,

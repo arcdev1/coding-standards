@@ -1,0 +1,9 @@
+{
+  "name": "generated-code",
+  "title": "The committed route tree is what the router's generator writes",
+  "files": ["index.mjs", "git-ignored.mjs", "router-options.mjs"],
+  "packages": ["typescript"],
+  "wiring": { "kind": "run" },
+  "settings": [],
+  "rules": [{ "id": "standards/route-tree-current", "section": "0" }]
+}

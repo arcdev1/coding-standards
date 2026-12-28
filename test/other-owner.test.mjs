@@ -365,9 +365,10 @@ test('one that takes an account or a person needs a test of its own', () => {
   assert.deepEqual(found(company, {}, { accounts: ['companyId'] }), account)
 })
 
+const route = (path, handler) =>
+  `export const Route = createFileRoute('${path}')({ server: { handlers: { GET: ${handler} } } })\n`
+
 test('a route handler needs one for its address and for what it reads', () => {
-  const route = (path, handler) =>
-    `export const Route = createFileRoute('${path}')({ server: { handlers: { GET: ${handler} } } })\n`
   const get = 'src/a.ts#GET'
   const answer = '() => Response.json(1)'
   each(
@@ -418,6 +419,129 @@ test('a route handler needs one for its address and for what it reads', () => {
     `${RECORD} ${get}`,
     `${ACCOUNT} ${get}`,
   ])
+})
+
+test('a route that parses what it reads is judged by the keys of its schema', () => {
+  const more = {
+    'src/lib/json.ts': `import { z } from 'zod'\nexport const jsonBody = z.string().transform((text) => JSON.parse(text))\n`,
+  }
+  const reads = (schema, body) =>
+    `import { jsonBody } from './lib/json'\nconst requestSchema = ${schema}\n${route('/api/reports', body)}`
+  const bodies = [
+    `async ({ request }) => { const { force } = jsonBody.pipe(requestSchema).parse((await request.text()) || '{}'); return save(force) }`,
+    'async ({ request }) => save(requestSchema.parse(await request.json()))',
+    'async (ctx) => save(await requestSchema.parseAsync(await ctx.request.json()), ctx.request.headers)',
+    'async ({ request }) => { const text = await request.text(); return save(requestSchema.safeParse(JSON.parse(text))) }',
+  ]
+  const at = [`${RECORD} src/a.ts#GET`]
+  each(
+    bodies.map((body) => reads('z.object({ force: z.boolean() })', body)),
+    [],
+    more,
+  )
+  each(
+    [
+      ...bodies.map((body) => reads('z.object({ jobId: z.string() })', body)),
+      ...[
+        // Part of what it reads goes past the schema.
+        'async ({ request }) => { const body = await request.json(); save(body); return requestSchema.parse(body) }',
+        'async ({ request }) => save(requestSchema.parse(await request.json()), request.url)',
+        'async ({ request }) => save(await request.json())',
+        'async ({ request }) => save(jsonBody.parse(await request.text()))',
+      ].map((body) => reads('z.object({ force: z.boolean() })', body)),
+    ],
+    at,
+    more,
+  )
+})
+
+test('the auth library may come from a function that makes it once', () => {
+  const auth = (code) => ({
+    'src/lib/auth.ts': `import { betterAuth } from 'better-auth'\n${code}\n`,
+  })
+  const handler = `import { getAuth } from './lib/auth'\n${route('/api/auth/$', '({ request }) => (await getAuth()).handler(await plain(request))').replace('({ request })', 'async ({ request })')}`
+  for (const code of [
+    `let made\nexport const getAuth = () => (made ??= make())\nasync function make() { const url = await read(); return betterAuth({ url }) }`,
+    `let made\nexport function getAuth() { if (made) return made\nmade = betterAuth({})\nreturn made }`,
+    `const auth = betterAuth({})\nexport const getAuth = async () => auth`,
+  ])
+    assert.deepEqual(found(handler, auth(code)), [], code)
+  for (const code of [
+    'export const getAuth = () => ({ handler: save })',
+    `let made = { handler: save }\nexport const getAuth = () => (made ??= betterAuth({}))`,
+  ])
+    assert.deepEqual(
+      found(handler, auth(code)),
+      [`${RECORD} src/a.ts#GET`],
+      code,
+    )
+})
+
+test('a route is judged by the keys that it asks for by name, or by the type of its body', () => {
+  const reads = (body) =>
+    `interface Range { from?: string; to?: string }\ninterface Move { roomId: string }\n${route('/api/reports', `async ({ request }) => { ${body} }`)}`
+  each(
+    [
+      `const file = (await request.formData()).get('file') as File | null; return save(file)`,
+      `const form = await request.formData(); if (!form.has('file')) return refuse(); return save(form.get('file'), form.get('note'))`,
+      'const body = (await request.json()) as { from?: string; to?: string }; return save(body)',
+      'const body: Range = await request.json(); return save(body)',
+      'let body: Range\ntry { body = await request.json() } catch { return refuse() }\nreturn save(body)',
+      'const { from, to } = await request.json(); return save(from, to)',
+      'const body = await request.json().catch(() => null); if (body === null) return refuse(); return save(body.from)',
+      `const url = new URL(request.url); return save(url.searchParams.get('page'), url.pathname)`,
+      `const { searchParams } = new URL(request.url); return save(searchParams.get('page'))`,
+    ].map(reads),
+    [],
+  )
+  each(
+    [
+      // An id under its name.
+      `return save((await request.formData()).get('orderId'))`,
+      'const body = (await request.json()) as Move; return save(body)',
+      'const { roomId } = await request.json(); return save(roomId)',
+      'const body = await request.json(); return save(body.order.id)',
+      'const body = await request.json(); return save(body.order.line.id)',
+      `return save(new URL(request.url).searchParams.get('roomId'))`,
+      // The whole of it, or a key that is not written out.
+      'return save(await request.json())',
+      'const body = await request.json(); if (!body) return refuse(); return save(body)',
+      'const { from, ...rest } = await request.json(); return save(from, rest)',
+      'return save((await request.formData()).get(name))',
+      'const url = new URL(request.url); return save(url.search)',
+      'const url = new URL(request.url); return save(url)',
+      'const body = (await request.json()) as unknown; return save(body)',
+      'let body\ntry { body = await request.json() } catch { return refuse() }\nreturn save(body)',
+    ].map(reads),
+    [`${RECORD} src/a.ts#GET`],
+  )
+})
+
+test('a handler may read the headers before it hands the request to the auth library', () => {
+  const more = {
+    'src/lib/auth.ts': `import { betterAuth } from 'better-auth'\nexport const auth = betterAuth({})\n`,
+  }
+  const handle = (parameter, lines, request = 'request') =>
+    `import { auth } from './lib/auth'\nasync function handle(${parameter}) { ${lines}; return auth.handler(${request}) }\n${route('/api/auth/$', 'handle')}`
+  each(
+    [
+      handle('{ request }: { request: Request }', 'note(request.headers)'),
+      handle('ctx', 'note(ctx.request.headers, ctx.context)', 'ctx.request'),
+      handle('{ request }', `if (request.method === 'PUT') return refuse()`),
+    ],
+    [],
+    more,
+  )
+  each(
+    [
+      handle('{ request }', 'note(request.url)'),
+      handle('{ request }', 'await save(await request.clone().json())'),
+      handle('{ request, params }', 'await save(params)'),
+      handle('ctx', 'await save(ctx.params.id)', 'ctx.request'),
+    ],
+    [`${RECORD} src/a.ts#GET`],
+    more,
+  )
 })
 
 const HELPER = '../../standards/other-owner/refusal.mjs'

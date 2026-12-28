@@ -13,6 +13,45 @@ app records what it already has with `--baseline`, so none of its existing code 
 code is held to the check. `standards:check` still fails between the sync and that first
 `--baseline`, so both go in one pull request.
 
+## 6.2.0 — 2026-12-28
+
+Every rule is a check, a judgment that no tool can make, or deleted. This holds for the standard and
+for each app's own rules.
+
+**An app has nothing to do when it takes this version, beyond the sync.** Its old rules wait, and it
+writes no list of them yet. A rule that it adds from now on follows the new text. An app that still has
+6.0 follows "Take 6.1 in an app that has 6.0" in the README.
+
+**No program checks this rule yet.** The reviewer asks about each new rule. The next version puts a label
+on every rule of the standard, which says what holds it, and the build then refuses a rule without one.
+How an app lists its own rules comes after that.
+
+Added:
+
+- Core §5.4: a rule that a tool can decide reliably gets a check. "It rarely happens" and "it is too
+  much work" are no reasons to leave it out. When a tool can decide only a part, that part gets a check
+  and the rest stays a judgment.
+- Core §5.4: a judgment says what the reviewer looks at and what evidence they give. A rule goes only
+  with the owner's yes.
+- Core §5.4: a new rule complies from its first day. An existing rule without a check waits on a list
+  that only gets shorter.
+- Core §5.4: a table that says which tool fits, by where the evidence of a violation is. It replaces the
+  order "type, lint rule, test".
+- Core §14: the reviewer asks of each new rule in the diff what holds it.
+
+Rules whose meaning changes:
+
+- Core §5.4: a defect that a tool can find gets a check the first time. Before, the text asked for one
+  when review had found the same defect twice.
+- README, "Changing the standard": step 1 points to §5.4. Before, it asked only for a sentence on why a
+  rule needs prose.
+
+Fixed:
+
+- README, "Take 6.1 in an app that has 6.0": an app under the limit needs `--baseline` too, and of the
+  steps after it only the third. The README also says which database `--baseline` uses, and that the sync
+  takes the newest `main` and not the tag.
+
 ## 6.1.0 — 2026-12-28
 
 The files that an agent loads at the start of every session have a size limit, and `standards:check`

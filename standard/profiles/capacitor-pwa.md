@@ -341,7 +341,7 @@ The client has no HTTP edge, so a thrown error ends at the user. [note] It is sh
   `__mocks__` or `__fixtures__`, a test file, or `e2e/`, `features/`, `playwright/` or `tests/` beside
   `src/`. The check counts scripts and config files as production, and leaves types out.
 - **Mark a hook for tests with `@internal` and the reason, in a doc comment right above the export.** [check: test-only-export, loosening]
-  The approval job lists each hook, and only the owner accepts it.
+  The approval job lists each hook that production does not import, and only the owner accepts it.
 - **Run device modules on `fake-indexeddb`**, because the shipping engine on the device is IndexedDB. [waiting]
   - It implements the IndexedDB spec under Node, and Dexie runs its real code over it. A unit test
     then exercises real indexes, transactions, and upgrades. The E2E suite runs the browser's own

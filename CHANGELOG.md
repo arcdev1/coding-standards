@@ -50,6 +50,8 @@ Added:
   silences a tool, an entry in a tool's ignore file or list of old findings, an `exempt` entry, an `entry` or
   `env` of `dead-code`, and a hook for tests. The approval job accepts no comment and no `exempt` entry whose
   reason does not start with its kind.
+  - It also lists what `dead-code` counts as used for its name alone: a new `*.config.*`, `index`, `cli` or `main`
+    in the root, a new path under `main`, `module` or `bin`, and a new optional or peer dependency.
   - **An approval stands** for the same rule, code and reason, also when the code moves, the file gets another
     name, or only the layout changes. Another pull request that brings the same comment names the earlier one
     with `Loosening approved in #<number>`.

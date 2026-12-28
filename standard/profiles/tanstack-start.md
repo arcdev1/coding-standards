@@ -594,7 +594,7 @@ The mechanics of both checks are in
   or `tests/` beside `src/`. The check counts scripts and config files as production. It leaves types
   out, because a fake needs the type of what it replaces.
 - **Mark a hook for tests with `@internal` and the reason, in a doc comment right above the export.** [check: test-only-export, loosening]
-  The approval job lists each hook, and only the owner accepts it.
+  The approval job lists each hook that production does not import, and only the owner accepts it.
 
   ```ts
   /** @internal A test holds the queue until every request is in it. */

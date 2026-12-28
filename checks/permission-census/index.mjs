@@ -7,6 +7,7 @@
 
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { browserGuards } from './browser-guard.mjs'
 import { findEdges, guardHomes, readApp } from './edges.mjs'
 import { read } from './files.mjs'
 import { pageReader } from './pages.mjs'
@@ -17,6 +18,7 @@ const GUARD_SOURCE = 'standards/guard-source'
 const HIDDEN = 'standards/hidden-edge'
 const TEST_ENDPOINT = 'standards/test-endpoint'
 const PAGE = 'standards/page-guard'
+const BROWSER = 'standards/browser-guard'
 const BASELINE = 'standards-baseline.json'
 /** What makes a request handler in Nitro and in h3, on which Nitro is built. */
 const NITRO_HANDLER =
@@ -65,7 +67,10 @@ export function run({ app, settings }) {
       .map((edge) => ({ ...edge, rule: SIGNED_IN })),
     ...addedBy({ first: first.edges, closer: closer.edges, texts }),
     ...unreadEntries({ ts, files, entries, parse }),
-    ...pages().map((page) => ({ ...page, rule: PAGE })),
+    ...pages.unguarded().map((page) => ({ ...page, rule: PAGE })),
+    ...browserGuards({ ts, files, parse, tree, reader, pages }).map(
+      (guard) => ({ ...guard, rule: BROWSER }),
+    ),
   ]
   const note = silence
     ? ` Git did not say which files it ignores, so a build counts as source here: ${silence}`
@@ -145,9 +150,11 @@ const explain = (names) => (finding) => {
   const { problem, fix } =
     rule === PAGE
       ? aboutPage(finding)
-      : finding.isEntry
-        ? ABOUT_ENTRY
-        : aboutEdge(finding, names)
+      : rule === BROWSER
+        ? aboutBrowser(finding)
+        : finding.isEntry
+          ? ABOUT_ENTRY
+          : aboutEdge(finding, names)
   const section = rule === TEST_ENDPOINT ? '11.1' : '8.1'
   return `${path}:${line} ${problem.replace('RULE', `(${rule}, §${section})`)}. ${fix}, add { "rule": "${rule}", "at": "${at}", "reason": "accepted: …" } to "exempt" in ${BASELINE}.`
 }
@@ -164,6 +171,13 @@ function aboutPage({ why }) {
   return {
     problem: `this page has no guard, on itself or on a parent route RULE${because(why)}`,
     fix: 'Give it or a parent route a beforeLoad that throws a redirect or notFound(). If everyone may open it',
+  }
+}
+
+function aboutBrowser({ why }) {
+  return {
+    problem: `this guard runs only in the browser, so the server sends the page to anyone RULE${because(why)}`,
+    fix: 'Ask a server function in the beforeLoad, and let the route run on the server. If the page holds nothing to protect',
   }
 }
 
@@ -247,9 +261,15 @@ function refuseEmptyReasons(app) {
     String(reason ?? '').replace(/^(false alarm|accepted):/i, '')
   const vague = exempt.filter(
     ({ rule, reason }) =>
-      [OPEN, SIGNED_IN, GUARD_SOURCE, HIDDEN, TEST_ENDPOINT, PAGE].includes(
-        rule,
-      ) &&
+      [
+        OPEN,
+        SIGNED_IN,
+        GUARD_SOURCE,
+        HIDDEN,
+        TEST_ENDPOINT,
+        PAGE,
+        BROWSER,
+      ].includes(rule) &&
       (/^\W*(todo|tbd|fixme)\b/i.test(wordsOf(reason)) ||
         (wordsOf(reason).match(/[\p{L}\p{N}]+/gu) ?? []).length < 3),
   )

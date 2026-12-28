@@ -2,6 +2,7 @@
   "name": "permission-census",
   "title": "Census of the permission each server edge names",
   "files": [
+    "browser-guard.mjs",
     "edges.mjs",
     "files.mjs",
     "git-ignored.mjs",
@@ -22,6 +23,7 @@
     { "id": "standards/guard-source", "section": "8.1" },
     { "id": "standards/hidden-edge", "section": "8.1" },
     { "id": "standards/test-endpoint", "section": "11.1" },
-    { "id": "standards/page-guard", "section": "8.1" }
+    { "id": "standards/page-guard", "section": "8.1" },
+    { "id": "standards/browser-guard", "section": "8.1" }
   ]
 }

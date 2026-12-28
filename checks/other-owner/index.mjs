@@ -12,6 +12,9 @@
 // - An id under a name that does not say so, such as a slug, and one that a handler of a
 //   server function reads from the request itself.
 
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
 import { findEdges, readApp } from './edges.mjs'
 import { inputReader } from './input.mjs'
 import { callsInTests } from './test-calls.mjs'
@@ -38,6 +41,7 @@ export function run({ app, settings }) {
       `there is no server function and no route handler in ${dirs.join(', ')}. Name the app's source folders in "dirs", or switch the check off with the reason`,
     )
   const { proven, refused } = provenEntries(app)
+  const isHeld = baselineOf(app)
   const takenBy = inputReader({ ts, parse, fileOf, reader, accounts })
   const findings = edges
     // The census checks that a test endpoint is closed outside tests.
@@ -45,9 +49,18 @@ export function run({ app, settings }) {
     .filter((edge) => !isAuthLibrary({ ts, reader, edge }))
     .flatMap((edge) => {
       const taken = takenBy(edge)
-      return Object.entries(RULES)
+      // Before 6.7.0, an account in the body of a route was reported as a record, and the
+      // message asked for a test without `sends`.
+      const wasRecord = taken.account?.read === true
+      const isProven = (sends) =>
+        proven.has(`${sends} ${edge.at}`) ||
+        (sends === 'account' &&
+          wasRecord &&
+          !taken.record &&
+          proven.has(`record ${edge.at}`))
+      const found = Object.entries(RULES)
         .filter(([sends]) => taken[sends])
-        .filter(([sends]) => !proven.has(`${sends} ${edge.at}`))
+        .filter(([sends]) => !isProven(sends))
         .map(([sends, rule]) => ({
           rule,
           at: edge.at,
@@ -57,6 +70,14 @@ export function run({ app, settings }) {
           taken: taken[sends],
           lost: refused.get(`${sends} ${edge.at}`),
         }))
+      const keepsRule =
+        wasRecord &&
+        isHeld(RULES.record, edge.at) &&
+        !isHeld(RULES.account, edge.at)
+      // One entry of the baseline allows one finding.
+      return keepsRule
+        ? found.slice(0, 1).map((one) => ({ ...one, rule: RULES.record }))
+        : found
     })
   return { findings, explain: (fresh) => fresh.map(explain) }
 }
@@ -210,6 +231,17 @@ function explain({ rule, at, path, line, sends, taken, lost }) {
   const whose = sends === 'record' ? 'a record' : 'the id'
   const more = sends === 'record' ? '' : " sends: 'account',"
   return `${path}:${line} ${name} ${takes}, and no test shows that it refuses ${whose} of somebody else (${rule}, §11). ${lost ? `${lost}. ` : ''}In a test on the test database, make a record as one person and ask for it as another, with ${HELPER}() from standards/other-owner/refusal.mjs: \`await ${HELPER}({ entry: '${at}',${more} owner, other, run: (person) => … })\`. If everyone may have the answer, add { "rule": "${rule}", "at": "${at}", "reason": "accepted: …" } to "exempt" in standards-baseline.json, which the owner approves.`
+}
+
+/** Whether the app's baseline holds a rule at a place, as an old gap or as an exception. */
+function baselineOf(app) {
+  const file = join(app, 'standards-baseline.json')
+  const { seeded = {}, exempt = [] } = existsSync(file)
+    ? JSON.parse(readFileSync(file, 'utf8'))
+    : {}
+  return (rule, at) =>
+    Object.hasOwn(seeded[rule] ?? {}, at) ||
+    exempt.some((entry) => entry.rule === rule && entry.at === at)
 }
 
 /** What the tests prove, as `record <entry>`, and why a call that names one does not. */

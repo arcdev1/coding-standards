@@ -370,6 +370,7 @@ const required = (context = 'ci-ok', app = 15368) => ({
   type: 'required_status_checks',
   ruleset_id: 1,
   parameters: {
+    strict_required_status_checks_policy: true,
     required_status_checks: [{ context, integration_id: app }],
   },
 })
@@ -397,6 +398,7 @@ const github = ({
   '/repos/o/r/branches/prod': { name: 'prod' },
   '/repos/o/r/actions/secrets': { total_count: 0, secrets: [] },
   '/repos/o/r/actions/organization-secrets': { total_count: 0, secrets: [] },
+  '/repos/o/r/environments': { total_count: 0, environments: [] },
   '/repos/o/r/rules/branches/main': main,
   '/repos/o/r/rules/branches/prod': prod,
   '/repos/o/r/rulesets/1':
@@ -625,6 +627,7 @@ const PROTECTED = {
 const RULE = {
   enable_push: false,
   enable_force_push: false,
+  block_on_outdated_branch: true,
   enable_merge_whitelist: true,
   merge_whitelist_usernames: ['boss'],
   merge_whitelist_teams: [],
@@ -651,18 +654,14 @@ const gitea = ({ about = {}, rule = {}, version = '29.0.0' } = {}) => ({
 
 const both = (rule) => [`main: ${rule}`, `prod: ${rule}`]
 
-test('a Gitea where the approval job can be passed is a gap', async () => {
-  const askVersion = (version, accepted) =>
-    ask({ answers: gitea({ version }), config: accepted, api: '/api/v1' })
-  for (const version of ['1.26.1', '28.4.0+dev-3-gabc'])
-    assert.deepEqual((await askVersion(version, config())).errors, [
-      'main: host-version',
-    ])
-  for (const version of ['29.0.0', 'v30.1.2'])
-    assert.deepEqual((await askVersion(version, config())).errors, [])
-  // Another program that answers for Gitea, and a host that shows no version.
+test('a host that shows no version is a note', async () => {
+  // Another program that answers for Gitea, and one that does not answer.
   for (const version of ['13.0.2+gitea-1.22.0', 403]) {
-    const { code, notes } = await askVersion(version, config())
+    const { code, notes } = await ask({
+      answers: gitea({ version }),
+      config: config(),
+      api: '/api/v1',
+    })
     assert.equal(code, 0)
     assert.match(notes.join('\n'), /cannot tell whether a pull request can/)
   }

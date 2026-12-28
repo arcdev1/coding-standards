@@ -25,7 +25,11 @@ const wrapped = (...list) => ({
 async function ask({ answers, accepted = [], api = 'https://host.test' }) {
   globalThis.fetch = async (url) => {
     const path = url.slice(api.length).replace(/\?.*/, '')
-    const found = { [REPO]: { default_branch: 'main' }, ...answers }[path]
+    const found = {
+      [REPO]: { default_branch: 'main' },
+      [`${REPO}/environments`]: { total_count: 0, environments: [] },
+      ...answers,
+    }[path]
     const status = typeof found === 'number' ? found : 200
     if (path === `${REPO}/branches/main`)
       return Response.json({ name: 'main', protected: true })

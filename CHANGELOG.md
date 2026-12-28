@@ -33,6 +33,11 @@ Repairs of the checks that 6.6.0 brought, after a trial on real apps.
 - **`outdated` and `host-version` are notes until 2027-01-31.** From 2027-02-01 on they fail the scheduled step. Only
   the owner can close them, on the host. In 6.6.0, `host-version` failed at once.
 
+**`ci-workflows` takes an accepted finding of zizmor.** Write `"accepted": [{ "at": "…", "reason": "why" }]` under
+`ci-workflows` in `.standards.json`. `zizmor.mjs` prints the `at` of each finding. One entry covers one finding, and
+`loosening` shows each new entry to the owner. An entry that covers nothing fails the step. `ci-workflows` now refuses a
+setting that it does not know.
+
 **Repaired:**
 
 - **`schema-hand-edited`** compares an app whose index calls an extension's function by its schema, and one with

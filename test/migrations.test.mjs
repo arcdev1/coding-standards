@@ -364,6 +364,127 @@ test('a migration removed in one merge and added again has to be the first one',
   assert.deepEqual(found(app), [])
 })
 
+const WHO = ['-c', 'user.name=test', '-c', 'user.email=test@example.com']
+
+/** Merges what stands in the folder into main as a pull request does, and names the merge. */
+function mergeChange(repo) {
+  git(repo, 'switch', '-qc', 'feature')
+  commitAll(repo)
+  const own = git(repo, 'rev-parse', 'HEAD')
+  git(repo, 'switch', '-q', 'main')
+  git(repo, ...WHO, 'merge', '-q', '--no-ff', '-m', 'merge', 'feature')
+  git(repo, 'branch', '-qD', 'feature')
+  return { own, merge: git(repo, 'rev-parse', 'HEAD') }
+}
+
+/**
+ * An app whose third merge replaced every migration with a new first one called `name`, and
+ * whose fourth added one. Each value is a commit of main, and `own` one of the merged branch.
+ */
+function begunAgain({ inside, name = 'begin' } = {}) {
+  const { repo, app } = makeApp({ inside })
+  const first = git(repo, 'rev-parse', 'HEAD')
+  generate(app, 'third', '--custom')
+  const { merge: before } = mergeChange(repo)
+  rmSync(join(app, 'drizzle'), { recursive: true })
+  generate(app, name)
+  const { own, merge: restart } = mergeChange(repo)
+  generate(app, 'later', '--custom')
+  const { merge: after } = mergeChange(repo)
+  return { repo, app, first, before, own, restart, after }
+}
+
+test('without "restart", each migration that a new first one replaced is a finding', () => {
+  const { app } = begunAgain()
+  assert.deepEqual(found(app), [
+    `${CHANGED} drizzle/0000_first.sql`,
+    `${CHANGED} drizzle/0001_second.sql`,
+    `${CHANGED} drizzle/0002_third.sql`,
+  ])
+})
+
+for (const inside of ['.', 'app'])
+  test(`"restart" frees the migrations before it and freezes the others, in ${inside}`, () => {
+    const { repo, app, restart } = begunAgain({ inside })
+    const changed = () =>
+      found(app, { restart }).filter((f) => f.startsWith(CHANGED))
+    assert.deepEqual(found(app, { restart }), [])
+    for (const file of ['drizzle/0000_begin.sql', 'drizzle/0001_later.sql']) {
+      const path = join(app, file)
+      const original = readFileSync(path, 'utf8')
+      writeFileSync(path, `${original}\n-- edited`)
+      assert.deepEqual(changed(), [`${CHANGED} ${file}`])
+      rmSync(path)
+      assert.deepEqual(changed(), [`${CHANGED} ${file}`])
+      writeFileSync(path, original)
+    }
+    assert.deepEqual(found(app, { restart }), [])
+    // An edit stays a finding after it is merged.
+    edit(join(app, 'drizzle/0000_begin.sql'), (sql) => `${sql}\n-- edited`)
+    mergeChange(repo)
+    assert.deepEqual(changed(), [`${CHANGED} drizzle/0000_begin.sql`])
+  })
+
+test('a new first migration with the name of an old one is frozen as it came', () => {
+  const { repo, app, restart } = begunAgain({ name: 'first' })
+  // Git calls it changed, and not added.
+  const status = ['diff', '--name-status', `${restart}^`, restart, '--']
+  assert.match(git(repo, ...status, 'drizzle/0000_first.sql'), /^M/)
+  assert.deepEqual(found(app, { restart }), [])
+  edit(join(app, 'drizzle/0000_first.sql'), (sql) => `${sql}\n-- edited`)
+  assert.deepEqual(found(app, { restart }), [
+    `${CHANGED} drizzle/0000_first.sql`,
+  ])
+  const [{ message }] = run({ app, settings: { restart } }).findings
+  const [, command] = message.match(/`(git show [^`]+)`/)
+  execFileSync('sh', ['-c', command], { cwd: app })
+  assert.deepEqual(found(app, { restart }), [])
+})
+
+test('"restart" at the first migrations of all frees nothing', () => {
+  const { app, first } = begunAgain()
+  assert.deepEqual(found(app, { restart: first }), found(app))
+})
+
+test('"restart" takes the one merge that replaced every migration', () => {
+  const { repo, app, before, own, restart, after } = begunAgain()
+  const refused = (value, why) =>
+    assert.throws(
+      () => found(app, { restart: value }),
+      ({ message }) => {
+        assert.match(message, why)
+        assert.match(message, /git log --first-parent .* -- drizzle`/)
+        return true
+      },
+    )
+  const NO_HASH = /"restart" has to be the full hash/
+  for (const value of ['', restart.slice(0, 10), 'main', null, 7, [restart]])
+    refused(value, NO_HASH)
+  refused(`${restart}\n`, NO_HASH)
+  const NOT_THERE = /is no commit of main's own line/
+  refused(own, NOT_THERE)
+  refused('1'.repeat(40), NOT_THERE)
+  refused(git(repo, 'rev-parse', `${restart}^{tree}`), NOT_THERE)
+  refused(after, /kept drizzle\/0000_begin\.sql/)
+  refused(before, /kept drizzle\/0000_first\.sql/)
+
+  // One that a merge only gave another name is kept too.
+  renameSync(
+    join(app, 'drizzle/0000_begin.sql'),
+    join(app, 'drizzle/0000_other.sql'),
+  )
+  edit(join(app, 'drizzle/0001_later.sql'), () => 'SELECT 2;\n')
+  refused(mergeChange(repo).merge, /kept drizzle\/0000_other\.sql/)
+
+  // The old ones can go in a merge of their own.
+  rmSync(join(app, 'drizzle'), { recursive: true })
+  const { merge: emptied } = mergeChange(repo)
+  generate(app, 'again')
+  const { merge: again } = mergeChange(repo)
+  refused(emptied, /has no migration in drizzle/)
+  assert.deepEqual(found(app, { restart: again }), [])
+})
+
 test('a checkout without the full history, or the base branch, is not judged', () => {
   const { repo, app } = makeApp()
   write(app, { 'note.txt': 'a second commit\n' })

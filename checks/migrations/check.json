@@ -8,9 +8,12 @@
   },
   "settings": [
     "base: the branch a migration is frozen on. Default \"main\". CI must check out the full history (fetch-depth: 0).",
+    "restart: only for an app that replaced all of its migrations with a new first one, before it had data to keep. The full hash of the merge on the base branch that brought the new first migration. The migrations before it may go, and those of that merge and after it are frozen. The owner approves it.",
     "config: the Drizzle config file, which also locates the migrations folder. Default \"drizzle.config.ts\". It may lie outside this folder, as \"../db/drizzle.config.ts\". It is read as text and never run.",
     "out, schema, dialect, casing: the config's own values, for an app whose config computes them. Paths start at the config's folder."
   ],
+  "tightens": { "restart": "removed" },
+  "exceptions": ["restart"],
   "rules": [
     {
       "id": "standards/migration-journal",

@@ -2,7 +2,10 @@
 // database, makes no network call, reads no .env file and writes only to a temporary
 // folder: the Drizzle config is read as text, and `drizzle-kit generate` runs on a copy.
 //
-// Three things it cannot see:
+// Four things it cannot see:
+// - `restart` in the settings frees the migrations before one merge, and the owner approves
+//   its value. It has to be a merge that kept none of them. One that edited each of them, or
+//   put them back after another merge had removed them, passes for a new beginning.
 // - Moving the whole migrations folder starts its history anew, so an edit made in the
 //   same commit as the move is not reported.
 // - A snapshot edited by hand to match the schema hides drift, because no database runs
@@ -29,7 +32,7 @@ import ts from 'typescript'
 import { gitEnv } from './git-ignored.mjs'
 
 const FROM_CONFIG = ['out', 'schema', 'dialect', 'casing']
-const SETTINGS = ['base', 'config', ...FROM_CONFIG]
+const SETTINGS = ['base', 'restart', 'config', ...FROM_CONFIG]
 const MIGRATION = /^\d+_.*\.sql$/
 const SNAPSHOT = /_snapshot\.json$/
 const REDO =
@@ -62,6 +65,7 @@ export function run({ app, settings }) {
       cwd,
       out: config.out,
       base: settings.base ?? 'main',
+      restart: settings.restart,
       place,
     }),
     ...pushFindings({ app }),
@@ -470,12 +474,60 @@ function compare(before, after) {
 
 // ---- a migration on the base branch stays as it is ----
 
+/** The migrations that stand in `out` at `commit`: Map(file -> { path, commit, hash }). */
+function migrationsAt({ git, out, commit }) {
+  const folder = `${posix.normalize(slashes(out)).replace(/\/$/, '')}/`
+  const entries = git('ls-tree', '-z', commit, '--', folder).split('\0')
+  return new Map(
+    entries.flatMap((entry) => {
+      const [, hash, path = ''] = /^\d+ blob (\w+)\t([^]+)$/.exec(entry) ?? []
+      const file = posix.basename(path)
+      return MIGRATION.test(file) ? [[file, { path, commit, hash }]] : []
+    }),
+  )
+}
+
+/**
+ * The migrations that the merge `restart` brought in place of all that were there before.
+ * They are read from the folder and not from the log: git calls a new first migration with
+ * the name of an old one changed, and not added.
+ */
+function begunAgain({ git, out, base, ref, restart, place }) {
+  const refuse = (why) => {
+    throw new Error(
+      `"restart" ${why}. Write the full hash of the merge on ${base} that brought the new first migration in place of every one before it. This prints the merges to choose from: \`git log --first-parent --format='%H %s' ${ref} -- ${place('')}\``,
+    )
+  }
+  if (typeof restart !== 'string' || !/^[0-9a-f]{40,64}$/.test(restart))
+    refuse(
+      `has to be the full hash of a commit, and it is ${JSON.stringify(restart)}`,
+    )
+  const steps = git('rev-list', '--first-parent', '--parents', ref).split('\n')
+  const step = steps.map((s) => s.split(' ')).find(([own]) => own === restart)
+  if (!step)
+    refuse(`names ${restart}, which is no commit of ${base}'s own line`)
+  const [, before] = step
+  const brought = migrationsAt({ git, out, commit: restart })
+  if (brought.size === 0)
+    refuse(`names a merge that has no migration in ${place('')}`)
+  const old = before ? migrationsAt({ git, out, commit: before }) : new Map()
+  // By content alone, because a new name does not make a new migration.
+  const known = new Set([...old.values()].map(({ hash }) => hash))
+  const kept = [...brought].find(([, { hash }]) => known.has(hash))
+  if (kept)
+    refuse(
+      `names a merge that kept ${place(kept[0])} from before it, so it did not replace every migration`,
+    )
+  return brought
+}
+
 /**
  * Compares each migration with its content on the day it reached the base branch. The
  * base branch's own line of commits (first parents) has one step per merge, so edits
- * made on a feature branch before its merge do not count.
+ * made on a feature branch before its merge do not count. `restart` is the merge where the
+ * migrations began again: what was there before it no longer counts.
  */
-function changedFindings({ cwd, out, base, place }) {
+function changedFindings({ cwd, out, base, restart, place }) {
   const git = gitIn(cwd)
   if (git('rev-parse', '--is-shallow-repository') !== 'false')
     throw new Error(
@@ -489,6 +541,10 @@ function changedFindings({ cwd, out, base, place }) {
       `the base branch "${base}" is not in this checkout. Fetch it, or name the right branch in "base"`,
     )
 
+  const arrived =
+    restart === undefined
+      ? new Map()
+      : begunAgain({ git, out, base, ref, restart, place })
   const log = git(
     'log',
     '--first-parent',
@@ -499,11 +555,10 @@ function changedFindings({ cwd, out, base, place }) {
     '--no-renames',
     '--relative',
     '--format=commit %H',
-    ref,
+    restart === undefined ? ref : `${restart}..${ref}`,
     '--',
     out,
   )
-  const arrived = new Map()
   let commit
   for (const line of log.split('\n')) {
     if (line.startsWith('commit ')) commit = line.slice(7)

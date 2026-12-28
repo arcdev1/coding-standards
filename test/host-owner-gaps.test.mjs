@@ -1,5 +1,5 @@
-// What only the owner can set right on the host: its version, and that a pull request is up
-// to date. A note until a day, and a gap from then on.
+// What only the owner can set right on the host: its version, which is a gap at once, and that
+// a pull request is up to date, which is a note until a day and a gap from then on.
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -80,32 +80,41 @@ const onGitHub = (strict, ...more) => ({
   ],
 })
 
-const CASES = [
-  ['host-version', { gitea: true, answers: onGitea({ version: '1.26.1' }) }],
-  [
-    'host-version',
-    { gitea: true, answers: onGitea({ version: '28.4.0+dev' }) },
-  ],
-  ['outdated', { gitea: true, answers: onGitea({ outdated: false }) }],
-  ['outdated', { answers: onGitHub(false) }],
+const TOO_OLD = ['1.26.1', '28.4.0+dev'].map((version) => ({
+  gitea: true,
+  answers: onGitea({ version }),
+}))
+const TAKES_OUTDATED = [
+  { gitea: true, answers: onGitea({ outdated: false }) },
+  { answers: onGitHub(false) },
   // A merge queue starts no run of the approval job.
-  ['outdated', { answers: onGitHub(false, 'merge_queue') }],
+  { answers: onGitHub(false, 'merge_queue') },
 ]
 
-test('a gap of the owner is a note until its day, and then a gap', async () => {
-  for (const [rule, host] of CASES) {
+test('a host that is too old is a gap on any day', async () => {
+  for (const host of TOO_OLD)
+    for (const now of [LAST_DAY, DUE])
+      assert.deepEqual(await ask({ ...host, now }), {
+        gaps: ['host-version'],
+        notes: [],
+        stale: [],
+      })
+})
+
+test('an outdated pull request is a note until its day, and then a gap', async () => {
+  for (const host of TAKES_OUTDATED) {
     const before = await ask({ ...host, now: LAST_DAY })
-    assert.deepEqual(before.gaps, [], rule)
-    assert.equal(before.notes.length, 1, rule)
+    assert.deepEqual(before.gaps, [])
+    assert.equal(before.notes.length, 1)
     assert.match(before.notes[0], /from 2027-02-01 on this fails the check/)
     const after = await ask({ ...host, now: DUE })
-    assert.deepEqual(after, { gaps: [rule], notes: [], stale: [] })
+    assert.deepEqual(after, { gaps: ['outdated'], notes: [], stale: [] })
   }
 })
 
 test('an entry that accepts it holds before and after its day', async () => {
-  const [, host] = CASES[0]
-  const accepted = [{ branch: 'main', rule: 'host-version', reason: 'x' }]
+  const [host] = TAKES_OUTDATED
+  const accepted = [{ branch: 'main', rule: 'outdated', reason: 'x' }]
   for (const now of [LAST_DAY, DUE]) {
     const { gaps, stale } = await ask({ ...host, now, accepted })
     assert.deepEqual([gaps, stale], [[], []])

@@ -21,6 +21,14 @@ Repairs of the checks that 6.6.0 brought, after a trial on real apps.
 
 - **`schema-hand-edited`** compares an app whose index calls an extension's function by its schema, and one with
   a column of an extension's type, such as `citext`. Both stopped the check.
+- **`dead-code`** still proves that knip looked when a config file names all of `src/`, as an alias does. Before,
+  it could pass although knip had judged nothing.
+- **`ci-deploy-on-pull-request`** also finds a deploy in a workflow that both a push and a pull request start. It
+  reads the `if` of the step, of its job and of the jobs that this one needs. **An app can get new findings.**
+- **`client-canary-test-build`** knows a test script that calls the build script, such as
+  `"build:e2e": "DEMO=1 pnpm build"`.
+- **`ci-smoke-check`** asks for no smoke check after an upload of a test report with `aws s3 cp` or `sync`.
+- **`drop-live-database`** names the right line in a shell script that has comments.
 
 ## 6.6.0 — 2026-12-28
 

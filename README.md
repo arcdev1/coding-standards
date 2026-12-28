@@ -567,8 +567,9 @@ entry that `entry` names, and an id that has another name, such as a slug.
 Only the owner approves a loosened guard (core §12). The check `loosening` lists what a change loosens:
 a higher count, a new exemption, a changed setting, a new hook for tests, a new file that counts as used for its
 name, a gate command that is gone or narrower, a vendored
-file that differs from its release, a test setting that allows more, a change of which tests run, or a
-new config that a tool may load in place of the old one. For CI it compares the workflow folder that each
+file that differs from its release, a test setting that allows more, a change of which tests run, a
+deny rule that is taken out of `.claude/settings.json`, or a new config that a tool may load in place of
+the old one. For CI it compares the workflow folder that each
 host reads. `standards:check` prints the list and fails nothing for it. The job `standards-approval` fails until the owner has approved each line.
 
 **A change to a profile is on the list too,** because a profile decides which rules of the vendored text
@@ -599,7 +600,13 @@ In CI the list needs the history: give the checkout of that step `fetch-depth: 0
 4. Then require the check in the rule of the default branch. Its name is `standards-approval` on GitHub,
    and `standards-approval / standards-approval (pull_request_target)` on Gitea. Require it on a release
    branch after the first promotion that carries the file.
-5. Keep "Dismiss stale approvals" off in the rule. An approval then stands after a new commit that adds
+5. In the same rule, require that a branch is up to date before it merges. On GitHub that is "Require
+   branches to be up to date before merging", `strict_required_status_checks_policy` in the API. On Gitea
+   it is "Block merge if pull request is outdated", `block_on_outdated_branch`. Why: the job compares with
+   the default branch of that moment, and nothing starts it when that branch moves. A green result can
+   then hide a loosening. An update of the branch starts the job again, and an approval stands. It starts
+   the rest of CI again too, so update the branch before you set `ready-to-merge`.
+6. Keep "Dismiss stale approvals" off in the rule. An approval then stands after a new commit that adds
    no loosening.
 
 **How the owner approves:**

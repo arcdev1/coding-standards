@@ -4736,6 +4736,7 @@ describe('the job from end to end', () => {
       path,
       tag,
       arrange,
+      trunk,
     } = more
     const origin = repository({ before, after })
     // It may give the commit that the reviews are for.
@@ -4753,6 +4754,8 @@ describe('the job from end to end', () => {
       origin,
       clone,
     ])
+    if (trunk !== undefined)
+      write(clone, { '.git/refs/remotes/origin/main': trunk })
     if (tag) {
       git(origin, 'tag', tag, head)
       // The checkout of the workflow takes each tag along.
@@ -4938,6 +4941,62 @@ describe('the job from end to end', () => {
       assert.match(out, /approved each of these 1\.[\s\S]*loops: off\./)
     })
   }
+  for (const [how, act] of Object.entries(FAULTS))
+    test(`a git merge-tree that ${how} turns it red, whatever the owner approved`, async () => {
+      const { code, out } = await host({
+        after,
+        reviews: [approve(100, 11)],
+        path: brokenGit({ word: 'merge-tree', act }),
+        arrange: (dir) =>
+          meetTwice(dir, { isSideOlder: true, older: {}, change: after }),
+      })
+      assert.equal(code, 1, out)
+      assert.match(out, /could not judge this: .*git/)
+    })
+  for (const [what, trunk] of Object.entries({
+    'is damaged': 'no commit\n',
+    'is empty': '',
+    'names a commit that is gone': `${'1'.repeat(40)}\n`,
+  }))
+    test(`a default branch that ${what} turns it red, whatever the owner approved`, async () => {
+      const reviews = [approve(100, 11)]
+      const { code, out } = await host({ after, reviews, trunk })
+      assert.equal(code, 1, out)
+      assert.match(out, /could not judge this: /)
+    })
+  test('a green result is out of date when the default branch moves, and the updated branch is red', async () => {
+    // The change holds the commit of another pull request that switched loops on, and
+    // switches it off again. The default branch still has it off.
+    const stacked = {
+      before: after,
+      after: {},
+      arrange: (dir) => {
+        git(dir, 'checkout', '-q', '-B', 'side', 'main')
+        write(dir, standards({ census: CENSUS }))
+        commitAll(dir)
+        git(dir, 'checkout', '-q', '-B', 'change')
+        write(dir, after)
+        commitAll(dir)
+      },
+    }
+    assert.equal((await host(stacked)).code, 0)
+    const moved = (dir) => {
+      stacked.arrange(dir)
+      git(dir, 'checkout', '-q', 'main')
+      mergeIn(dir, 'side')
+    }
+    // Nothing starts the job then. The host must ask for a branch that is up to date.
+    const late = await host({ ...stacked, arrange: moved })
+    assert.equal(late.code, 1, late.out)
+    const updated = (dir) => {
+      moved(dir)
+      git(dir, 'checkout', '-q', 'change')
+      mergeIn(dir, 'main')
+    }
+    const { code, out } = await host({ ...stacked, arrange: updated })
+    assert.equal(code, 1, out)
+    assert.match(out, /1 \[[0-9a-f]{12}\] loops: off\./)
+  })
   test('a tag with the name of the default branch hides nothing', async () => {
     const { code, out } = await host({ after, tag: 'origin/main' })
     assert.equal(code, 1, out)

@@ -5,10 +5,13 @@
   "files": [
     "ci.mjs",
     "code.mjs",
+    "comment-kinds.mjs",
+    "comments.mjs",
     "compare.mjs",
     "gate-commands.mjs",
     "hook-changes.mjs",
     "hooks.mjs",
+    "ignore-lists.mjs",
     "index.mjs",
     "job.mjs",
     "release.mjs",

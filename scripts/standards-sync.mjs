@@ -66,6 +66,8 @@
 //              edits no file of the app's own.
 //   --baseline Run the checks and record what they find in standards-baseline.json: a
 //              rule's first run seeds it, and every later run only lowers it.
+//   --exceptions  Print each exception of the app as JSON, with its rule, kind, file, code
+//              and reason, and a count for each rule and kind. Sends nothing anywhere.
 //
 // Fetch: uses `gh api` when available (authenticated — higher rate limit, and works
 // even if the canonical repo is private); otherwise falls back to unauthenticated
@@ -440,7 +442,7 @@ function parseArgs(argv) {
     source: null,
   }
   for (let i = 0; i < argv.length; i++) {
-    if (['--check', '--init', '--baseline'].includes(argv[i]))
+    if (['--check', '--init', '--baseline', '--exceptions'].includes(argv[i]))
       args.mode = argv[i].slice(2)
     else if (argv[i] === '--dest') args.dest = argv[++i]
     else if (argv[i] === '--source') args.source = resolve(argv[++i])
@@ -1664,6 +1666,16 @@ function ciFiles(dest) {
     .map((f) => join(root, f))
 }
 
+async function runExceptions(dest) {
+  const entry = join(dest, checkPath('loosening', 'index.mjs'))
+  if (!existsSync(entry))
+    throw new Error(
+      '--exceptions needs the check `loosening`, and this app does not have it.',
+    )
+  const { exceptionsOf } = await import(pathToFileURL(entry).href)
+  console.log(JSON.stringify(exceptionsOf({ app: dest }), null, 2))
+}
+
 async function runInit({ dest, source }) {
   // Refuses a broken .standards.json before anything reads a part of it.
   readConfig(dest)
@@ -1958,6 +1970,7 @@ if (isMain()) {
     if (mode === 'check') await runCheck(dest)
     else if (mode === 'init') await runInit({ dest, source })
     else if (mode === 'baseline') await runBaseline(dest)
+    else if (mode === 'exceptions') await runExceptions(dest)
     else await runSync({ dest, source })
   } catch (err) {
     console.error(err.message || err)

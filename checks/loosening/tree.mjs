@@ -71,10 +71,11 @@ export const shortName = (ref) => ref.replace('refs/remotes/', '')
  * The commit to compare `commit` with: the one where it last met the branch `ref`. Null when
  * they never met. They can also have last met in two commits, each with guards of its own. A
  * comparison with one of them can miss what the merge brings in, so that is an error.
- * `merging` is a commit that is being merged into `commit`, and counts as merged.
+ * `merging` is a commit that is being merged into `commit`, and counts as merged. `from`
+ * stands in place of the last commit of `ref`.
  */
-export function baseOf({ dir, ref, commit, merging }) {
-  const tip = tipOf(dir, ref)
+export function baseOf({ dir, ref, commit, merging, from }) {
+  const tip = from ?? tipOf(dir, ref)
   const commits = [tip, commit, merging].filter(Boolean)
   const bases = tip && tryGit(dir, ['merge-base', '--all', ...commits])
   if (bases?.includes('\n'))
@@ -84,10 +85,13 @@ export function baseOf({ dir, ref, commit, merging }) {
   return bases
 }
 
-/** The files of `commit` in the repository at `dir`: { files, read }. */
+/** The files of `commit` in the repository at `dir`: { files, read }. A submodule is none. */
 export function treeOf({ dir, commit, env }) {
-  const names = git(dir, ['ls-tree', '-r', '-z', '--name-only', commit], env)
-  const files = names.split('\0').filter(Boolean)
+  const entries = git(dir, ['ls-tree', '-r', '-z', commit], env).split('\0')
+  const files = entries.flatMap((entry) => {
+    const [, file] = /^\d+ blob \w+\t([^]+)$/.exec(entry) ?? []
+    return file ? [file] : []
+  })
   const known = new Set(files)
   const texts = new Map()
   const read = (file) => {

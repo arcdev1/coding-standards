@@ -68,7 +68,7 @@ function explain({ rule, at, where, name, why }) {
   if (rule === UNLISTED)
     return `${where} reads like legal text: it ${why} (${rule}, §11.1). Add "${at}" to "legal" in the settings of text-entries in .standards.json, or, if it is none, { "text": "${at}", "reason": "…" } to "notLegal".`
   if (rule === EMPTY)
-    return `${where} ${name} ${why}, so a step that asserts by it can pass on any page (${rule}, §11.1). Give it words. If it has to be so, add { "rule": "${rule}", "at": "${at}", "reason": "…" } to "exempt" in standards-baseline.json.`
+    return `${where} ${name} ${why}, so a step that asserts by it can pass on any page (${rule}, §11.1). Give it words. If it has to be so, add { "rule": "${rule}", "at": "${at}", "reason": "accepted: …" } to "exempt" in standards-baseline.json.`
   return `${where} asserts by ${name}, a text of ${at}, and "texts" does not name that file (${rule}, §11.1). Add it to "texts" in the settings of text-entries in .standards.json, so that the check reads it.`
 }
 

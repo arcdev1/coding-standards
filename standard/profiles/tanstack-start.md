@@ -136,7 +136,7 @@ The sync copies these checks into `standards/`, beside this file: [note]
   markers in the client files.
 - **`agent-files`** counts the characters of `AGENTS.md`, `CLAUDE.md` and the rules that an agent
   loads.
-- **`loosening`** lists what a change loosens in these guards, for the owner's approval.
+- **`loosening`** lists what a change loosens in these guards, and each new exception, for the owner's approval.
 
 You wire in the first two. `standards:check` runs the others itself. [check: standards:check] Every app runs `import-loops`,
 `dead-code`, `agent-files` and `loosening`, and never switches one of them off. An app records its old

@@ -63,7 +63,8 @@ Added:
     together with `+`, or a service that takes only a `context` and no `input`.
 - **The runner accepts that comment, for this rule only.** `standards:check` refuses a comment that switches
   off any other shipped rule, as before. It also refuses one here that gives no reason, does not name the
-  rule, or holds for more than one line. A line with an accepted comment does not count in the baseline.
+  rule, or holds for more than one line. A line with such a comment does not count in the baseline. Only the
+  owner approves the comment. `loosening` does not list it yet, so ask the owner before you merge.
 - `optional-scope` (core §7.2): a field of a repository's `context` limits the rows, and a caller can leave
   it out. The type says so with `scope?`, `| undefined`, `Partial<…>`, or a `context?` around it. It reads
   types that are in the same file. It does not see a condition that is written as raw `sql`, or one that is
@@ -77,9 +78,9 @@ Rules whose meaning changes:
 
 - Core §8, "Take the owner from `context`": the text now names the exception. A caller who may pick another
   account, such as an administrator, names it in the input, and the service checks that right before it
-  uses the id. A comment with the reason then disables `owner-from-request` on that line, and is no
-  deviation. The reviewer finds that check for each account id in an input type, and reads each such reason.
-  The `*Payload` row and §14 name the exception too.
+  uses the id. A comment with the reason then disables `owner-from-request` on that line, and only the owner
+  approves it. The reviewer finds that check for each account id in an input type, and looks that each such
+  reason is true. The `*Payload` row and §14 name the exception too.
 
 **Not a check:** an owner id in a `*Payload` type. The payload of an administrator who picks an account looks
 the same as a faulty one, so that part is a judgment.

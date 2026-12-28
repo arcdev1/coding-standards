@@ -25,6 +25,9 @@ const HOME = 'standards/shared-home-import'
 const REPO = 'standards/repo-layer-import'
 const LOGIC = 'standards/slice-logic-import'
 const CLOSED = 'standards/slice-repo-import'
+const RENAMED = 'standards/renamed-service-repo-import'
+const GENERAL = 'standards/general-folder'
+const TEST_ROUTE = 'standards/test-route-logic'
 // Every app runs the checks that none may switch off.
 const ADOPTED = Object.fromEntries(
   ['agent-files', 'dead-code', 'import-loops']
@@ -1373,4 +1376,73 @@ test('a tracked script beside a type file is the file that runs', () => {
     'src/b.js': 'export const b = 1\n',
   }
   assertPasses(built(files, '/other/'))
+})
+
+const RENAMED_SERVICE = {
+  'src/order/order-repo.ts': X,
+  'src/order/ordering.ts': importing('order/order-repo'),
+  'src/invoice/invoice.ts': importing('order/order-repo'),
+}
+
+test('a service with another name than its slice closes the repository it reads', () => {
+  for (const caller of ['order/order-fns.ts', 'routes/api/orders.ts'])
+    assertFails(
+      appWith({
+        ...RENAMED_SERVICE,
+        [`src/${caller}`]: importing('order/ordering'),
+      }),
+      `${RENAMED} (§4): src/invoice/invoice.ts:1 imports src/order/order-repo.ts.`,
+      'src/order/ordering.ts is the service of that slice',
+    )
+})
+
+test('a file of a slice that no edge and no route calls is no service', () => {
+  assertPasses(appWith(RENAMED_SERVICE))
+  // Nor is one that the edge calls and that does not read the repository.
+  assertPasses(
+    appWith({
+      ...RENAMED_SERVICE,
+      'src/order/ordering.ts': X,
+      'src/order/order-fns.ts': importing('order/ordering'),
+    }),
+  )
+})
+
+test('an import of a general folder fails, and of a shared home passes', () => {
+  for (const folder of ['utils', 'helpers', 'shared', 'common', 'misc'])
+    assertFails(
+      appWith({
+        [`src/${folder}/text.ts`]: X,
+        'src/order/order.ts': importing(`${folder}/text`),
+      }),
+      `${GENERAL} (§4): src/order/order.ts:1 imports src/${folder}/text.ts.`,
+    )
+  assertPasses(
+    appWith({
+      'src/lib/utils.ts': X,
+      'src/order/order.ts': importing('lib/utils'),
+    }),
+  )
+})
+
+test('a test route calls into test support, and into nothing with logic', () => {
+  const route = 'src/routes/api/test/seed.ts'
+  assertFails(
+    appWith({
+      'src/order/order.ts': X,
+      [route]: importing('order/order'),
+    }),
+    `${TEST_ROUTE} (§11.1): ${route}:1 imports src/order/order.ts.`,
+  )
+  const homes = ['test-support/seed', 'testsupport/seed', 'db/client']
+  assertPasses(
+    appWith({
+      ...Object.fromEntries(homes.map((at) => [`src/${at}.ts`, X])),
+      'src/order/order.ts': X,
+      [route]: `${homes.map((at, i) => `import { x as x${i} } from '#/${at}'`).join('\n')}
+import type { X } from '#/order/order'
+export const y: X[] = [x0, x1, x2]
+`,
+    }),
+  )
 })

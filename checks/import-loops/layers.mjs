@@ -20,6 +20,10 @@ const GENERATED = /\.gen\.[cm]?[jt]sx?$/
 const EDGE = /-(fns|queries|middleware)\.[cm]?[jt]sx?$/
 const HOOK = /(^|\/)use-[^/]+\.[cm]?[jt]sx?$/
 const REPO = /-repo\.[cm]?[jt]s$/
+const SCHEMAS = /-validators\.[cm]?[jt]s$/
+const ROUTE = /(^|\/)src\/routes\//
+const GENERAL = /(^|\/)src\/(utils|helpers|shared|common|misc)\//
+const TEST_ROUTE = /^(.*?\/)??src\/routes\/api\/test\//
 
 const RULES = [
   {
@@ -51,6 +55,38 @@ const RULES = [
       !typeOnly &&
       to.served,
     why: 'Call the service of that slice, so that nothing passes its rules by. Where the service does not offer it yet, add it there.',
+  },
+  {
+    // Under an ID of its own, so that a baseline made with the rule above stays true.
+    rule: 'standards/renamed-service-repo-import',
+    breaks: ({ from, to, typeOnly }) =>
+      from.inSlice &&
+      !from.shared &&
+      from.folder !== to.folder &&
+      !typeOnly &&
+      to.service !== undefined,
+    why: ({ to }) =>
+      `${to.service} is the service of that slice: it reads this repository, and the transport edge calls it. Call it, so that nothing passes its rules by. Where it does not offer this yet, add it there.`,
+  },
+]
+
+// These read the two paths alone, and hold test code too.
+const PATH_RULES = [
+  {
+    rule: 'standards/general-folder',
+    section: '4',
+    breaks: ({ to }) => GENERAL.test(to),
+    why: 'A folder for anything has no owner. Move the code into the slice that owns it, or into the shared home for its kind, such as src/lib, src/db or src/error.',
+  },
+  {
+    rule: 'standards/test-route-logic',
+    section: '11.1',
+    breaks: ({ from, to, typeOnly }) => {
+      const [route, prefix = ''] = from.match(TEST_ROUTE) ?? []
+      if (!route || typeOnly || !to.startsWith(`${prefix}src/`)) return false
+      return !TEST.test(to) && !/^(routes|db)\//.test(to.slice(`${prefix}src/`.length))
+    },
+    why: 'A test route only calls into src/test-support/. Move what it does with this module into a service there.',
   },
 ]
 
@@ -85,7 +121,36 @@ const isServed = ({ app, path, sliceService }) =>
     ),
   )
 
-/** The imports that break a rule on layers: [{ rule, at, why, ...import }]. */
+/**
+ * The repositories whose service has another name than the slice, each with that file:
+ * a logic file of the same folder that reads the repository, and that a transport edge
+ * or a route calls. A file that neither calls is no service.
+ */
+function renamedServices({ imports, place }) {
+  const values = imports.filter(({ typeOnly }) => !typeOnly)
+  const called = new Set(
+    values
+      .filter(({ from }) => (EDGE.test(from) || ROUTE.test(from)) && place(from))
+      .map(({ to }) => to),
+  )
+  const isLogic = (path) =>
+    /\.[cm]?[jt]s$/.test(path) &&
+    ![REPO, EDGE, HOOK, SCHEMAS].some((name) => name.test(path))
+  return new Map(
+    values.flatMap(({ from, to }) => {
+      if (!called.has(from) || !isLogic(from) || !REPO.test(to)) return []
+      const [service, repo] = [place(from), place(to)]
+      const together =
+        service?.inSlice &&
+        repo?.inSlice &&
+        service.prefix === repo.prefix &&
+        service.folder === repo.folder
+      return together ? [[to, from]] : []
+    }),
+  )
+}
+
+/** The imports that break a rule on layers: [{ rule, section, at, why, ...import }]. */
 export function upwardImports({ app, imports, settings }) {
   const homes = pathsFrom({
     ...{ app, settings, name: 'sharedHomes', example: 'src/i18n' },
@@ -118,12 +183,26 @@ export function upwardImports({ app, imports, settings }) {
       shown: INTERFACE.includes(folder) || HOOK.test(path),
     }
   }
-  return imports.flatMap((i) => {
+  const services = renamedServices({ imports, place })
+  const byPlace = (i) => {
     const [from, to] = [place(i.from), place(i.to)]
     if (!from || !to || from.prefix !== to.prefix) return []
     const { typeOnly } = i
-    return RULES.filter(({ breaks }) => breaks({ from, to, typeOnly })).map(
-      ({ rule, why }) => ({ ...i, rule, why }),
-    )
-  })
+    // Where the service has the expected name, `slice-repo-import` judges.
+    const service = to.served ? undefined : services.get(to.path)
+    const seen = { from, to: { ...to, service }, typeOnly }
+    return RULES.filter(({ breaks }) => breaks(seen)).map(({ rule, why }) => ({
+      ...i,
+      rule,
+      section: '4',
+      why: typeof why === 'function' ? why(seen) : why,
+    }))
+  }
+  const byPath = (i) =>
+    GENERATED.test(i.from)
+      ? []
+      : PATH_RULES.filter(({ breaks }) => breaks(i)).map(
+          ({ rule, section, why }) => ({ ...i, rule, section, why }),
+        )
+  return imports.flatMap((i) => [...byPlace(i), ...byPath(i)])
 }

@@ -41,6 +41,10 @@
     { "id": "standards/ci-report-only", "section": "12.1" },
     { "id": "standards/ci-deploy-paths", "section": "12.1" },
     { "id": "standards/ci-schedule", "section": "12.1" },
-    { "id": "standards/ci-workflow-audit", "section": "12.1" }
+    { "id": "standards/ci-workflow-audit", "section": "12.1" },
+    { "id": "standards/ci-other-label", "section": "12.1" },
+    { "id": "standards/ci-coverage", "section": "12.1" },
+    { "id": "standards/ci-stopped-check", "section": "12.1" },
+    { "id": "standards/ci-drizzle-kit", "section": "7.4" }
   ]
 }

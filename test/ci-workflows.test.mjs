@@ -592,13 +592,13 @@ const GATE = Object.fromEntries(
 const gateSteps = (parts = {}) =>
   steps(...Object.values({ ...GATE, ...parts }).filter(Boolean))
 
-/** The findings of an app whose only workflow is this one. */
+/** The findings of an app whose only workflow is this one. Stopped checks have their own test. */
 const gated = ({ files, scripts = SCRIPTS, ...parts }) =>
   foundIn({
     [CI]: workflow({ steps: gateSteps(), ...parts }),
     'package.json': { scripts },
     ...files,
-  })
+  }).filter((name) => !name.startsWith('ci-stopped-check '))
 
 test('a gate that runs passes, in each way to write it', () => {
   for (const parts of [
@@ -964,6 +964,11 @@ const marked = ({
   ...parts
 } = {}) => ({
   on: 'pull_request:\n  types: [opened, synchronize, labeled]',
+  // Another label gets a group of its own, so it cancels nothing.
+  top: GOOD.top.replace(
+    'github.ref }}',
+    "github.ref }}\${{ github.event.label.name != 'ready-to-merge' && github.run_id || '' }}",
+  ),
   job: `permissions: { contents: read, pull-requests: write }
 outputs: { full: "\${{ steps.pick.outputs.full }}" }
 ${GOOD.job}`,
@@ -994,7 +999,7 @@ accepts('a ready mark that its step guards', [
   // The group only decides which run is cancelled.
   marked({
     top: cancel(
-      `\n  group: "ci-\${{ github.ref }}-\${{ ${PAYLOAD} }}"\n  cancel-in-progress: true`,
+      `\n  group: "ci-\${{ github.ref }}-\${{ github.event.label.name }}-\${{ ${PAYLOAD} }}"\n  cancel-in-progress: true`,
     ),
   }),
   // No label starts this one.
@@ -1528,3 +1533,55 @@ test('the repository runs something on a schedule', () => {
     false,
   )
 })
+
+refuses('a run that any label starts', [
+  [marked({ top: GOOD.top }), 'ci-other-label labeled'],
+])
+
+accepts('a label of an issue', [
+  { on: 'pull_request:\nissues: { types: [labeled] }' },
+])
+
+const CHECKS = '- run: pnpm check\n- run: pnpm lint'
+
+refuses('a check that an earlier one stops', [
+  [{ steps: CHECKS }, 'ci-stopped-check build pnpm lint'],
+])
+
+accepts('a check that runs in any case, and one alone in its job', [
+  { steps: `${CHECKS}\n  if: \${{ !cancelled() }}` },
+  { steps: '- run: pnpm lint' },
+  { on: PUSH, steps: CHECKS },
+])
+
+refuses('coverage on every push to a pull request', [
+  [
+    { steps: '- run: pnpm vitest run --coverage' },
+    'ci-coverage build pnpm vitest run --coverage',
+  ],
+])
+
+accepts('coverage of the full run', [
+  {
+    steps:
+      "- run: pnpm vitest run --coverage\n  if: needs.first.outputs.full == 'true'",
+  },
+  {
+    on: 'pull_request: { branches: [prod] }',
+    steps: '- run: vitest --coverage',
+  },
+  { on: PUSH, steps: '- run: vitest --coverage' },
+  { steps: '- run: |\n    # vitest --coverage\n    vitest' },
+])
+
+refuses('drizzle-kit without its package script', [
+  [
+    { steps: '- run: pnpm exec drizzle-kit migrate' },
+    'ci-drizzle-kit build pnpm exec drizzle-kit migrate',
+  ],
+])
+
+accepts('the package script, and a line that only names drizzle-kit', [
+  { steps: '- run: pnpm db:migrate' },
+  { steps: '- run: |\n    # drizzle-kit migrate\n    pnpm why drizzle-kit' },
+])

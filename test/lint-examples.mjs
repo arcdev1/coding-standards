@@ -2643,7 +2643,7 @@ export const stop = (client) => client.query('RESET ROLE')
       ],
       // Each call to a pool can take another connection.
       [
-        'src/db/setting-ra.ts',
+        'src/db/setting-ri.ts',
         `export async function clean() {
   await pool.query('SET statement_timeout = 0')
   await pool.query('RESET statement_timeout')

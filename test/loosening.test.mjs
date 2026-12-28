@@ -196,6 +196,32 @@ describe('the baseline', () => {
     )
   })
 
+  // agent-files counts the files of a folder together, at the folder.
+  test('a folder keeps its entry when its agent file moves', async () => {
+    const moved = (count, more = {}) => ({
+      before: {
+        'src/ui/AGENTS.md': 'one\ntwo\nthree\n',
+        'src/ui/b.ts': 'export const b = "of the user interface"\n',
+        'standards-baseline.json': baseline({ 'src/ui/': 2, 'src/a/': 1 }),
+      },
+      move: [['src/ui/AGENTS.md', 'src/views/AGENTS.md']],
+      after: {
+        'standards-baseline.json': baseline({
+          'src/views/': count,
+          'src/a/': 1,
+        }),
+      },
+      ...more,
+    })
+    await passes(moved(2))
+    await blocks(moved(3), 'standards/old: src/views/, 1 more')
+    // Another file that moves takes no entry with it.
+    await blocks(
+      moved(2, { move: [['src/ui/b.ts', 'src/views/b.ts']] }),
+      'standards/old: src/views/, 2 more',
+    )
+  })
+
   test('a rule taken out of the file is a loosening, since it is seeded anew', () =>
     blocks(
       {
@@ -264,6 +290,18 @@ describe('adopting a release', () => {
       },
       'standards/fresh: src/b.ts, 1 more (a new rule, in a file that this change edits)',
     ))
+
+  test('they do in a folder whose agent files the same change edits', async () => {
+    const after = (file) =>
+      adoption({ 'standards/fresh': { 'src/ui/': 4 } }, { [file]: 'new\n' })
+    for (const file of ['AGENTS.md', '.claude/CLAUDE.md', '.claude/rules/a.md'])
+      await blocks(
+        { after: after(`src/ui/${file}`) },
+        'standards/fresh: src/ui/, 4 more (a new rule, in a file that this change edits)',
+      )
+    for (const file of ['src/ui/b.ts', 'src/ui/more/AGENTS.md', 'AGENTS.md'])
+      await passes({ after: after(file) })
+  })
 
   test('an old rule that finds more is always a loosening', () =>
     blocks(

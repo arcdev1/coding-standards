@@ -95,6 +95,24 @@ function readApp({ tree, folder }) {
 // ---- the baseline ----
 
 const PLACE = / -> |#/
+// A place that ends in `/` is a folder. The files there that an agent loads count together.
+const AGENT_FILE = /^(\.claude\/)?(AGENTS|CLAUDE)\.md$/
+const AGENT_RULE = /^\.claude\/rules\//
+
+/** The name that `path`, a file or a folder, had before the change. */
+function nameBefore({ path, renamed }) {
+  if (!path.endsWith('/')) return renamed.get(path)
+  for (const [file, old] of renamed) {
+    const name = file.slice(path.length)
+    if (
+      file.startsWith(path) &&
+      AGENT_FILE.test(name) &&
+      old.endsWith(`/${name}`)
+    )
+      return old.slice(0, -name.length)
+  }
+  return undefined
+}
 
 /** `at` with each file it names put back to the name it had before the change. */
 function placeBefore({ at, folder, renamed }) {
@@ -104,12 +122,21 @@ function placeBefore({ at, folder, renamed }) {
     file
       .split(' -> ')
       .map((path) => {
-        const old = renamed.get(folder + path)
+        const old = nameBefore({ path: folder + path, renamed })
         return old?.startsWith(folder) ? old.slice(folder.length) : path
       })
       .join(' -> ') + name
   )
 }
+
+/** True when the change gives new content to `path`, or to an agent file of that folder. */
+const isEdited = ({ path, changed }) =>
+  changed.has(path) ||
+  (path.endsWith('/') &&
+    [...changed]
+      .filter((file) => file.startsWith(path))
+      .map((file) => file.slice(path.length))
+      .some((name) => AGENT_FILE.test(name) || AGENT_RULE.test(name)))
 
 /** { rule: { place: count } } of one side. A rename can put two places in one. */
 function allowed({ seeded, place }) {
@@ -141,7 +168,9 @@ function baselineChanges({ before, after, folder, changes }) {
       if (more <= 0) continue
       const edited = at
         .split(PLACE)
-        .some((path) => changes.changed.has(folder + path))
+        .some((path) =>
+          isEdited({ path: folder + path, changed: changes.changed }),
+        )
       if (isNew && !(edited && /(^|\/)src\//.test(folder + at))) continue
       lines.push(
         `${rule}: ${at}, ${more} more${isNew ? ' (a new rule, in a file that this change edits)' : ''}`,

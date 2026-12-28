@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 
 import { run } from '../checks/agent-files/index.mjs'
+import { rulesIn } from '../checks/agent-files/rules.mjs'
 import { run as loosened } from '../checks/loosening/index.mjs'
 import {
   commitAll,
@@ -134,6 +135,7 @@ describe('an import', () => {
       '> @docs/a.md',
       '# Title @docs/a.md',
       '| @docs/a.md | x |',
+      '| a |\n|---|\n| @docs/a.md |',
       '**@docs/a.md** and _@docs/a.md_',
       '[@docs/a.md](https://example.com)',
       '@docs/a.md#section',
@@ -144,7 +146,6 @@ describe('an import', () => {
       '1. a ` b\n2. @docs/a.md\n3. c ` d',
       '# a ` b\n@docs/a.md\nc ` d',
       '> a ` b\n>\n> @docs/a.md\n>\n> c ` d',
-      '| a ` |\n| @docs/a.md |\n| b ` |',
       'Press \\` then @docs/a.md and \\`',
       '`two\nlines` then @docs/a.md and `one`',
       '- `two\n  @docs/a.md lines` in an item',
@@ -156,6 +157,42 @@ describe('an import', () => {
       'text <!-- a\n\n@docs/a.md\n\n-->',
       '```not a fence``` here\n@docs/a.md',
       '- ```\n  ls\n\n  pwd\n  ```\n\n@docs/a.md',
+      '>@docs/a.md',
+      '<b>@docs/a.md</b>',
+      // Claude Code reads what is in a code span of a list item.
+      '- run `x @docs/a.md y`',
+      '- a\n  goes on `x @docs/a.md y`',
+      '1. a\n>\n`x @docs/a.md y`',
+      // These hide nothing, because a fence, a comment or a span ends before it.
+      '```\nls\n ```\n@docs/a.md\n\n```\nls\n```',
+      '> ```\n> ls\n\n@docs/a.md\n\n> ```\n> ls\n> ```',
+      'text\n\n    <!--\n\n@docs/a.md\n\n    -->',
+      '- <!-- a\n\n@docs/a.md\n\n- b -->',
+      '<!-- a --> @docs/a.md',
+      '```not a fence``` here\n@docs/a.md\n```\nls\n```',
+      '<div>\n```\n</div>\n\n@docs/a.md\n\n```\nls\n```',
+      'C:\\\\`ls` then @docs/a.md and `ls`',
+      '\\`a b`\n(`@docs/a.md`)\n`c`',
+    ])
+      assert.equal(
+        loads({ 'AGENTS.md': text, 'docs/a.md': chars(100) }),
+        text.length + 100,
+        text,
+      )
+  })
+
+  // Claude Code 2.1.358 does not load these. The check does not read Markdown that well.
+  test('counts where it is in doubt', () => {
+    for (const text of [
+      '    @docs/a.md',
+      'a <!-- @docs/a.md --> b',
+      'a `b\nc @docs/a.md d` e',
+      '<div>\n@docs/a.md\n</div>',
+      '<div>\n```\n@docs/a.md\n```\n</div>',
+      '```\n@docs/a.md',
+      '<!-- a\n\n@docs/a.md',
+      '- <!-- a\n  @docs/a.md\n-->',
+      '```\nls\n ```\n\n```\n@docs/a.md\n```',
     ])
       assert.equal(
         loads({ 'AGENTS.md': text, 'docs/a.md': chars(100) }),
@@ -172,6 +209,8 @@ describe('an import', () => {
       '| `@docs/a.md` | the database |',
       '```\n@docs/a.md\n```',
       '~~~md\n```\n@docs/a.md\n~~~',
+      '```\n@docs/a.md\n````',
+      '<b>a</b> and `x @docs/a.md y`',
       '````\n```\n@docs/a.md\n````',
       '- item\n\n  ```\n  @docs/a.md\n  ```',
       '1. do\n\n   ```sh\n   @docs/a.md\n   ```',
@@ -179,6 +218,15 @@ describe('an import', () => {
       '> ```\n> @docs/a.md\n> ```',
       '<!-- @docs/a.md -->',
       '<!--\n\n@docs/a.md\n\n-->',
+      '- a\n\n  <!-- b\n\n  @docs/a.md -->',
+      '> ```\n> ls\n>\n> @docs/a.md\n> ```',
+      '```sh\ncurl -d @docs/a.md x\n   # `\n~~~\n```',
+      '<details>\n\n```\n@docs/a.md\n```\n\n</details>',
+      'Run `curl -d @docs/a.md x` or `ls`\non `x`',
+      '# Title `x @docs/a.md y`',
+      '> a `x @docs/a.md y`',
+      '| a |\n|---|\n| `x @docs/a.md y` |',
+      'Run `a | b @docs/a.md c`',
       'me@docs/a.md',
       '(@docs/a.md)',
       '"@docs/a.md"',
@@ -295,6 +343,20 @@ describe('a file in .claude/rules/', () => {
       rule('paths:\n  - "**"\n  - "src/**"'),
       rule('description: forms: all\ntags:\n  - web\npaths: "src/**"'),
       rule('meta:\n  owner: x\npaths: "src/**"\nother: y'),
+      rule('"paths": "src/**"'),
+      rule('paths: "src/**" # one, two'),
+      rule('paths: "**,src/**"'),
+      rule('paths: "src/{a,b}/**"'),
+      rule('paths: ["src/**/*.{ts,tsx}", \'lib/{a,b}/**\']'),
+      // Other fields may go on over more lines.
+      rule('description: >\n  long\n  more: x\npaths: "src/**"'),
+      rule('description: |-\n  one\n\n  - two\npaths: "src/**"'),
+      rule('description: long\n  goes on\npaths: "src/**"'),
+      rule('paths: "src/**"\ntags: [a,\n  b]'),
+      rule("description: \"Say \\\"x\\\", it's\"\npaths: 'it''s/**'"),
+      // The front matter ends at the first three dashes.
+      rule('paths: "src/**"\ndescription: a --- b'),
+      '---\n\npaths: "src/**"\n  --- text\n',
       rule('paths: "src/**"').replaceAll('\n', '\r\n'),
       `\uFEFF${rule('paths: "src/**"')}`,
       '--- \npaths: "src/**"\n--- \ntext\n',
@@ -327,6 +389,25 @@ describe('a file in .claude/rules/', () => {
       rule('paths:\n  a: "src/**"'),
       rule('paths:\n  - "src/**"\n  a: b'),
       rule('paths: "src/**"\nno field'),
+      rule('paths: # none, yet'),
+      rule('paths: [] # none, yet'),
+      rule('paths: "**" # all, always'),
+      rule('paths: "{**,**}"'),
+      rule('paths:\n  - "**, **"'),
+      rule('paths:\n  - "src/**"\n    - "lib/**"'),
+      rule('paths:\n    - "src/**"\n  - "lib/**"'),
+      rule('paths: "src/**"\n  - "lib/**"'),
+      rule('paths: [\n  **/*.ts,\n]'),
+      rule('paths: !src'),
+      rule('paths: "src/**"\ndescription: long\n  goes: on'),
+      rule('paths: "src/**"\ndescription: "long'),
+      // Claude Code puts quotes round `**/*.ts`, and with it round the start of the text.
+      rule('paths: **/*.ts\ndescription: >\n  long'),
+      rule('"paths": **/*.ts'),
+      // The front matter ends at the first three dashes, so these have no paths in it.
+      rule('# --- web ---\npaths: "src/**"'),
+      rule('description: a --- b\npaths: "src/**"'),
+      rule('paths: "src/a---b/**"'),
       rule('paths:"src/**"'),
       rule('paths: "src/**"\npaths:'),
       // YAML takes a star or a brace without quotes for something else.
@@ -363,6 +444,7 @@ describe('a file in .claude/rules/', () => {
           '.claude/rules/scoped.md': '../../docs/scoped.md',
           '.claude/rules/loop': '.',
           '.claude/rules/gone.md': 'nowhere.md',
+          '.claude/rules/self.md': 'self.md',
           '.claude/rules/outside': outside,
         },
       }),
@@ -373,6 +455,11 @@ describe('a file in .claude/rules/', () => {
       loads({ 'docs/a.md': chars(7), links: { '.claude/rules': '../docs' } }),
       7,
     )
+  })
+
+  test('is read once where links lead round', () => {
+    const app = repo({ 'a.md': 'x', links: { loop: '.' } })
+    assert.deepEqual(rulesIn(app), [join(app, 'a.md')])
   })
 
   test('brings in its imports, also when it has paths', () => {
@@ -418,6 +505,14 @@ describe('a file in .claude/rules/', () => {
         'apps/web/.claude/rules/web/a.md': chars(LIMIT + 3),
       }),
       { 'apps/api/': 2, 'apps/web/': 3 },
+    )
+    // Git lists a .claude that is a link, and not what is in it.
+    assert.deepEqual(
+      over({
+        'shared/rules/a.md': chars(LIMIT + 4),
+        links: { 'apps/web/.claude': '../../shared' },
+      }),
+      { 'apps/web/': 4 },
     )
   })
 })

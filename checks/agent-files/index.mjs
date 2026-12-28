@@ -18,10 +18,11 @@
 //   because Claude Code loads that at the start.
 // - The files that other agents have under other names.
 //
-// It finds imports by patterns and not with a Markdown parser. Where those are in doubt, it
-// counts the import, so it can count more than Claude Code loads: a comment, and an import in
-// an indented code block, in an HTML block, in a fence that nothing closes, in a code span
-// over two lines, or of a text file with an unknown ending.
+// It reads Markdown without a parser. Only what is surely code or a comment hides an import,
+// and the rest counts. So it can count more than Claude Code loads: an import in an indented
+// code block, in a comment in the middle of a line, in a code span over two lines or in an
+// HTML block, one after a fence that does not close as it opened, and one of a text file with
+// an unknown ending.
 
 import { execFileSync } from 'node:child_process'
 import { readFileSync, realpathSync, statSync } from 'node:fs'
@@ -42,7 +43,8 @@ const NAMES = [
 const MAX_HOPS = 4
 const AGENT_FILE = /(^|\/)(AGENTS|CLAUDE)\.md$/
 const RULES = '.claude/rules'
-const RULE_FILE = /(^|\/)\.claude\/rules(\/.*)?$/
+// Also a .claude that is a link, because git does not list what is in it.
+const RULE_FILE = /(^|\/)\.claude(\/rules(\/.*)?)?$/
 const PACKAGE = /(^|\/)node_modules\//
 // What a test run or a build leaves outside src/, when git does not ignore it.
 const LEFTOVER =
@@ -172,44 +174,83 @@ function load({ root, app, listed, folder }) {
   return [...loaded.values()]
 }
 
-// Where an agent reads no import: a comment, a closed fence, and a code span. A fence closes
-// at its own indent. A comment in the middle of a line, and a span, end with the paragraph.
-const COMMENT = /^[ \t>]*<!--[\s\S]*?-->|<!--(?:(?!\n[ \t>]*\n)[\s\S])*?-->/
-const FENCE =
-  /^(?<lead>[ \t>]*)(?<fence>`{3,}(?=[^`\n]*$)|~{3,}).*(?:\n(?!\k<lead>\k<fence>[`~]*[ \t]*$).*)*\n\k<lead>\k<fence>[`~]*[ \t]*$/
-const SPAN =
-  /(?<![`\\])(?<ticks>`+)(?!`)(?:(?!\n[ \t>]*\n)[\s\S])*?(?<!`)\k<ticks>(?!`)/
-const SPAN_IN_LINE = /(?<![`\\])(?<ticks>`+)(?!`).*?(?<!`)\k<ticks>(?!`)/
-// A session sees no span over two lines in a list item, and sees one in a paragraph. So an
-// import counts when either reading finds it.
-const READINGS = [SPAN, SPAN_IN_LINE].map(
-  (span) =>
-    new RegExp(
-      [COMMENT, FENCE, span].map(({ source }) => source).join('|'),
-      'gm',
-    ),
-)
+// The start of a line, before its text: the marks of a quote and of a list item.
+const LEAD = /^(?:[ \t>]|(?:[-*+]|\d+[.)])(?=[ \t]))*/
+const SPAN = /(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)/g
 
-/** `text` with each list item as a paragraph of its own, and spaces for its marker. */
-const itemsApart = (text) =>
-  text.replace(
-    /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)+/gm,
-    (marker) => `\n${marker.replace(/[^ \t>]/g, ' ')}`,
-  )
+/** `text` without its comments and its fenced blocks, as far as they surely are that. */
+function withoutBlocks(text) {
+  const lines = text.split('\n')
+  const kept = []
+  let inHtml = false
+  for (let at = 0; at < lines.length; at += 1) {
+    const [lead] = LEAD.exec(lines[at])
+    const start = lines[at].slice(lead.length)
+    const [fence] = /^`{3,}(?=[^`]*$)|^~{3,}/.exec(start) ?? []
+    if (lines[at].trim() === '') inHtml = false
+    if (!fence && !start.startsWith('<!--')) {
+      inHtml ||= /^<[a-z/!?]/i.test(start)
+      kept.push(lines[at])
+      continue
+    }
+    // Each line of it starts as the first one does, with spaces for the mark of an item.
+    const inside = lead.replace(/[^\s>]/g, ' ')
+    const close = fence
+      ? new RegExp(`^[ \\t>]*${fence}${fence[0]}*[ \\t]*$`)
+      : /-->/
+    let end = fence ? at + 1 : at
+    while (
+      end < lines.length &&
+      !close.test(lines[end]) &&
+      (end === at ||
+        lines[end].startsWith(inside) ||
+        lines[end].trimEnd() === inside.trimEnd())
+    )
+      end += 1
+    const last = lines[end] ?? ''
+    const isClosed = fence
+      ? last.startsWith(inside + fence)
+      : close.test(last) && (end === at || last.startsWith(inside))
+    // From here on nobody can say which fence opens and which one closes.
+    if (inHtml || !isClosed) return [...kept, ...lines.slice(at)]
+    kept.push(fence ? '' : last.replace(/^.*?-->/, ''))
+    at = end
+  }
+  return kept
+}
+
+/**
+ * The lines of `text` where an import can be. A code span hides one only where each backtick
+ * has its pair on the same line, and not in a list, where Claude Code reads what is in it.
+ */
+function openLines(text) {
+  const blocks = [[]]
+  for (const line of withoutBlocks(text))
+    if (line.trim() === '') blocks.push([])
+    else blocks[blocks.length - 1].push(line)
+  return blocks.flatMap((block) => {
+    const rest = block.map((line) => line.replace(SPAN, ' '))
+    const isPaired = !/`/.test(rest.join('')) && !/\\`/.test(block.join('\n'))
+    // A backtick without a pair can turn what is in a span and what is not round.
+    if (!isPaired) return block.map((line) => line.replace(/`/g, ' '))
+    const isParagraph = block.every((line) =>
+      /^(?:>[ \t]?)*(?![-*+][ \t]|\d+[.)][ \t])[^\s>]/.test(line),
+    )
+    return isParagraph ? rest : block
+  })
+}
 
 // At the start of a word, with a backslash before each space of the path.
-const IMPORT = /(?<![^\s*_[])@((?:\\ |[^\s\\])+)/g
+const IMPORT = /(?<![^\s*_[>])@((?:\\ |[^\s\\])+)/g
 
 /** The paths that `text` names as imports. Most lead nowhere, such as `@types/node`. */
 const importsIn = (text) =>
-  READINGS.flatMap((unread) => [
-    ...itemsApart(text).replace(unread, ' ').matchAll(IMPORT),
-  ]).map(([, path]) =>
+  [...openLines(text).join('\n').matchAll(IMPORT)].map(([, path]) =>
     path
       .replace(/\\ /g, ' ')
-      // The section of a page, the address of a link, and the end of the sentence.
-      .replace(/(#|\]\().*$/, '')
-      .replace(/[*_.,;:!?)\]]+$/, ''),
+      // The section of a page, the address of a link, a tag, and the end of the sentence.
+      .replace(/(#|\]\(|<).*$/, '')
+      .replace(/(?<![*_.,;:!?)\]])[*_.,;:!?)\]]+$/, ''),
   )
 
 const withCommas = (number) => number.toLocaleString('en-US')

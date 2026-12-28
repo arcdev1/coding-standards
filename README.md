@@ -388,9 +388,10 @@ that takes settings:
   - **It counts what a session loads.** A file behind a symlink counts once. A file that an `@path`
     import brings in counts too, by
     [the rules of Claude Code](https://code.claude.com/docs/en/memory#import-additional-files): from
-    the folder of the file that holds it, for four hops, and not in backticks. Where the Markdown is in
-    doubt, such as a fence that nothing closes, the import counts. The two files in `.claude/` count with
-    the folder that holds it.
+    the folder of the file that holds it, for four hops, and not in a fenced block or in backticks. In a
+    list, Claude Code does load it from backticks when other text stands between the backtick and the
+    `@`, so it counts there. Where the Markdown is in doubt, such as a fence that nothing closes, the
+    import counts. The two files in `.claude/` count with the folder that holds it.
   - **A rule in `.claude/rules/` counts when it has no `paths`,** also from a folder below, because it
     loads at the start of every session. With `paths` it loads only for matching files, and has no
     limit. Write each pattern in quotes, as in
@@ -404,8 +405,9 @@ that takes settings:
     ```
 
     A pattern in a list that starts with `*` or `{` and has no quotes is not valid YAML. Claude Code then
-    loads the rule every time, so it counts. So does one whose `paths` are empty or only `"**"`. What a
-    rule imports counts in every case, because Claude Code loads an import at once.
+    loads the rule every time, so it counts. So does one whose `paths` are empty or only `"**"`, and one
+    whose front matter has an unusual form, such as a list in a list. What a rule imports counts in every
+    case, because Claude Code loads an import at once.
   - **It leaves out** a folder with a `SKILL.md`, `node_modules`, what git ignores, and another
     repository inside the app. In an app that is not at the root of its repository, it also leaves out
     the files above the app, unless the app's own files import them.

@@ -175,7 +175,7 @@ const namedByConfigs = (dir) =>
     .map(([, path]) => `src/${path.replace(CODE, '')}`)
 
 /** Throws when `issues` does not hold the export planted in the files of a package. */
-function assertLooked({ app, issues, ignores }) {
+function assertLooked({ app, issues }) {
   const seen = new Set(
     issues
       .filter(({ type, name }) => type === 'files' || name === PLANTED)
@@ -195,7 +195,6 @@ function assertLooked({ app, issues, ignores }) {
       .filter((path) => !isRoute.test(path))
       .map((path) => posix.join(folder, path))
       .filter((path) => !entries.some((e) => `${path}/`.startsWith(`${e}/`)))
-      .filter((path) => !ignores(path))
     const missed = files.filter((path) => !seen.has(path))
     // knip also passes over a file whose exports it cannot tell apart, such as one that is
     // imported as a namespace and handed on. So a few may be missing.
@@ -244,8 +243,8 @@ export async function run({ app, settings = {} }) {
     [false, true].map((production) => runKnip({ app, production })),
   )
   const { ignores } = gitIgnored(app)
-  assertLooked({ app, issues: all, ignores })
-  assertLooked({ app, issues: shipped, ignores })
+  assertLooked({ app, issues: all })
+  assertLooked({ app, issues: shipped })
   const inApp = isJudged(app)
   const unused = new Set(all.map((issue) => `${issue.type} ${placeOf(issue)}`))
   const findings = [

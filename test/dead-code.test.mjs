@@ -467,8 +467,8 @@ test('a comment or a glob that looks like a tag changes no import', () =>
         `/** See @internal/kit. */
 export const glob = ['src/**/*.ts', '/**/']
 import kit from '@internal/kit'
-import beta from '@beta/kit' /* the end */
 import '@alias/kit'
+import beta from '@beta/kit' /* the end */
 glob.push(kit, beta)
 @beta export class Rate {}
 `,

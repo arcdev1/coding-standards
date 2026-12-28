@@ -344,25 +344,33 @@ async function standardProfileChanges({
 }
 
 /**
- * The app's own profiles on one side, by their path in the repository. `checks` is null
- * without `parseProfile`, which a runner from before 6.4 does not give.
+ * The app's own profiles on one side, by their path in the repository. `checks` is null when
+ * nobody can say them: with a `problem` in the profile, or without `parseProfile`, which a
+ * runner from before 6.4 does not give.
  */
 function ownProfiles({ tree, config, folder, parseProfile }) {
   const entries = asList(config.local).map((entry) =>
     typeof entry === 'string' ? { path: entry } : entry,
   )
+  const checksOf = (text) => {
+    if (text === null) return { checks: [] }
+    if (!parseProfile) return { checks: null }
+    try {
+      return { checks: [...new Set(parseProfile({ text }).checks)].sort() }
+    } catch (err) {
+      return { checks: null, problem: err.message }
+    }
+  }
   const profiles = new Map()
   for (const [path, same] of byProfile(entries, (entry) =>
     posix.join(folder, entry.path),
   )) {
     const text = tree.read(path)
-    const { checks } =
-      text === null ? { checks: [] } : (parseProfile?.({ text }) ?? {})
     profiles.set(path, {
       text,
       cover: coverOf(same),
       isPart: same.some(({ scope }) => scope),
-      checks: checks ? [...new Set(checks)].sort() : null,
+      ...checksOf(text),
     })
   }
   return profiles
@@ -392,16 +400,18 @@ function ownProfileChanges(input) {
     return from
   }
   const unread = 'and this program does not judge its text'
-  for (const [path, { text, cover, isPart, checks }] of is) {
+  for (const [path, { text, cover, isPart, checks, problem }] of is) {
     const name = `local profile ${path}`
     const from = pathBefore(path)
     if (from === undefined) {
       notes.push(`${name}: added, ${unread}`)
-      const lists = checks?.length > 0 ? listed(checks) : 'no checks'
-      if (isPart || checks?.length > 0)
-        lines.push(
-          `${name}: added. It covers ${cover}${checks ? `, and lists ${lists}` : ''}`,
-        )
+      const what = problem
+        ? `, and nobody can say which checks it lists: ${problem} (${contentOf(text)})`
+        : checks
+          ? `, and lists ${checks.length > 0 ? listed(checks) : 'no checks'}`
+          : ''
+      if (isPart || problem || checks?.length > 0)
+        lines.push(`${name}: added. It covers ${cover}${what}`)
       continue
     }
     if (from !== path) notes.push(`${name}: it was ${from}, ${unread}`)
@@ -410,6 +420,11 @@ function ownProfileChanges(input) {
     const old = was.get(from)
     if (old.cover !== cover)
       lines.push(`${name}: it covered ${old.cover} and now covers ${cover}`)
+    const why = problem ?? old.problem
+    if (why && lf(old.text) !== lf(text))
+      lines.push(
+        `${name}: for ${cover}, nobody can say whether it lists other checks: ${why} (${contentOf(text ?? '')})`,
+      )
     if (!checks || !old.checks) continue
     const more = checks.filter((check) => !old.checks.includes(check))
     const less = old.checks.filter((check) => !checks.includes(check))

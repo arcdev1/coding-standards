@@ -1845,6 +1845,7 @@ async function runSync({ dest, source }) {
   }
   const textsCurrent =
     local?.sha === sha &&
+    local.profiles?.join() === profiles.map(({ name }) => name).join() &&
     Object.keys(local.referenceHashes ?? {})
       .sort()
       .join() === Object.keys(referenceHashes).sort().join() &&

@@ -1011,6 +1011,35 @@ describe("the standard's own files", () => {
         )
       })
 
+      test('a local profile that nobody can read stops nothing', async () => {
+        const slot =
+          '<!-- slot: 12 -->\n- **Ours.** [waiting] So.\n<!-- /slot -->\n'
+        const files = (text) => ({
+          ...standards({ census: CENSUS }, { local: jobs.local }),
+          [OWN]: text,
+        })
+        const twice = files(`${own('checks: ci-workflows\n')}\n${slot}`)
+        // It is on the main branch, and another change has nothing to do with it.
+        await blocks({
+          before: twice,
+          after: { 'src/b.ts': 'export const b = 3\n' },
+        })
+        // The repair has a line, which the owner can approve, and each content its own.
+        const line =
+          /^local profile docs\/own\.md: for "jobs\/", nobody can say whether it lists other checks: profile own fills slot "12" twice \(content [0-9a-f]{16}\)$/
+        const repairs = ['ci-workflows', 'migrations'].map((name) => ({
+          before: twice,
+          after: files(own(`checks: ${name}\n`)),
+        }))
+        for (const repair of repairs) await blocks(repair, line)
+        const [one, other] = await Promise.all(repairs.map(listOf))
+        assert.notDeepEqual(one.blocked, other.blocked)
+        await blocks(
+          { after: twice },
+          /^local profile docs\/own\.md: added\. It covers "jobs\/", and nobody can say which checks it lists: profile own fills slot "12" twice \(content [0-9a-f]{16}\)$/,
+        )
+      })
+
       test('its own sentences, and a move with the same checks and folder, are none', async () => {
         const front = 'checks: ci-workflows\n'
         const app = synced(jobs, { [OWN]: own(front) })

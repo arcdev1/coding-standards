@@ -554,6 +554,15 @@ test('--check compares the generated header too, and a sync repairs it', () => {
   assert.match(sync(app), /already up to date/)
 })
 
+test('a sync repairs the names of the profiles in .standards-version', () => {
+  const app = adopted()
+  const meta = readJson(app, '.standards-version')
+  write(app, { '.standards-version': { ...meta, profiles: ['rust-cli'] } })
+  assertCheck(app, /pnpm standards:sync/)
+  assert.match(sync(app), /rebuilt/)
+  assertCheck(app)
+})
+
 test('--check prints a change of the checks that a local profile lists', () => {
   const app = adopted()
   const git = (...args) => execFileSync('git', ['-C', app, ...args])

@@ -38,6 +38,8 @@ export const patternExamples = {
     file: 'src/mail/key.ts',
     fail: ['export const key = process.env.SMTP_PASSWORD'],
     pass: [
+      "import { db } from '#/db'\nexport const key = process.env.SMTP_PASSWORD",
+      'export const key = process.env.SITE_PUBLIC_KEY',
       "import '@tanstack/react-start/server-only'\nexport const key = process.env.SMTP_PASSWORD",
       'export const stage = process.env.APP_STAGE',
     ],
@@ -192,6 +194,7 @@ export const patternExamples = {
     file: 'src/order/order.ts',
     fail: ["try { a() } catch { return { ok: false, code: 'FAILED' } }"],
     pass: [
+      "try { return JSON.parse(text) } catch { return { ok: false, code: 'NO_JSON' } }",
       "try { a() } catch (e) { if (isDuplicate(e)) return { ok: false, code: 'TAKEN' }; throw e }",
     ],
   },
@@ -249,6 +252,7 @@ export const patternExamples = {
       'db.select({ a }).from(order).leftJoin(line, eq(line.orderId, order.id)).orderBy(order.id).limit(20)',
     ],
     pass: [
+      'db.select({ a }).from(line).innerJoin(order, and(eq(line.orderId, order.id), eq(order.status, s))).orderBy(line.id).limit(20)',
       'db.select({ a }).from(order).leftJoin(line, on).limit(1)',
       'db.select({ a }).from(order).orderBy(order.id).limit(20)',
       'db.select({ a }).from(line).innerJoin(order, eq(line.orderId, order.id)).orderBy(line.id).limit(20)',
@@ -318,6 +322,7 @@ export const patternExamples = {
       "Then('x', async ({ page }) => { await expect(a).toHaveCount(0) })",
     ],
     pass: [
+      "Then('x', async ({ page }) => { await expectDashboard(page); await expect(a).toBeHidden() })",
       "Then('x', async ({ page }) => { await expect(h).toBeVisible(); await expect(a).toBeHidden() })",
       "Then('x', async ({ page }) => { await expect(a).toHaveCount(2) })",
     ],

@@ -1173,6 +1173,16 @@ test('a repository in a shared home belongs to no slice', () => {
   )
 })
 
+test('a file in a folder that is no slice may import a repository', () => {
+  assertPasses(
+    appWith({
+      ...SERVED,
+      'src/integrations/sync.ts': importing('order/order-repo'),
+      'src/config/wiring.ts': importing('order/order-repo'),
+    }),
+  )
+})
+
 test('no setting for one file opens a repository', () => {
   const app = appWith(
     { ...SERVED, 'src/invoice/invoice.ts': importing('order/order-repo') },

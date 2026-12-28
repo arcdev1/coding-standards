@@ -562,6 +562,8 @@ test('what a package script runs is production, unless the script is a test', ()
           dev: 'nodemon --watch src src/lib/f.ts',
           'test:load': 'node src/load.ts',
           'unit-test': 'node src/load.ts',
+          // A file in scripts/ is production all the same.
+          'test:seed': 'node scripts/fill.ts',
           coverage: 'node --test src/load.ts && vitest run src/lib/e.test.ts',
           check:
             'prettier --check src/lib/e.ts && node scripts/seed.ts src/load.ts',
@@ -573,12 +575,14 @@ test('what a package script runs is production, unless the script is a test', ()
       'src/db/env.ts': using('c'),
       'mail.ts': using('d'),
       'src/load.ts': using('e'),
+      'scripts/fill.ts': `import { work } from '../src/lib/g.ts'\nwork\n`,
       ...work('a'),
       ...work('b'),
       ...work('c'),
       ...work('d'),
       ...work('e'),
       ...work('f'),
+      ...work('g'),
     },
     [`${TEST_ONLY} src/load.ts`, `${TEST_ONLY} src/lib/e.ts`],
   )

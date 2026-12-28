@@ -311,11 +311,15 @@ describe('index-option', () => {
     })
     await accepts(typecheck(`tsc --noEmit --${OPTION} true`))
     await accepts(typecheck(`tsc --noEmit --${OPTION}`))
-    for (const flag of [OPTION, 'nouncheckedindexedaccess', 'strictNullChecks'])
-      await refuses(
-        typecheck(`tsc --noEmit --${flag} false`),
-        'package.json#scripts.typecheck',
-      )
+    for (const command of [
+      `tsc --noEmit --${OPTION} false`,
+      'tsc --noEmit --nouncheckedindexedaccess false',
+      'tsc --noEmit --strictNullChecks false',
+      `tsc --noEmit --${OPTION} null`,
+      `npx tsc --noEmit --${OPTION} false`,
+      `yarn run tsc --${OPTION} false`,
+    ])
+      await refuses(typecheck(command), 'package.json#scripts.typecheck')
   })
 
   test('an app it cannot judge stops the check', async () => {
@@ -326,6 +330,10 @@ describe('index-option', () => {
     await stops({ 'tsconfig.json': lost }, /tsconfig\.json does not load/)
     // What the file says itself wins over what it extends.
     await accepts({ 'tsconfig.json': { ...lost, ...config(ON) } })
+    await refuses(
+      { 'tsconfig.json': { ...lost, ...config({ ...ON, strict: false }) } },
+      optionIn('tsconfig.json'),
+    )
     const empty = tempDir('indexed-access-empty')
     await assert.rejects(run({ app: empty }), /git gives no answer/)
     execFileSync('git', ['init', '-q', empty])
@@ -359,6 +367,18 @@ describe('index-assertion', () => {
     'let row; [row] = await load(); row!',
     'let row: string | undefined; beforeEach(() => { row = rows[0] }); test(() => row!)',
     'declare const id: string; const { [id]: row } = byId; row!',
+    'let row: string | undefined = undefined; row = rows[0]; row!',
+    'let row = null; [row] = await load(); row!',
+    'let row; [[row]] = await load(); row!',
+    'declare const id: string; let row; ({ [id]: row } = byId); row!',
+    'let row; ({ rows: [row] } = await load()); row!',
+    'const { 0: first } = rows; first!',
+    '(rows[0] ?? rows[1])!',
+    'const row = rows[0] || rows[1]; row!',
+    'const row = rows.length > 1 ? rows[1] : rows[0]; row!',
+    '(rows[0] as string | undefined)!',
+    'const [first] = await Promise.all([...rows.map(load)]); first!',
+    'const [latest] = Route.useLoaderData(); latest!',
     'rows[0]?.name!',
     'rows.at(0)?.trim()!',
     'const [row] = rows; row?.name.first!',
@@ -381,6 +401,9 @@ describe('index-assertion', () => {
     // The items of these are no list of rows: their type says what each one is.
     'const [file, setFile] = useState<File | null>(null); file!',
     'const [file] = React.useState<File | null>(null); file!',
+    'const [user] = useAtom(userAtom); user!',
+    'const row = rows[0] ?? "none"; row!',
+    'let account; ({ account } = await load()); account!',
     'const [account, terms] = await Promise.all([a(), b()]); account!',
     'for (const [key, value] of new Map()) value!',
     'new Map().forEach(([key, value]) => value!)',
@@ -413,6 +436,16 @@ describe('index-assertion', () => {
       ],
     )
   })
+
+  test('it reads a file that a config compiles only through an import', async () =>
+    assert.deepEqual(
+      await found({
+        'tsconfig.json': config(ON, { files: ['src/main.ts'] }),
+        'src/main.ts': "import './order/order'\n",
+        [FILE]: 'export const a = [1][0]!\n',
+      }),
+      [finding],
+    ))
 
   test('a script with no import has names of its own', async () =>
     assert.deepEqual(

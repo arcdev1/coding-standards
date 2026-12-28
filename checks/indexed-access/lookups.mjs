@@ -2,15 +2,18 @@
 // `rows.at(0)!`, `rows[0]?.id!`, and `row!` after `const [row] = rows`.
 import { join } from 'node:path'
 
+const TYPESCRIPT = /\.[cm]?tsx?$/
 // A generator writes these, and nobody edits them by hand.
 const GENERATED = /\.d\.[cm]?ts$|\.gen\.tsx?$|(^|\/)components\/ui\//
-// React's hooks that return a pair, whose type says what each item is.
-const PAIR_HOOK =
-  /^(React\.)?use(State|Reducer|Transition|ActionState|FormState|Optimistic)$/
+// A hook returns an object or a tuple, whose type says what each item is. These return rows.
+const HOOK = /(^|\.)use[A-Z]\w*$/
+const ROWS_HOOK = /(^|\.)use(LiveQuery|LoaderData)$/
 
 /** [{ file, line, text }] for the `files` of the app, paths from its folder. */
 export function assertedLookups({ ts, app, files }) {
-  const own = files.filter((file) => !GENERATED.test(file)).sort()
+  const own = files
+    .filter((file) => TYPESCRIPT.test(file) && !GENERATED.test(file))
+    .sort()
   // The names alone: no types, no packages and no library.
   const program = ts.createProgram(
     own.map((file) => join(app, file)),
@@ -26,8 +29,6 @@ export function assertedLookups({ ts, app, files }) {
   const checker = program.getTypeChecker()
   return own.flatMap((file) => {
     const source = program.getSourceFile(join(app, file))
-    // JavaScript, which has no `!`.
-    if (!source) return []
     const isLookup = lookupReader({ ts, checker, source })
     return nodesIn(ts, source)
       .filter((node) => ts.isNonNullExpression(node))
@@ -53,31 +54,50 @@ function nodesIn(ts, source) {
   return nodes
 }
 
-/** A function that says whether an expression is an item that may be missing. */
+/**
+ * A function that says whether an expression is an item that may be missing. It reads the
+ * text and no types, so it takes a list for a list only where the text shows one.
+ */
 function lookupReader({ ts, checker, source }) {
+  const { SyntaxKind } = ts
+  const FALLBACKS = [
+    SyntaxKind.QuestionQuestionToken,
+    SyntaxKind.BarBarToken,
+    SyntaxKind.AmpersandAmpersandToken,
+  ]
+  const WRAPPERS = [
+    SyntaxKind.ParenthesizedExpression,
+    SyntaxKind.AwaitExpression,
+    SyntaxKind.AsExpression,
+    SyntaxKind.SatisfiesExpression,
+  ]
   const bare = (node) =>
-    ts.isParenthesizedExpression(node) || ts.isAwaitExpression(node)
-      ? bare(node.expression)
-      : node
+    WRAPPERS.includes(node.kind) ? bare(node.expression) : node
 
-  /** True for a call that returns a tuple: a pair of React's, and `Promise.all([…])`. */
+  /** True for a call that returns a tuple, such as `useState()` or `Promise.all([a, b])`. */
   function givesTuple(node) {
     const call = bare(node)
     if (!ts.isCallExpression(call)) return false
     const name = call.expression.getText(source)
+    if (HOOK.test(name)) return !ROWS_HOOK.test(name)
+    const [list] = call.arguments
     return (
-      PAIR_HOOK.test(name) ||
-      (/^Promise\.all(Settled)?$/.test(name) &&
-        call.arguments.length === 1 &&
-        ts.isArrayLiteralExpression(call.arguments[0]))
+      /^Promise\.all(Settled)?$/.test(name) &&
+      list !== undefined &&
+      ts.isArrayLiteralExpression(list) &&
+      !list.elements.some((element) => ts.isSpreadElement(element))
     )
   }
 
   // A fixed name in brackets is a property, not a key that may be missing.
   const isKey = (node) => !ts.isStringLiteralLike(node)
+  const isKeyName = (name) =>
+    name !== undefined &&
+    (ts.isNumericLiteral(name) ||
+      (ts.isComputedPropertyName(name) && isKey(name.expression)))
 
   /** True for `row` in `const [row] = rows` and `const { [id]: row } = byId`. */
-  function isItem(binding) {
+  function isDeclaredItem(binding) {
     if (binding.initializer || binding.dotDotDotToken) return false
     const { parent: pattern, propertyName } = binding
     let holder = pattern.parent
@@ -85,35 +105,68 @@ function lookupReader({ ts, checker, source }) {
     while (ts.isBindingElement(holder)) holder = holder.parent.parent
     // A loop or a parameter does not show whether it takes a tuple apart.
     if (!ts.isVariableDeclaration(holder) || !holder.initializer) return false
-    if (ts.isObjectBindingPattern(pattern))
-      return (
-        propertyName !== undefined &&
-        ts.isComputedPropertyName(propertyName) &&
-        isKey(propertyName.expression)
-      )
+    if (ts.isObjectBindingPattern(pattern)) return isKeyName(propertyName)
     return isNested || !givesTuple(holder.initializer)
   }
 
-  /** The names that a statement such as `row = rows[0]` or `[row] = rows` gives an item. */
-  function assignedItems() {
-    const items = new Set()
-    const add = (name) => {
-      if (ts.isIdentifier(name)) items.add(checker.getSymbolAtLocation(name))
+  /** The names in `left` that `left = right` gives an item that may be missing. */
+  function itemsGiven({ left, right }) {
+    if (ts.isIdentifier(left)) return isLookup(right) ? [left] : []
+    const inPattern = (pattern, isTuple) => {
+      const parts = ts.isArrayLiteralExpression(pattern)
+        ? pattern.elements.map((to) => ({ to, isItem: !isTuple }))
+        : ts.isObjectLiteralExpression(pattern)
+          ? pattern.properties
+              .filter((property) => ts.isPropertyAssignment(property))
+              .map(({ name, initializer: to }) => ({
+                to,
+                isItem: isKeyName(name),
+              }))
+          : []
+      return parts.flatMap(({ to, isItem }) =>
+        ts.isIdentifier(to) ? (isItem ? [to] : []) : inPattern(to, false),
+      )
     }
-    for (const node of nodesIn(ts, source)) {
-      if (!ts.isBinaryExpression(node)) continue
-      if (node.operatorToken.kind !== ts.SyntaxKind.EqualsToken) continue
-      const { left, right } = node
-      if (ts.isArrayLiteralExpression(left)) {
-        if (!givesTuple(right)) left.elements.forEach(add)
-      } else if (ts.isIdentifier(left) && isLookup(right)) add(left)
-    }
-    return items
+    return inPattern(left, givesTuple(right))
+  }
+
+  /** The variables of the file that an assignment gives an item that may be missing. */
+  function readAssigned() {
+    const names = nodesIn(ts, source)
+      .filter((node) => ts.isBinaryExpression(node))
+      .filter((node) => node.operatorToken.kind === SyntaxKind.EqualsToken)
+      .flatMap(itemsGiven)
+    return new Set(names.map((name) => checker.getSymbolAtLocation(name)))
   }
   let assigned
+  // `var a = a` leads back to itself, and so may a name that is assigned.
   const reading = new Set()
 
-  /** True for `rows[0]?.id` too: it is missing when the row is. */
+  /** True for a variable that holds an item, from its declaration or from later on. */
+  function holdsItem(name) {
+    const symbol = checker.getSymbolAtLocation(name)
+    const declared = symbol?.declarations?.[0]
+    if (!declared || reading.has(declared)) return false
+    reading.add(declared)
+    try {
+      if (ts.isBindingElement(declared) && isDeclaredItem(declared)) return true
+      if (
+        ts.isVariableDeclaration(declared) &&
+        declared.initializer &&
+        isLookup(declared.initializer)
+      )
+        return true
+      if (!assigned) {
+        assigned = new Set()
+        assigned = readAssigned()
+      }
+      return assigned.has(symbol)
+    } finally {
+      reading.delete(declared)
+    }
+  }
+
+  /** True for `rows[0]?.id`, which is missing when the row is. */
   function chainsFromLookup(node) {
     if (
       !ts.isPropertyAccessExpression(node) &&
@@ -121,41 +174,24 @@ function lookupReader({ ts, checker, source }) {
       !ts.isCallExpression(node)
     )
       return false
-    return node.questionDotToken && isLookup(node.expression)
-      ? true
-      : chainsFromLookup(node.expression)
+    if (node.questionDotToken && isLookup(node.expression)) return true
+    return chainsFromLookup(node.expression)
   }
 
   function isLookup(expression) {
     const node = bare(expression)
+    if (ts.isIdentifier(node)) return holdsItem(node)
+    if (ts.isConditionalExpression(node))
+      return isLookup(node.whenTrue) || isLookup(node.whenFalse)
+    if (ts.isBinaryExpression(node))
+      return FALLBACKS.includes(node.operatorToken.kind) && isLookup(node.right)
     if (ts.isElementAccessExpression(node) && isKey(node.argumentExpression))
       return true
-    if (
+    const isAt =
       ts.isCallExpression(node) &&
       ts.isPropertyAccessExpression(node.expression) &&
       node.expression.name.text === 'at'
-    )
-      return true
-    if (!ts.isIdentifier(node)) return chainsFromLookup(node)
-    const symbol = checker.getSymbolAtLocation(node)
-    const declared = symbol?.declarations?.[0]
-    if (!declared) return false
-    if (ts.isBindingElement(declared)) return isItem(declared)
-    if (!ts.isVariableDeclaration(declared)) return false
-    if (declared.initializer) {
-      // `var a = a` leads back to itself.
-      if (reading.has(declared)) return false
-      reading.add(declared)
-      const found = isLookup(declared.initializer)
-      reading.delete(declared)
-      return found
-    }
-    // Set first, so that a name that is assigned from itself ends the search.
-    if (!assigned) {
-      assigned = new Set()
-      assigned = assignedItems()
-    }
-    return assigned.has(symbol)
+    return isAt || chainsFromLookup(node)
   }
   return isLookup
 }

@@ -48,9 +48,10 @@ Added:
     nothing compiles with, does not count.
   - `index-assertion` finds a `!` on an item that was looked up by its place or its key: `rows[0]!`,
     `rows.at(0)!`, `byKey[key]!`, `rows[0]?.id!`, and `row!` after `const [row] = rows` or `row = rows[0]`. It
-    also reads the tests. It leaves out generated files and `components/ui/`. It does not count an item of
-    `useState` or of `Promise.all([…])`, whose type says what each item is, nor one that a loop or a parameter
-    takes apart, because the text does not show whether that is a list.
+    reads every TypeScript file of the app, tests too, except generated files and `components/ui/`. It reads
+    the text and no types, so it leaves alone what the text does not show to be a list: an item of
+    `Promise.all([…])`, of `useState` or of another hook that is not known to return rows, and an item that a
+    loop or a parameter takes apart.
 - **Switching the option off again needs the owner.** `standards:check` fails on it, and `loosening` lists
   each way around that: a baseline entry that comes back, an exemption, and the check switched off.
 

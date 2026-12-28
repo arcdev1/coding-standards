@@ -36,7 +36,7 @@ export async function run({ app }) {
         `${file}#${OPTION}`,
         `${file}: ${OPTION} is not on. Set it to true in this file or in one that it extends, and handle each missing item that the compiler then shows (§2)`,
       )
-    } else if (!broken && !checksNull({ ts, options }))
+    } else if (!checksNull({ ts, options, broken }))
       option(
         `${file}#${OPTION}`,
         `${file}: ${OPTION} does nothing while strictNullChecks is off. Set "strict" to true (§2)`,
@@ -51,12 +51,7 @@ export async function run({ app }) {
       `${file}: the script "typecheck" turns ${name} off. Remove that argument (§2)`,
     )
 
-  const compiled = [...new Set(projects.flatMap((project) => project.files))]
-  for (const { file, line, text } of assertedLookups({
-    ts,
-    app,
-    files: compiled,
-  }))
+  for (const { file, line, text } of assertedLookups({ ts, app, files }))
     findings.push({
       rule: 'standards/index-assertion',
       at: file,
@@ -68,11 +63,14 @@ export async function run({ app }) {
   }
 }
 
-/** TypeScript turns strict on by itself from version 6. */
-const checksNull = ({ ts, options }) =>
+/**
+ * TypeScript turns strict on by itself from version 6. In a `broken` config, the file that
+ * is not here may turn it on.
+ */
+const checksNull = ({ ts, options, broken }) =>
   options.strictNullChecks ??
   options.strict ??
-  Number(ts.version.split('.')[0]) >= 6
+  (broken !== undefined || Number(ts.version.split('.')[0]) >= 6)
 
 /** The app's TypeScript or, in a workspace whose root has none, that of a package. */
 function loadTypeScript({ app, packages }) {

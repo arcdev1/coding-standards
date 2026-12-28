@@ -13,6 +13,8 @@ const LEFTOVER =
   /^(?!src\/|.*\/src\/)(.*\/|)(playwright-report|test-results|blob-report|storybook-static|dist|(dist|coverage)-[^/]*)\//
 const TSCONFIG = /(^|\/)tsconfig[^/]*\.json$/
 const COMPILERS = ['tsc', 'tsgo', 'vue-tsc']
+// Start the program that one of their arguments names.
+const LAUNCHERS = ['npx', 'npm', 'yarn', 'bun', 'bunx']
 // No input files, which says nothing about the options, and an option that this
 // TypeScript does not know.
 const HARMLESS = [18002, 18003, 5023, 5025]
@@ -55,8 +57,15 @@ export function packagesIn({ app, files }) {
     })
 }
 
+/** [{ args }]: what each compiler gets that the script runs. */
 const compilersIn = (scripts, name) =>
-  commands(scripts, name).filter(({ program }) => COMPILERS.includes(program))
+  commands(scripts, name).flatMap(({ program, args }) => {
+    if (COMPILERS.includes(program)) return [{ args }]
+    const at = args.findIndex((arg) => COMPILERS.includes(arg))
+    return LAUNCHERS.includes(program) && at !== -1
+      ? [{ args: args.slice(at + 1) }]
+      : []
+  })
 
 /** The configs that the package scripts give to the compiler. */
 function namedConfigs({ app, files, packages }) {
@@ -95,7 +104,8 @@ export function typecheckOverrides({ packages, options }) {
       (arg, i) =>
         /^--?\w/.test(arg) &&
         arg.replace(/^--?/, '').toLowerCase() === option.toLowerCase() &&
-        args[i + 1] === 'false',
+        // tsc takes null as well, which clears what the config says.
+        /^(false|null)$/.test(args[i + 1]),
     )
   return packages.flatMap(({ file, scripts }) =>
     compilersIn(scripts, 'typecheck').flatMap(({ args }) =>

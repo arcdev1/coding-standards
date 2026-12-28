@@ -856,6 +856,46 @@ test('a config file that names all of src/ does not end the proof', async () => 
   )
 })
 
+test('a file that a glob of Vite starts is not one that knip missed', async () => {
+  const beside = Object.fromEntries(
+    Array.from({ length: 12 }, (_, i) => [
+      `src/routes/order/-part${i}.ts`,
+      'export const part = 1\nexport const spare = 2\n',
+    ]),
+  )
+  const listed = (globs, more = '') => ({
+    ...beside,
+    'src/lib/late.ts': `import { mailer } from './mailer'
+export const names = Object.keys(import.meta.glob(${globs}${more}))
+export default [mailer, names]
+`,
+  })
+  const routes = `['/src/routes/**/*.ts', '/src/routes/**/*.tsx']`
+  // What no glob takes in, knip still judges.
+  assert.deepEqual(
+    await found({
+      ...listed(routes),
+      'src/order/old.ts': 'export const old = 1\n',
+    }),
+    [`${FILE} src/order/old.ts`],
+  )
+  // knip reads what a glob takes as text like any other file.
+  const raw = await found(listed(routes, `, { query: '?raw' }`))
+  assert.ok(raw.length > 0)
+  // One that takes in all of src/ leaves nothing to prove.
+  for (const globs of [
+    `'/src/**/*.ts'`,
+    `['/src/**/*.{ts,tsx}', '!/src/db/**']`,
+    `['../**/*.ts', '../**/*.tsx']`,
+    `'/src/{components,db,lib,order,routes,server,test}/**/*.{ts,tsx}'`,
+  ])
+    await assert.rejects(
+      found({ ...MANY, ...listed(globs) }),
+      /knip did not judge \d+ of \d+ files, such as src\//,
+      globs,
+    )
+})
+
 test('a setting that hides too much, or gives no reason, is refused', async () => {
   const entry = (files, reason = 'found by name') => ({
     entry: [{ files, reason }],

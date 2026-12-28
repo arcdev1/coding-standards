@@ -9,9 +9,10 @@
     "hooks.mjs",
     "imports.mjs",
     "knip.mjs",
+    "late-imports.mjs",
     "named.mjs"
   ],
-  "packages": ["knip@6.58.0"],
+  "packages": ["knip@6.58.0", "typescript"],
   "wiring": { "kind": "run" },
   "settings": [
     "entry: files that a framework or a tool finds by name, where knip does not know it, as [{ \"files\": [\"src/jobs\"], \"reason\": \"the scheduler starts each job by its file name\" }]. Each is a path from the app's root: a file, or a folder with all that it holds.",

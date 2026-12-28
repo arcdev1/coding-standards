@@ -2,12 +2,15 @@
   "name": "permission-census",
   "title": "Census of the permission each server edge names",
   "files": [
-    "index.mjs",
+    "browser-guard.mjs",
+    "edges.mjs",
     "endpoint-proof.mjs",
     "endpoint-sign-in.mjs",
     "files.mjs",
-    "pages.mjs",
-    "git-ignored.mjs"
+    "git-ignored.mjs",
+    "guard-test.mjs",
+    "index.mjs",
+    "pages.mjs"
   ],
   "packages": ["typescript"],
   "wiring": { "kind": "run" },
@@ -25,6 +28,8 @@
     { "id": "standards/test-endpoint", "section": "11.1" },
     { "id": "standards/test-endpoint-proof", "section": "11.1" },
     { "id": "standards/test-endpoint-sign-in", "section": "11.1" },
-    { "id": "standards/page-guard", "section": "8.1" }
+    { "id": "standards/page-guard", "section": "8.1" },
+    { "id": "standards/browser-guard", "section": "8.1" },
+    { "id": "standards/guard-test", "section": "8.1" }
   ]
 }

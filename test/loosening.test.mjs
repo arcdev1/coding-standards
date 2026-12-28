@@ -3057,6 +3057,36 @@ describe('ways round the list', () => {
       /^host-rules: setting production, added "none": "deploys nowhere", removed "prod", "live"$/,
     )
   })
+  test('each way out of the test with somebody else’s record', async () => {
+    const use = (settings) => standards({ 'other-owner': settings })
+    const change = (settings) => ({
+      before: {
+        '.standards-version': {
+          ...BASE['.standards-version'],
+          checks: { 'other-owner': {} },
+        },
+        'standards/other-owner/check.json': readFileSync(
+          join(ROOT, 'checks/other-owner/check.json'),
+          'utf8',
+        ),
+        ...use({ accounts: ['companyId'] }),
+      },
+      after: use(settings),
+    })
+    await blocks(
+      change({ off: 'one person uses it' }),
+      /^other-owner: .*Reason given: "one person uses it"/,
+    )
+    await blocks(
+      change({ accounts: [] }),
+      'other-owner: setting accounts, removed "companyId"',
+    )
+    await blocks(
+      change({ accounts: ['companyId'], dirs: ['src/a'] }),
+      'other-owner: setting dirs, added "src/a"',
+    )
+    await passes(change({ accounts: ['companyId', 'teamId'] }))
+  })
   test('a new exemption with next to no reason shows it', () =>
     blocks(
       {

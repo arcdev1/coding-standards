@@ -1,7 +1,13 @@
 {
   "name": "statement-counts",
   "title": "Each representative request has a test that counts its statements",
-  "files": ["count.d.mts", "count.mjs", "index.mjs", "git-ignored.mjs"],
+  "files": [
+    "count.d.mts",
+    "count.mjs",
+    "git-ignored.mjs",
+    "index.mjs",
+    "test-calls.mjs"
+  ],
   "packages": ["pg", "typescript"],
   "wiring": {
     "kind": "run"

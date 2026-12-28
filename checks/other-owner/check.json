@@ -1,0 +1,25 @@
+{
+  "name": "other-owner",
+  "title": "Each entry that takes an id has a test with someone else's record",
+  "files": [
+    "edges.mjs",
+    "files.mjs",
+    "git-ignored.mjs",
+    "index.mjs",
+    "input.mjs",
+    "refusal.d.mts",
+    "refusal.mjs",
+    "test-calls.mjs"
+  ],
+  "packages": ["typescript"],
+  "wiring": { "kind": "run" },
+  "settings": [
+    "accounts: what else your entries call the id of an account or a person, as [\"companyId\"]. accountId, organizationId, orgId, tenantId, workspaceId, userId, personId and ownerId count without it.",
+    "dirs: the folders that hold the app's source; [\"src\"] when left out."
+  ],
+  "tightens": { "accounts": "added" },
+  "rules": [
+    { "id": "standards/other-record", "section": "11" },
+    { "id": "standards/other-account", "section": "11" }
+  ]
+}

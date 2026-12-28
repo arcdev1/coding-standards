@@ -3,7 +3,7 @@ name: tanstack-start
 title: TanStack Start
 summary: Full-stack React on TanStack Start, with Drizzle over PostgreSQL, Better Auth, shadcn/ui, Vitest and playwright-bdd.
 references: postgres, drizzle, ci, test-harness, tanstack-testing, visual-directions
-checks: tanstack-lint, postgres-schema, import-loops, dead-code, copied-code, ci-workflows, migrations, permission-census, app-config, indexed-access, text-entries, bdd-coverage, statement-counts, host-rules, client-canary, agent-files, loosening
+checks: tanstack-lint, postgres-schema, import-loops, dead-code, copied-code, ci-workflows, migrations, permission-census, app-config, indexed-access, text-entries, bdd-coverage, statement-counts, other-owner, host-rules, client-canary, agent-files, loosening
 ---
 
 <!-- slot: stack -->
@@ -130,6 +130,8 @@ The sync copies these checks into `standards/`, beside this file: [note]
   text is empty, and every legal text is listed in `.standards.json`.
 - **`statement-counts`** ships a counter that a test calls, and refuses a listed request that no test
   counts.
+- **`other-owner`** refuses a server function or route handler that takes an id, when no test shows
+  that it refuses the record or the account of somebody else. It ships the assertion.
 - **`bdd-coverage`** refuses a page that no scenario that runs, and no step, names.
 - **`host-rules`** makes a scheduled workflow ask the Git host for its branch rules, and fails when one
   is gone.

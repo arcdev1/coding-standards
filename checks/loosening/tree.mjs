@@ -37,9 +37,11 @@ export function ask(dir, args, env) {
  * The line that git answers with, or null when its answer is no, which it gives as exit
  * status 1. A git that fails or is killed has given no answer, and that is thrown.
  */
-export function tryGit(dir, args) {
+export const tryGit = (dir, args) => orNull(() => ask(dir, args))
+
+function orNull(run) {
   try {
-    return ask(dir, args)
+    return run()
   } catch (err) {
     if (err.status === 1) return null
     throw err
@@ -56,9 +58,28 @@ export const commitOf = (dir, name) =>
  */
 export function tipOf(dir, ref) {
   const branch = tryGit(dir, ['symbolic-ref', '-q', ref])
-  return branch === null
-    ? tryGit(dir, ['rev-parse', '-q', '--verify', ref])
-    : tipOf(dir, branch)
+  if (branch !== null) return tipOf(dir, branch)
+  // It takes the exact name only. `rev-parse` would go on to look for a tag.
+  const isHere = orNull(() => git(dir, ['show-ref', '--verify', '-q', ref]))
+  return isHere === null ? null : ask(dir, ['rev-parse', '--verify', ref])
+}
+
+/** The name that people use for a branch of `origin`: `origin/main`. */
+export const shortName = (ref) => ref.replace('refs/remotes/', '')
+
+/**
+ * The commit to compare `commit` with: the one where it last met the branch `ref`. Null when
+ * they never met. They can also have last met in two commits, each with guards of its own. A
+ * comparison with one of them can miss what the merge brings in, so that is an error.
+ */
+export function baseOf({ dir, ref, commit }) {
+  const tip = tipOf(dir, ref)
+  const bases = tip && tryGit(dir, ['merge-base', '--all', tip, commit])
+  if (bases?.includes('\n'))
+    throw new Error(
+      `${commit.slice(0, 7)} and ${shortName(ref)} last met in more than one commit, so nobody can say what this change loosens. Merge ${shortName(ref)} into this branch`,
+    )
+  return bases
 }
 
 /** The files of `commit` in the repository at `dir`: { files, read }. */

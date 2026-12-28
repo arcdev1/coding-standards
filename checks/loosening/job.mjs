@@ -9,7 +9,14 @@ import { parseProfile } from '../../scripts/standards-sync.mjs'
 import { appFolders, compare } from './compare.mjs'
 import { withStandard } from './release.mjs'
 import { plain } from './text.mjs'
-import { ask, changesBetween, commitOf, git, treeOf } from './tree.mjs'
+import {
+  baseOf,
+  changesBetween,
+  commitOf,
+  git,
+  shortName,
+  treeOf,
+} from './tree.mjs'
 
 export const LABEL = 'loosening-approved'
 
@@ -89,7 +96,7 @@ export async function decide({ pull, reviews, owner, repository, listOf }) {
         const seen = new Set((await listOf(commit)).blocked)
         covered = (line) => seen.has(line)
       } catch {
-        basis += ` The list for ${commit.slice(0, 7)} cannot be made again, because this host no longer gives that commit or it cannot be read. It needs a new review.`
+        basis += ` The list for ${commit.slice(0, 7)} cannot be made again, because this host no longer gives that commit, or it cannot be compared. It needs a new review.`
       }
     }
   }
@@ -200,7 +207,11 @@ async function main() {
     const listOf = async (commit) => {
       if (commitOf(dir, commit) === null)
         git(dir, ['fetch', '-q', 'origin', commit])
-      const base = ask(dir, ['merge-base', trunk, commit])
+      const base = baseOf({ dir, ref: trunk, commit })
+      if (base === null)
+        throw new Error(
+          `${commit.slice(0, 7)} shares no commit with ${shortName(trunk)}`,
+        )
       return compare({
         before: treeOf({ dir, commit: base }),
         after: treeOf({ dir, commit }),

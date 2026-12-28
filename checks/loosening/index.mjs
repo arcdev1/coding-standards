@@ -4,7 +4,9 @@
 import { APPROVAL_FILE, compare } from './compare.mjs'
 import {
   ask,
+  baseOf,
   changesBetween,
+  shortName,
   tipOf,
   treeOf,
   tryGit,
@@ -28,12 +30,11 @@ export async function run({ app, parseProfile, print = console.log }) {
   const ref =
     tryGit(root, ['symbolic-ref', '-q', 'refs/remotes/origin/HEAD']) ??
     'refs/remotes/origin/main'
-  const trunk = ref.replace('refs/remotes/', '')
+  const trunk = shortName(ref)
   // Only a branch that is not here, or shares no commit with this one, is nothing to compare
   // with. A git that fails here stops the check.
-  const main = tipOf(root, ref)
   const head = tipOf(root, 'HEAD')
-  const base = main && head && tryGit(root, ['merge-base', main, head])
+  const base = head && baseOf({ dir: root, ref, commit: head })
   if (base === null) {
     print(
       `loosening: compared nothing, because ${trunk} or its history is not here. Fetch it (in CI: fetch-depth: 0) to see what this change loosens.`,
@@ -49,7 +50,7 @@ export async function run({ app, parseProfile, print = console.log }) {
       parseProfile,
     })
     if (blocked.length > 0) {
-      const hasJob = treeOf({ dir: root, commit: main }).files.some((file) =>
+      const hasJob = treeOf({ dir: root, commit: ref }).files.some((file) =>
         APPROVAL_FILE.test(file),
       )
       print(

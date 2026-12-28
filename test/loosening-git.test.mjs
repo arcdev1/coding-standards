@@ -8,7 +8,15 @@ import { test } from 'node:test'
 
 import { run } from '../checks/loosening/index.mjs'
 import { readRelease } from '../checks/loosening/release.mjs'
-import { brokenGit, commitAll, FAULTS, tempDir, write } from './support.mjs'
+import {
+  brokenGit,
+  commitAll,
+  FAULTS,
+  meetTwice,
+  mergeIn,
+  tempDir,
+  write,
+} from './support.mjs'
 
 const git = (dir, ...args) =>
   execFileSync('git', ['-C', dir, ...args], {
@@ -132,6 +140,36 @@ test('a tag with the name of the main branch hides nothing', async () => {
   git(app, 'tag', 'origin/main')
   assert.ok((await printed(app)).includes(MORE))
 })
+
+test('a tag never stands in for a main branch that is not here', async () => {
+  const app = appOnMain()
+  write(app, allowing(450))
+  commitAll(app)
+  git(app, 'update-ref', 'refs/tags/refs/remotes/origin/main', 'HEAD')
+  git(app, 'update-ref', '-d', 'refs/remotes/origin/main')
+  assert.match((await printed(app)).join(), /compared nothing/)
+})
+
+for (const isSideOlder of [true, false])
+  test(`a branch that met main in two commits is stopped until it has main, ${isSideOlder ? 'its own' : "main's"} the older`, async () => {
+    const app = appOnMain()
+    // Main allowed 450, and since the older commit 400. Git names the newer one.
+    write(app, allowing(450))
+    commitAll(app)
+    meetTwice(app, {
+      isSideOlder,
+      older: allowing(400),
+      change: allowing(450),
+    })
+    git(app, 'update-ref', 'refs/remotes/origin/main', 'main')
+    assert.match(git(app, 'show', `main:${BASELINE}`), /400/)
+    const named = git(app, 'merge-base', 'main', 'HEAD')
+    assert.match(git(app, 'show', `${named}:${BASELINE}`), /450/)
+    await assert.rejects(printed(app), /Merge origin\/main into this branch/)
+
+    mergeIn(app, 'main')
+    assert.ok((await printed(app)).includes(MORE))
+  })
 
 test('a history that shares no commit with main is no fault of git', async () => {
   const app = appOnMain()

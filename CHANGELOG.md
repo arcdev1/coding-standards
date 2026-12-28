@@ -15,25 +15,25 @@ code is held to the check. `standards:check` still fails between the sync and th
 
 ## 6.4.2 — 2026-12-28
 
-`loosening` no longer says nothing when it could not look. An empty list means that there is nothing to
-approve, and in three cases the check gave one where that was not true.
+`loosening` no longer says that there is nothing to approve when it compared the wrong commits or could not
+look. This closes two ways past the approval job.
 
-**What an app does:** sync, and merge it soon. The approval job runs from the default branch, so the first
-fix below holds from the merge on. No rule changes, and no code of the app has to change.
+**What an app does:** sync, and merge it soon. The approval job runs from the default branch, so it is
+closed from that merge on. No rule changes, and no code of the app has to change.
+
+**A new stop:** when a branch and the default branch last met in more than one commit, the job and
+`standards:check` stop, because no single commit shows all that the merge brings in. Merge the default
+branch into your branch, and push. An approval from before that merge may have to be given again.
 
 Fixed:
 
-- **A tag with the name of the default branch,** `origin/main`, stood in for that branch, because git looks
-  for a tag first. Somebody who may push tags could so make a change compare with itself, and the approval
-  job passed. The job and `standards:check` now ask for the branch by its full name.
-- **An edit made in the same second as the last commit, and of the same length,** such as `400` to `450`,
-  was missing from the list of `standards:check`. Git compares the content of a file only when its index is
-  no younger than the file, and the check read a copy of the index with a new time. The copy now keeps the
-  time. The approval job compares commits, so it saw the edit.
-- **A git that fails, is killed or prints nothing** counted as "no" in `standards:check`, and so did a
-  damaged main branch. The check then passed with "compared nothing", or compared with `origin/main` where
-  the default branch has another name. It now stops with an error, as the approval job already did. Only a
-  main branch that is not here, or that shares no commit with this one, still gives "compared nothing".
+- The job and `standards:check` compare with the default branch itself, and with nothing else that has its
+  name.
+- They no longer pick one of several commits to compare with.
+- `standards:check` lists an edit of the same length that was made in the same second as the last commit.
+- `standards:check` stops with an error when git fails, is killed or prints nothing, or when the main branch
+  is damaged. Before, it could pass. It still says "compared nothing" when the main branch is not here or
+  shares no commit with this one.
 
 ## 6.4.1 — 2026-12-28
 

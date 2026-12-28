@@ -92,17 +92,37 @@ const git = (dir, args) => {
   return execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', env })
 }
 
+const NAMED = ['-c', 'user.name=test', '-c', 'user.email=test@example.com']
+
 export function commitAll(dir) {
   git(dir, ['add', '-A'])
-  git(dir, [
-    '-c',
-    'user.name=test',
-    '-c',
-    'user.email=test@example.com',
-    'commit',
-    '-qm',
-    'state',
-  ])
+  git(dir, [...NAMED, 'commit', '-qm', 'state'])
+}
+
+export const mergeIn = (dir, branch) =>
+  git(dir, [...NAMED, 'merge', '-q', '--no-ff', '-m', 'merge', branch])
+
+/**
+ * The branches `main` and `change` with two commits where they last met, as merged pull
+ * requests leave them: a pull request `side`, and a commit of main's own. The older of the two
+ * has the files `older`, and git names the newer one. `change` has both commits, and then the
+ * files `change`. It starts from the last commit of main.
+ */
+export function meetTwice(dir, { isSideOlder, older, change }) {
+  git(dir, ['branch', '-f', 'side', 'main'])
+  const branches = isSideOlder ? ['side', 'main'] : ['main', 'side']
+  for (const [i, branch] of branches.entries()) {
+    git(dir, ['checkout', '-q', branch])
+    write(dir, { ...(i === 0 && older), [`${branch}.md`]: 'new\n' })
+    commitAll(dir)
+  }
+  git(dir, ['checkout', '-q', '-B', 'change', 'side'])
+  mergeIn(dir, 'main')
+  write(dir, change)
+  commitAll(dir)
+  git(dir, ['checkout', '-q', 'main'])
+  mergeIn(dir, 'side')
+  git(dir, ['checkout', '-q', 'change'])
 }
 
 /** A copy of this repo's published files, as a git checkout `--source` can read. */

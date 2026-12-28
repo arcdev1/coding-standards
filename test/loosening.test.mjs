@@ -28,6 +28,8 @@ import {
   FAULTS,
   HEADER_EDITS,
   makeSource,
+  meetTwice,
+  mergeIn,
   profileChecks,
   ROOT,
   runner,
@@ -2822,8 +2824,11 @@ describe('the job from end to end', () => {
     reviews = [],
     path,
     tag,
+    arrange,
   }) => {
     const origin = repository({ before, after })
+    // It may give the commit that the reviews are for.
+    const seen = arrange?.(origin)
     const head = git(origin, 'rev-parse', 'change')
     git(origin, 'update-ref', 'refs/pull/5/head', head)
     git(origin, 'checkout', '-q', 'main')
@@ -2857,7 +2862,9 @@ describe('the job from end to end', () => {
       asked.push(`${request.method} ${url.pathname}`)
       const page = Number(url.searchParams.get('page') ?? 1)
       const answer = url.pathname.endsWith('/reviews')
-        ? reviews.map((r) => ({ ...r, commit_id: head })).slice(page - 1, page)
+        ? reviews
+            .map((r) => ({ ...r, commit_id: seen ?? head }))
+            .slice(page - 1, page)
         : pull
       response.setHeader('content-type', 'application/json')
       response.end(JSON.stringify(answer))
@@ -2949,6 +2956,43 @@ describe('the job from end to end', () => {
         assert.match(out, /could not judge this: .*git/, word)
       }
     })
+  for (const isSideOlder of [true, false]) {
+    // The default branch switched loops off, and then on again in the older commit.
+    const again = {
+      before: after,
+      after,
+      arrange: (dir) =>
+        meetTwice(dir, {
+          isSideOlder,
+          older: standards({ census: CENSUS }),
+          change: after,
+        }),
+    }
+    const which = isSideOlder ? 'its own' : "that branch's"
+    test(`a change that met the default branch in two commits is red, ${which} the older`, async () => {
+      const { code, out } = await host(again)
+      assert.equal(code, 1, out)
+      assert.match(
+        out,
+        /could not judge this: .*Merge origin\/main into this branch/,
+      )
+    })
+    test(`with the default branch in it, it is judged, and an approval from before does not count, ${which} the older`, async () => {
+      const { code, out } = await host({
+        ...again,
+        reviews: [approve(100, 11)],
+        arrange: (dir) => {
+          again.arrange(dir)
+          const approved = git(dir, 'rev-parse', 'change')
+          mergeIn(dir, 'main')
+          return approved
+        },
+      })
+      assert.equal(code, 1, out)
+      assert.match(out, /1 \[[0-9a-f]{12}\] loops: off\./)
+      assert.match(out, /cannot be made again[\s\S]*needs a new review/)
+    })
+  }
   test('a tag with the name of the default branch hides nothing', async () => {
     const { code, out } = await host({ after, tag: 'origin/main' })
     assert.equal(code, 1, out)

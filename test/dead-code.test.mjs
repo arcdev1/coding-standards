@@ -383,6 +383,51 @@ export default { a, b, c: () => import('./src/lib/c.ts') }
     [],
   ))
 
+test('a file that a config names by its path, or a script loads through Vite, is used', () => {
+  const file = (name) => ({
+    [`src/tool/${name}.ts`]: 'export const work = 1\n',
+  })
+  return finds(
+    {
+      ...['a', 'b', 'c', 'd', 'e', 'f'].reduce(
+        (all, name) => ({ ...all, ...file(name) }),
+        {},
+      ),
+      ...['late', 'old', 'lint', 'beside', 'fake', 'text', 'seen'].reduce(
+        (all, name) => ({ ...all, ...file(name) }),
+        {},
+      ),
+      'src/tool/deep/index.ts': 'export const work = 1\n',
+      'acme.config.js': `export default {
+  // './src/tool/old.ts'
+  names: ['./src/tool/a.ts', "src/tool/b", '#/tool/c.ts', '/src/tool/deep'],
+  folder: './src/tool',
+}
+`,
+      'eslint.config.js': `export default [{ files: ['src/tool/lint.ts'] }]\n`,
+      'vitest.config.ts': `export default { test: { alias: { x: './src/tool/fake.ts' }, setupFiles: ['./src/test/setup.ts'] } }\n`,
+      'package.json': {
+        ...PACKAGE,
+        scripts: { ...PACKAGE.scripts, render: 'node scripts/render.mjs' },
+      },
+      'scripts/render.mjs': `await vite.ssrLoadModule('/src/tool/d.ts')
+await vite.ssrLoadModule("./src/tool/e")
+await vite.ssrLoadModule(\`#/tool/f.ts\`, { fixStacktrace: true })
+// vite.ssrLoadModule('/src/tool/late.ts')
+console.log('src/tool/text.ts')
+`,
+      'scripts/render.test.mjs': `await vite.ssrLoadModule('/src/tool/seen.ts')\n`,
+    },
+    [
+      ...['beside', 'late', 'lint', 'old', 'text'].map(
+        (name) => `${FILE} src/tool/${name}.ts`,
+      ),
+      `${TEST_ONLY} src/tool/fake.ts`,
+      `${TEST_ONLY} src/tool/seen.ts`,
+    ],
+  )
+})
+
 test('no tag and no knip setting of the app hides anything', async () => {
   const tags = ['public', 'internal', 'beta', 'alias']
   await finds(

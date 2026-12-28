@@ -226,6 +226,74 @@ describe('a hook for tests', () => {
       ),
     ))
 
+  const user = (from, what = '{ drain }') =>
+    `import ${what} from '${from}'\n1\n`
+
+  test('one that production imports lets nothing through, so it gives none', () =>
+    Promise.all(
+      [
+        ['src/late/run.ts', user('#/queue')],
+        ['src/late/run.ts', user('../queue.ts')],
+        [
+          'src/run.tsx',
+          user('./queue', 'Kind, {\n  hold as h,\n  drain as d,\n}'),
+        ],
+        ['scripts/run.mjs', user('../src/queue.ts')],
+        ['src/routes/api/test/run.ts', user('#/queue')],
+      ].map(([file, text]) =>
+        passes(
+          change('', hook('Why.'), {
+            after: { 'src/queue.ts': hook('Why.'), [file]: text },
+          }),
+        ),
+      ),
+    ))
+
+  test('what only looks like a use in production changes nothing', () =>
+    Promise.all(
+      [
+        ['src/run.test.ts', user('./queue')],
+        ['src/test/run.ts', user('#/queue')],
+        ['e2e/run.ts', user('../src/queue')],
+        ['src/run.ts', user('./other')],
+        ['src/run.ts', user('./queue', '{ hold }')],
+        ['src/run.ts', user('./queue', 'type { drain }')],
+        ['src/run.ts', user('./queue', '{ type drain }')],
+        ['src/run.ts', `// ${user('./queue')}`],
+        ['src/run.ts', `/*\n${user('./queue')}*/\n`],
+        ['src/run.ts', `const text = \`\n${user('./queue')}\`\n`],
+      ].map(([file, text]) =>
+        blocks(
+          {
+            before: adopted,
+            after: { 'src/queue.ts': hook('Why.'), [file]: text },
+          },
+          line('Why.'),
+        ),
+      ),
+    ))
+
+  test('one that production no longer imports gives a line', () => {
+    const before = {
+      ...adopted,
+      'src/queue.ts': hook('Why.'),
+      'src/run.ts': user('./queue'),
+    }
+    return Promise.all([
+      blocks({ before, after: { 'src/run.ts': '1\n' } }, line('Why.')),
+      blocks({ before, remove: ['src/run.ts'] }, line('Why.')),
+      blocks(
+        { before, move: [['src/run.ts', 'src/test/run.ts']] },
+        line('Why.'),
+      ),
+      passes({ before, move: [['src/run.ts', 'src/walk.ts']] }),
+      passes({
+        before: { ...before, 'src/walk.ts': user('./queue') },
+        remove: ['src/run.ts'],
+      }),
+    ])
+  })
+
   test('without the check, a tag gives none', () =>
     passes({ after: { 'src/queue.ts': hook('Why.') } }))
 
@@ -246,6 +314,139 @@ describe('a hook for tests', () => {
       after: adopted,
     })
     assert.ok(blocked.includes(line('Why.')), blocked.join('\n'))
+  })
+})
+
+describe('what the check for unused code lets through', () => {
+  const [FILE, DEPENDENCY] = [
+    'standards/unused-file',
+    'standards/unused-dependency',
+  ]
+  const adopted = {
+    '.standards-version': {
+      ...BASE['.standards-version'],
+      checks: { census: {}, loops: {}, dead: {} },
+    },
+    'standards/dead/check.json': {
+      ...manifest('dead', []),
+      rules: [
+        { id: FILE, section: '2' },
+        { id: DEPENDENCY, section: '2' },
+        { id: 'standards/test-only-export', section: '11', takesHooks: true },
+      ],
+    },
+  }
+  const packageWith = (more) => ({
+    'package.json': { ...BASE['package.json'], ...more },
+  })
+  const byName = (file) =>
+    `${FILE}: ${file} is new, and the check counts it as used for its name`
+
+  test('a new file that counts as used for its name gives a line', () =>
+    blocks(
+      {
+        before: adopted,
+        after: {
+          'acme.config.js': 'export default 1\n',
+          'src/index.ts': '1\n',
+          'src/cli.mts': '1\n',
+          'src/main.tsx': '1\n',
+          'main.js': '1\n',
+          // The check judges these.
+          'src/acme.config.js': '1\n',
+          'src/order/index.ts': '1\n',
+          'acme.config.json': '{}\n',
+        },
+      },
+      ...['acme.config.js', 'src/index.ts', 'src/cli.mts', 'src/main.tsx'].map(
+        byName,
+      ),
+      byName('main.js'),
+    ))
+
+  test('one that was there, or that had such a name, gives none', () =>
+    passes({
+      before: { ...adopted, 'acme.config.js': '1\n', 'src/main.ts': '1\n' },
+      move: [['src/main.ts', 'src/main.tsx']],
+      after: { 'acme.config.js': '2\n' },
+    }))
+
+  test('a changed main, module or bin gives a line, and one that goes gives none', () =>
+    Promise.all([
+      blocks(
+        {
+          before: {
+            ...adopted,
+            ...packageWith({ main: 'src/a.ts', bin: { a: 'src/a.ts' } }),
+          },
+          after: packageWith({
+            main: 'src/b.ts',
+            module: 'src/c.ts',
+            bin: { a: 'src/a.ts', b: 'src/d.ts' },
+          }),
+        },
+        ...[
+          ['main', 'src/b.ts'],
+          ['module', 'src/c.ts'],
+          ['bin', 'src/d.ts'],
+        ].map(
+          ([key, file]) =>
+            `${FILE}: "${key}" in package.json now names ${file}, and the check counts it as used`,
+        ),
+      ),
+      blocks(
+        { before: adopted, after: packageWith({ bin: 'src/a.ts' }) },
+        `${FILE}: "bin" in package.json now names src/a.ts, and the check counts it as used`,
+      ),
+      passes({
+        before: { ...adopted, ...packageWith({ main: 'src/a.ts' }) },
+        after: packageWith({}),
+      }),
+    ]))
+
+  test('a new package in a list that the check does not judge gives a line', () =>
+    blocks(
+      {
+        before: {
+          ...adopted,
+          ...packageWith({ peerDependencies: { old: '1' } }),
+        },
+        after: packageWith({
+          dependencies: { judged: '1' },
+          optionalDependencies: { fast: '1' },
+          peerDependencies: { old: '2', kit: '1' },
+        }),
+      },
+      `${DEPENDENCY}: package.json lists fast under optionalDependencies, and the check does not ask whether anything uses it`,
+      `${DEPENDENCY}: package.json lists kit under peerDependencies, and the check does not ask whether anything uses it`,
+    ))
+
+  test('in a workspace, each package that the settings name is read', () => {
+    const packages = standards({
+      ...BASE['.standards.json'].checks,
+      'import-loops': { packages: ['apps/web'] },
+    })
+    return blocks(
+      {
+        before: { ...adopted, ...packages, 'apps/web/package.json': {} },
+        after: {
+          'apps/web/src/main.ts': '1\n',
+          'apps/web/package.json': { main: 'src/a.ts' },
+        },
+      },
+      byName('apps/web/src/main.ts'),
+      `${FILE}: "main" in apps/web/package.json now names src/a.ts, and the check counts it as used`,
+    )
+  })
+
+  test('without the check, and where a change takes it in, what is there gives none', async () => {
+    const files = {
+      'acme.config.js': '1\n',
+      ...packageWith({ main: 'src/a.ts' }),
+    }
+    await passes({ after: files })
+    const { blocked } = await listOf({ before: files, after: adopted })
+    assert.ok(!blocked.some((line) => line.includes(FILE)), blocked.join('\n'))
   })
 })
 

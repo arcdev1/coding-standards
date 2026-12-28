@@ -28,6 +28,7 @@ import {
   areRoutesNamed,
   entriesOf,
   isJudged,
+  namedByPath,
   packagesOf,
   PLANTED,
 } from './knip.mjs'
@@ -185,7 +186,10 @@ function assertLooked({ app, issues }) {
   for (const folder of packagesOf(app)) {
     const src = join(app, folder, 'src')
     if (!existsSync(src)) continue
-    const named = namedByConfigs(join(app, folder))
+    const named = [
+      ...namedByConfigs(join(app, folder)),
+      ...namedByPath({ app, folder }),
+    ]
     const isRoute = areRoutesNamed({ app, folder }) ? ROUTE : /^$/
     const files = readdirSync(src, { recursive: true })
       .map((path) => posix.join('src', path.replaceAll('\\', '/')))
@@ -207,7 +211,7 @@ function assertLooked({ app, issues }) {
 
 // ---- the check ----
 
-/** Whether an export says why the tests need it. `loosening` lists each one for the owner. */
+/** Whether an export says why the tests need it. `loosening` lists each one that needs this. */
 const isHook = ({ app, type, file, name }) =>
   type === 'exports' &&
   hooksIn(readFileSync(join(app, file), 'utf8')).some(

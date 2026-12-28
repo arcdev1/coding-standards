@@ -498,7 +498,8 @@ unused code that has to stay, gets an `exempt` entry in the baseline, and the ow
 ### The approval job
 
 Only the owner approves a loosened guard (core §12). The check `loosening` lists what a change loosens:
-a higher count, a new exemption, a changed setting, a new hook for tests, a gate command that is gone or narrower, a vendored
+a higher count, a new exemption, a changed setting, a new hook for tests, a new file that counts as used for its
+name, a gate command that is gone or narrower, a vendored
 file that differs from its release, a test setting that allows more, a change of which tests run, or a
 new config that a tool may load in place of the old one. For CI it compares the workflow folder that each
 host reads. `standards:check` prints the list and fails nothing for it. The job `standards-approval` fails until the owner has approved each line.

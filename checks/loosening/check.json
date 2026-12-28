@@ -6,6 +6,7 @@
     "ci.mjs",
     "code.mjs",
     "compare.mjs",
+    "entry-changes.mjs",
     "gate-commands.mjs",
     "hook-changes.mjs",
     "hooks.mjs",

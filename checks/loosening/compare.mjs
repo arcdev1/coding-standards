@@ -15,6 +15,7 @@ import {
   sameCommand,
   toolText,
 } from './gate-commands.mjs'
+import { entryChanges } from './entry-changes.mjs'
 import { hookChanges } from './hook-changes.mjs'
 import { contentOf, plain } from './text.mjs'
 import { toolConfigChanges } from './tool-configs.mjs'
@@ -827,6 +828,7 @@ export async function compare({
       await ownFileChanges(app),
       scriptChanges(app),
       hookChanges(app),
+      entryChanges(app),
     ]
     // A repository with several apps says which one each line is about.
     const name = folders.length > 1 ? `${folder || './'} ` : ''

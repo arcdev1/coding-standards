@@ -157,10 +157,10 @@ export function areRoutesNamed({ app, folder }) {
 const ROUTES = [`src/routes/**/*.${CODE}!`, ...notEntry(['src/routes/**/-*'])]
 
 /** The folders beside src/ whose code uses the app's, such as scripts/ and server/. */
-const usersBeside = (dir) =>
+const foldersBeside = (dir) =>
   readdirSync(dir, { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && !NO_USER.test(entry.name))
-    .map(({ name }) => `${name}/**/*.${CODE}!`)
+    .map(({ name }) => name)
 
 /**
  * What git ignores in a package, such as the output of a build: it is on this machine only,
@@ -183,28 +183,55 @@ function onlyHere({ app, folder }) {
   return within('')
 }
 
+const CONFIG = /\.config\.[cm]?[jt]sx?$/
+const PATH = String.raw`(['"\x60])(#\/|\.\/|\/?(?=src\/))([^'"\x60*$\n]+)\1`
+const IMPORTED = new RegExp(String.raw`\b(?:from|import)\s*\(?\s*${PATH}`, 'g')
+const QUOTED = new RegExp(PATH, 'g')
+const LOADED_BY_VITE = new RegExp(
+  String.raw`\bssrLoadModule\s*\(\s*${PATH}`,
+  'g',
+)
+
 /**
- * The files of the app that its tools' config files import. In production mode knip counts
- * no config file as a user, so what only vite.config.ts uses would seem to be for tests.
+ * The files that a config file of the package in `folder` names by a quoted path, or that a
+ * script loads through Vite, as paths without their extension. knip knows some of the first
+ * and none of the second. In production mode it counts no config file as a user at all.
  */
-function usedByConfigs(dir) {
-  const files = readdirSync(dir).filter(
-    (name) =>
-      /\.config\.[cm]?[jt]s$/.test(name) &&
-      !/^(vitest|playwright)\b/.test(name),
+export function namedByPath({ app, folder, production }) {
+  const dir = join(app, folder)
+  const { ignores } = gitIgnored(app)
+  const top = readdirSync(dir).filter((name) => SCRIPT.test(name))
+  const beside = foldersBeside(dir).flatMap((name) =>
+    readdirSync(join(dir, name), { recursive: true })
+      .map((path) => posix.join(name, path.replaceAll('\\', '/')))
+      .filter((path) => SCRIPT.test(path) && !/\bnode_modules\//.test(path)),
   )
-  const imports = files.flatMap((file) => [
-    ...readFileSync(join(dir, file), 'utf8').matchAll(
-      /\b(?:from|import)\s*\(?\s*['"](\.|#)\/([^'"]+)['"]/g,
-    ),
-  ])
-  return imports.flatMap(([, from, path]) => {
-    const file = from === '#' ? `src/${path}` : path
-    return [
-      `${file.replace(/\.[cm]?[jt]sx?$/, '')}.${CODE}!`,
-      `${file}/index.${CODE}!`,
-    ]
-  })
+  // A test, and the config of a test runner, use a file for tests only.
+  const isLeftOut = (path) =>
+    (production &&
+      /^(vitest|playwright)\b.*\.config\.|\.(test|spec)\.\w+$/.test(path)) ||
+    ignores(posix.join(folder, path)) ||
+    !statSync(join(dir, path)).isFile()
+  return [...top, ...beside]
+    .filter((path) => !isLeftOut(path))
+    .flatMap((path) => {
+      const whole = readFileSync(join(dir, path), 'utf8')
+      // A line of a comment names nothing.
+      const code = whole.replace(/^\s*(\/\/|\/?\*).*$/gm, '')
+      const isConfig = CONFIG.test(path) && !path.includes('/')
+      return [
+        ...code.matchAll(LOADED_BY_VITE),
+        // ESLint's config names the files that its rules are for.
+        ...(isConfig && !path.startsWith('eslint.')
+          ? code.matchAll(QUOTED)
+          : []),
+        // An import, also one of a type in a comment, which knip sees in its default mode.
+        ...(isConfig && production ? whole.matchAll(IMPORTED) : []),
+      ]
+    })
+    .map(([, , from, path]) =>
+      (from === '#/' ? `src/${path}` : path).replace(SCRIPT, ''),
+    )
 }
 
 /** What starts by its name in the package in `folder`. */
@@ -222,9 +249,13 @@ function startsIn({ app, folder, production }) {
     `{,src/}{index,cli,main}.${CODE}!`,
     ...(areRoutesNamed({ app, folder }) ? ROUTES : []),
     ...named,
+    ...namedByPath({ app, folder, production }).flatMap((path) => [
+      `${path}.${CODE}!`,
+      `${path}/index.${CODE}!`,
+    ]),
   ]
   return production
-    ? [...byName, ...usersBeside(dir), ...usedByConfigs(dir)]
+    ? [...byName, ...foldersBeside(dir).map((name) => `${name}/**/*.${CODE}!`)]
     : [
         ...byName,
         `{features,e2e}/**/*.${CODE}`,

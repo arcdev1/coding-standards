@@ -725,6 +725,88 @@ describe("the standard's own files", () => {
     )
   })
 
+  // On a disk that ignores case, git writes both names into one file. These trees are made
+  // without files, so that the test says the same on such a disk.
+  test('a file with one of their names in another case', async () => {
+    const [root, inFolder] = ['', 'apps/web/'].map((folder) => {
+      const files = Object.entries({ ...BASE, ...app }).map(([file, text]) => [
+        file.startsWith('.github/') ? file : folder + file,
+        text,
+      ])
+      const dir = tempDir('case')
+      git(dir, 'init', '-q', '-b', 'main')
+      write(dir, Object.fromEntries(files))
+      commitAll(dir)
+      return treeOf({ dir, commit: 'main' })
+    })
+    const blockedBy = async (before, file, release = standard) => {
+      const read = (path) =>
+        path === file ? 'Do as you like.\n' : before.read(path)
+      const { blocked } = await compare({
+        before,
+        after: { files: [...before.files, file], read },
+        changes: { renamed: new Map(), changed: new Set([file]) },
+        standard: release,
+        parseProfile,
+      })
+      return blocked
+    }
+    const isListed = async (...change) => {
+      const [, file] = change
+      const blocked = await blockedBy(...change)
+      assert.equal(blocked.length, 1, `${file}: ${blocked.join('\n')}`)
+      assert.ok(
+        blocked[0].startsWith(
+          `${file}: a name of the standard in another case. A disk that ignores case puts it in the place of the real file (content `,
+        ),
+        blocked[0],
+      )
+    }
+    for (const file of [
+      'Coding_Standards.md',
+      'CODING_STANDARDS.MD',
+      'coding_standards.postgres.md',
+      'Scripts/standards-sync.mjs',
+      'Standards/import-loops/index.mjs',
+      '.Standards.json',
+      '.Standards-Version',
+      'Standards-Baseline.json',
+      // A letter that some disks read as an s.
+      'CODING_\u017fTANDARDS.md',
+    ]) {
+      await isListed(root, file)
+      await isListed(inFolder, `apps/web/${file}`)
+      // On a developer's machine there is no release, and an older runner gives no texts.
+      await isListed(root, file, null)
+      await isListed(root, file, () => ({
+        read: () => null,
+        textsProblem: 'the runner is older',
+      }))
+    }
+    await isListed(inFolder, 'Apps/web/CODING_STANDARDS.md')
+    await isListed(inFolder, 'apps/Web/.standards.json')
+    await isListed(inFolder, 'app\u017f/web/.standards.json')
+    // Another place is another file on each disk.
+    assert.deepEqual(await blockedBy(root, 'docs/Coding_Standards.md'), [])
+    assert.deepEqual(await blockedBy(inFolder, 'Coding_Standards.md'), [])
+  })
+  test('a sync says nothing of such a file that was there before', async () => {
+    const guide = { 'Standards/guide.md': 'Our own guide.\n' }
+    const { blocked } = await listOf({
+      standard,
+      before: {
+        ...app,
+        ...guide,
+        '.standards-version': BASE['.standards-version'],
+      },
+      after: app,
+    })
+    assert.deepEqual(
+      blocked.filter((line) => line.includes('guide')),
+      [],
+    )
+  })
+
   // The sync writes the labels of the text for each app: a check that the app switched off
   // gives way to `waiting`.
   describe('the labels of one app', () => {
@@ -1168,6 +1250,25 @@ describe("the standard's own files", () => {
           'local profile docs/own.md: dropped, with its rules and checks',
           'local profile docs/rules/jobs.md: added. It covers "jobs/", and lists the checks ci-workflows and the references ci',
         )
+      })
+
+      test('an exact copy that takes the place of a local profile is none', async () => {
+        const text = own('references: ci\nchecks: ci-workflows\n')
+        const copy = 'docs/copy.md'
+        // The old file stays, so git sees no rename.
+        const { blocked, notes } = await listOf(
+          change(
+            synced(jobs, { [OWN]: text }),
+            synced(
+              { ...allOn, local: [{ path: copy, scope: 'jobs/' }] },
+              { [OWN]: text, [copy]: text },
+            ),
+          ),
+        )
+        assert.deepEqual(blocked, [])
+        assert.deepEqual(notes, [
+          'local profile docs/copy.md: it was docs/own.md, and this program does not judge its text',
+        ])
       })
 
       test('a profile of the standard that is added is one when it changes a label', async () => {

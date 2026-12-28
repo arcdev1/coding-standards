@@ -125,6 +125,10 @@ Fixed:
   - A sync writes the header again. Before, it said "already up to date".
 
   The header has no part that may differ. Each runner since 4.4.0 writes the same one.
+- **A name in another case.** On a disk that ignores case, git writes `Coding_Standards.md` into the same
+  file as `CODING_STANDARDS.md`. Nothing said that such a file came. `loosening` now lists it when a
+  change adds or edits it, and does the same for the references, the runner, the files below
+  `standards/`, `.standards.json`, `.standards-version` and `standards-baseline.json`.
 
 Changed:
 

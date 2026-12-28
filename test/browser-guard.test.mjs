@@ -60,6 +60,9 @@ test('a guard that asks the server passes', () => {
     guard(
       `async () => { if (typeof window !== 'undefined') localStorage.setItem('at', '1'); const session = await getSessionFn(); ${REFUSE} }`,
     ),
+    // Names with no value to follow, called and as the owner of a call.
+    guard(ON_SERVER.replace('{', '{ load(); cache.get();')) +
+      'let load\nlet cache = undefined\n',
     // It refuses nobody, so it is no guard.
     guard(`() => { localStorage.setItem('seen', '1') }`),
   ])

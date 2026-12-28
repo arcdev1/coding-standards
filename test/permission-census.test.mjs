@@ -20,6 +20,7 @@ const HIDDEN = 'standards/hidden-edge'
 const TEST_ENDPOINT = 'standards/test-endpoint'
 const PAGE = 'standards/page-guard'
 const BROWSER = 'standards/browser-guard'
+const GUARD_TEST = 'standards/guard-test'
 
 const middleware = `import { createMiddleware } from '@tanstack/react-start'
 export const authMiddleware = createMiddleware({ type: 'function' }).server(({ next }) => next())
@@ -33,6 +34,20 @@ import { authMiddleware, requirePermission } from '#/auth/middleware'
 import { testOnlyEnabled, ONLY_IN_TESTS } from '#/test-only/switch'
 `
 
+const GUARD_TESTS = [
+  ['requirePermission', 'FORBIDDEN'],
+  ['requireRole', 'FORBIDDEN'],
+  ['authMiddleware', 401],
+  ['testOnlyEnabled', 404],
+  ['ONLY_IN_TESTS', 404],
+  ['testOnlyMiddleware', 404],
+]
+  .map(
+    ([name, refusal]) =>
+      `it('${name} refuses', () => expect(${name}()).toBe('${refusal}'))\n`,
+  )
+  .join('')
+
 function makeApp(files) {
   const app = tempDir('census')
   write(app, {
@@ -41,6 +56,8 @@ function makeApp(files) {
       compilerOptions: { paths: { '#/*': ['./src/*'], '$lib/*': ['./src/*'] } },
     },
     'src/auth/middleware.ts': middleware,
+    // Without it, each app would also have a finding of `guard-test`.
+    'tests/guards.test.ts': GUARD_TESTS,
   })
   write(app, files)
   mkdirSync(join(app, 'node_modules'))
@@ -471,7 +488,7 @@ test('every rule the check reports is in its manifest', () => {
   )
   assert.deepEqual(
     rules.map(({ id }) => id),
-    [OPEN, SIGNED_IN, SOURCE, HIDDEN, TEST_ENDPOINT, PAGE, BROWSER],
+    [OPEN, SIGNED_IN, SOURCE, HIDDEN, TEST_ENDPOINT, PAGE, BROWSER, GUARD_TEST],
   )
 })
 

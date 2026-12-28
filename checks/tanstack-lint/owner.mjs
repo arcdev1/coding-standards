@@ -57,6 +57,18 @@ const nameOfCallee = (call) => {
   return callee.name ?? callee.property?.name ?? ''
 }
 
+/** The calls that a function is given to, where it is written or by its name. */
+function callsThatGet(fn, context) {
+  const id = fn.id ?? (fn.parent.init === fn ? fn.parent.id : undefined)
+  const uses =
+    id?.type === 'Identifier'
+      ? (variableOf(id, context)?.references ?? []).map((r) => r.identifier)
+      : []
+  return [fn, ...uses]
+    .filter((node) => node.parent.arguments?.includes(node))
+    .map((node) => node.parent)
+}
+
 const propertyOf = (object, name) =>
   object.properties.find((p) => p.key?.name === name)
 
@@ -85,6 +97,10 @@ function keysTo(name, pattern) {
   return keys
 }
 
+// A function with such a name gives its first argument back in another form.
+const CONVERTS =
+  /^(clean|coerce|format|normali[sz]e|parse|safeParse|sanitize|String|tidy|trim)(?![a-z])/
+
 /**
  * The parameter that a value is read from, through `const` and destructuring, and the
  * keys that lead to it: { fn, param, isNamed, keys }. `opts.context.scope` and
@@ -99,6 +115,9 @@ function originOf(expression, context) {
       ? { ...origin, keys: [...origin.keys, node.property.name] }
       : undefined
   }
+  // `normalize(input)` is the request still, and `await findAccount(input)` is not.
+  if (node?.type === 'CallExpression' && CONVERTS.test(nameOfCallee(node)))
+    return originOf(node.arguments[0], context)
   if (node?.type !== 'Identifier') return undefined
   const [definition] = variableOf(node, context)?.defs ?? []
   if (definition?.type === 'Parameter') {
@@ -135,8 +154,9 @@ function isRequest(node, context) {
   if (keys?.[0] === 'input') return true
   return (
     keys?.[0] === 'data' &&
-    fn.parent.type === 'CallExpression' &&
-    /^(handler|server)$/.test(nameOfCallee(fn.parent))
+    callsThatGet(fn, context).some((call) =>
+      /^(handler|server)$/.test(nameOfCallee(call)),
+    )
   )
 }
 
@@ -226,30 +246,48 @@ const tellsWhoActs = remembered((node, context) =>
   }),
 )
 
+/** True for a value that only says whether somebody signed in. */
+function isSignIn(value, context) {
+  const node = bare(value)
+  if (node.type === 'CallExpression')
+    return (
+      /(User|Session|Auth|Authenticated|SignedIn|LoggedIn)$/.test(
+        nameOfCallee(node),
+      ) &&
+      // `requireUser({ role: 'admin' })` asks for more.
+      !node.arguments.some((a) =>
+        holds(a, context, (n) => n.type === 'Literal'),
+      )
+    )
+  return (
+    /^(Identifier|MemberExpression)$/.test(node.type) &&
+    /(^|\.)((user|session|org|organization)(\.\w*[iI]d)?|userId)$/.test(
+      context.sourceCode.getText(node).replaceAll('?', ''),
+    )
+  )
+}
+
 /** True for a condition that asks more of who is acting than whether they signed in. */
 function asksWhoActs(condition, context) {
   const node = bare(condition)
+  const asks = (part) => asksWhoActs(part, context)
   if (node.type === 'LogicalExpression')
-    return asksWhoActs(node.left, context) || asksWhoActs(node.right, context)
-  const value = context.sourceCode
-    .getText(node.argument ?? node.left ?? node)
-    .replaceAll('?', '')
-  const isSignIn =
-    /(^|\.)((user|session|org|organization)(\.\w*[iI]d)?|userId)$/.test(
-      value,
-    ) &&
-    (node.type !== 'BinaryExpression' ||
-      node.right.value === null ||
-      node.right.name === 'undefined')
-  return !isSignIn && tellsWhoActs(node, context)
+    return asks(node.left) || asks(node.right)
+  if (/^(Unary|Await)Expression$/.test(node.type)) return asks(node.argument)
+  if (
+    node.type === 'BinaryExpression' &&
+    (node.right.value === null || node.right.name === 'undefined')
+  )
+    return asks(node.left)
+  return !isSignIn(node, context) && tellsWhoActs(node, context)
 }
 
 // A function with such a name refuses, or answers whether to.
 const ASKS =
-  /^(admit|allow|assert|authori[sz]e|can|check|deny|enforce|ensure|forbid|guard|has|is|may|must|only|permit|refuse|require|verify)(?![a-z])(?!\w*(Limit|Quota|Cache|Env))/
-// One with such a name takes a value and refuses nothing.
-const NO_CHECK =
-  /^(log|debug|info|warn|error|trace|track|audit|format|normalize|parse|safeParse|String|Number)(?![a-z])/
+  /^(admit|allow|assert|authori[sz]e|can|check|deny|enforce|ensure|forbid|guard|has|is|may|must|only|permit|refuse|require|verify)(?![a-z])/
+// One with such a name is about something else than a right.
+const NO_RIGHT =
+  /^(log|debug|info|warn|error|trace|track|audit|Number)(?![a-z])|Limit|Quota|Cache|Env/
 
 const leaves = (branch) =>
   [branch.type === 'BlockStatement' ? branch.body : branch]
@@ -260,21 +298,26 @@ const leaves = (branch) =>
  * True when the function decided about the id before `call` uses it, so that only a reader
  * can tell whether it decided well. It did when, before the call or around it:
  *   - a condition that tells who is acting leaves the function, or chooses the id
- *   - another function gets the id, and not only to log or convert it
+ *   - another function gets the id, and not only to log, count or convert it
  *   - a function that asks for a right gets who is acting and the whole request, or
  *     nothing of the request
  */
 function isDecided({ read, call, context }) {
   const { fn, keys } = originOf(read, context)
-  for (let node = read; node !== fn && node; node = node.parent) {
-    const { test, discriminant, operator, left } = node.parent ?? {}
-    const condition = test ?? discriminant ?? (operator === '&&' && left)
-    if (condition && condition !== node && asksWhoActs(condition, context))
-      return true
-  }
+  for (const start of [read, call])
+    for (let node = start; node !== fn && node; node = node.parent) {
+      const { test, discriminant, operator, left } = node.parent ?? {}
+      const condition = test ?? discriminant ?? (operator === '&&' && left)
+      if (condition && condition !== node && asksWhoActs(condition, context))
+        return true
+    }
   const isSameId = (node) =>
     /^(Identifier|MemberExpression)$/.test(node.type) &&
-    originOf(node, context)?.keys.join() === keys.join()
+    (originOf(node, context)?.keys.join() === keys.join() ||
+      requestReads(node, context).includes(read)) &&
+    // The whole request is an id only where it has the name of one.
+    (keys.length > 1 ||
+      [node.name, outside(node).parent.key?.name].some((n) => IS_ID.test(n)))
   const getsId = (argument) => {
     let found = false
     walk(argument, context, (node) => {
@@ -288,12 +331,14 @@ function isDecided({ read, call, context }) {
     })
     return found
   }
+  // `input` itself, and not the draft that the function made of it.
   const getsRequest = (argument) =>
     holds(
       argument,
       context,
       (node) =>
         node.type === 'Identifier' &&
+        variableOf(node, context)?.defs[0]?.type === 'Parameter' &&
         isRequest(node, context) &&
         originOf(node, context).keys.length === 1 &&
         node.parent.type !== 'MemberExpression',
@@ -303,10 +348,12 @@ function isDecided({ read, call, context }) {
     if (node.type === 'IfStatement')
       return leaves(node.consequent) && asksWhoActs(node.test, context)
     if (node.type !== 'CallExpression') return false
-    if (keys.length > 1 && !NO_CHECK.test(nameOfCallee(node)))
-      if (node.arguments.some(getsId)) return true
+    const name = nameOfCallee(node)
+    if (NO_RIGHT.test(name) || CONVERTS.test(name)) return false
+    if (node.arguments.some(getsId)) return true
     if (node.range[1] > call.range[0]) return false
-    if (!ASKS.test(nameOfCallee(node))) return false
+    if (!ASKS.test(name) || isSignIn(node, context)) return false
+    if (name === 'assert' && isSignIn(node.arguments[0], context)) return false
     // `authorize({ context, input })`, and not `assertNoDuplicate(context, draft)`.
     return (
       !holdsRequest(node, context) ||
@@ -328,12 +375,25 @@ function isRepoFunction(callee, context) {
   )
 }
 
+const IS_ID = /(^id|_id|Id|ID)$/
+// Who is acting, in the `context` of a service, which also has a locale or a page.
+const ACTOR =
+  /(user|owner|account|member|org|organi[sz]ation|tenant|customer|actor|team|workspace)(_?id)?$/i
+
+/** The keys from `outer` down to a node in it: `{ user: { id: data } }` gives id, user. */
+function keysAround(node, outer) {
+  const keys = []
+  for (let inner = node; inner && inner !== outer; inner = inner.parent)
+    if (inner.type === 'Property') keys.push(inner.key.name)
+  return keys
+}
+
 /** What a request may not decide: the owner in the `context` of a call. */
 export const requestOwners = ({ context, report }) => ({
   CallExpression(call) {
-    const argument = call.arguments.find(
-      (a) => a.type === 'ObjectExpression' && propertyOf(a, 'context'),
-    )
+    const argument = call.arguments
+      .map((a) => bare(constantOf(bare(a), context) ?? a))
+      .find((a) => a.type === 'ObjectExpression' && propertyOf(a, 'context'))
     if (!argument) return
     // A log and an error take a `context` too, and it may hold what the client sent.
     const isRepo = isRepoFunction(call.callee, context)
@@ -347,11 +407,11 @@ export const requestOwners = ({ context, report }) => ({
       if (isRepo) return !isDecided({ read, call, context })
       // `{ ...context, ...data }` lets the request replace who is acting.
       if (parent.type === 'SpreadElement') return parent.parent === given
-      // A service's context has more in it than who is acting, such as a locale.
       const { keys } = originOf(read, context)
-      const name = keys.length > 1 ? keys.at(-1) : parent.key?.name
+      const names = [keys.at(-1), ...keysAround(read, given)]
       return (
-        /(^id|_id|Id|ID)$/.test(name) && !isDecided({ read, call, context })
+        names.some((name) => ACTOR.test(name)) &&
+        !isDecided({ read, call, context })
       )
     })
     if (found) report(found)
@@ -376,23 +436,24 @@ function membersOf(type, name, context) {
       .filter((m) => m.type === 'TSPropertySignature' && m.key.name === name)
       .map((node) => {
         const own = node.typeAnnotation?.typeAnnotation
-        return {
-          node,
-          type: own,
-          isOptional: mayBeLeftOut(node, own),
-        }
+        return { node, type: own, isOptional: mayBeLeftOut(node, own) }
       })
   if (type?.type === 'TSTypeLiteral') return among(type.members)
-  if (/^TS(Union|Intersection)Type$/.test(type?.type)) return from(type.types)
+  if (type?.type === 'TSUnionType') return from(type.types)
+  if (type?.type === 'TSIntersectionType') {
+    const parts = type.types.map((part) => from([part]))
+    // `Loose & { scope: Scope }` requires the scope.
+    const strict = parts.find(
+      (part) => part.length > 0 && part.every((m) => !m.isOptional),
+    )
+    return strict ?? parts.flat()
+  }
   if (type?.type !== 'TSTypeReference') return []
-  if (/^(Readonly|Pick|Omit)$/.test(type.typeName.name))
-    return from(type.typeArguments.params.slice(0, 1))
-  if (type.typeName.name === 'Partial')
-    return from(type.typeArguments.params).map((member) => ({
-      ...member,
-      node: type,
-      isOptional: true,
-    }))
+  const [inner] = type.typeArguments?.params ?? []
+  const wrapper = type.typeName.name
+  if (/^(Readonly|Pick|Omit)$/.test(wrapper)) return from([inner])
+  if (wrapper === 'Partial')
+    return from([inner]).map((m) => ({ ...m, node: type, isOptional: true }))
   return membersOfDeclared(type.typeName, name, context)
 
   function membersOfDeclared(typeName, key) {
@@ -402,12 +463,12 @@ function membersOf(type, name, context) {
     if (declared?.type === 'TSTypeAliasDeclaration')
       return membersOf(declared.typeAnnotation, key, context)
     if (declared?.type !== 'TSInterfaceDeclaration') return []
-    return [
-      ...among(declared.body.body),
-      ...declared.extends.flatMap((base) =>
-        membersOfDeclared(base.expression, key),
-      ),
-    ]
+    const own = among(declared.body.body)
+    return own.length > 0
+      ? own
+      : declared.extends.flatMap((base) =>
+          membersOfDeclared(base.expression, key),
+        )
   }
 }
 
@@ -425,7 +486,7 @@ function openings({ param, isNamed, keys }, context) {
 }
 
 /**
- * The calls and keys that a node is given to, from the inside out: and, where. A clause
+ * The calls and keys that a node is given to, from the inside out: and, `where:`. A clause
  * in a `const`, or pushed to a list, goes on to where that name is used.
  */
 function placesOf(node, context, seen = new Set()) {
@@ -448,7 +509,7 @@ function placesOf(node, context, seen = new Set()) {
         follow(object)
     }
     if (parent.type === 'Property' && parent.value === inner)
-      places.push(parent.key.name)
+      places.push(`${parent.key.name}:`)
     if (parent.id?.type === 'Identifier' && parent.init === inner)
       if (!isFunction(inner)) follow(parent.id)
   }
@@ -457,13 +518,13 @@ function placesOf(node, context, seen = new Set()) {
 
 const isInFilter = (node, context) =>
   placesOf(node, context).some((place) =>
-    /^(where|and|or|having|innerJoin|rightJoin)$/.test(place),
+    /^(where:?|and|or|having|innerJoin|rightJoin)$/.test(place),
   )
 
 /** True in an outer join or a selected column, which leaves no rows out. */
 const addsToRows = (node, context) =>
   placesOf(node, context).some((place) =>
-    /^(select|selectDistinct|leftJoin|fullJoin|with|extras)$/.test(place),
+    /^(select|selectDistinct|leftJoin|fullJoin|with:|extras:)$/.test(place),
   )
 
 /** A value from `context` that limits rows by equality, or through a function of the app. */
@@ -557,10 +618,15 @@ function setConfigCalls(text) {
 const codeOf = (text) =>
   text.replace(/--.*$|\/\*[^]*?\*\//gm, ' ').replace(/'(?:[^']|'')*'/g, "''")
 
-const hasStatement = (text, pattern) =>
+/** What the statements of a text name after `keyword`: `SET ROLE a` gives role. */
+const namesAfter = (keyword, text) =>
   codeOf(text)
     .split(';')
-    .some((statement) => pattern.test(statement))
+    .map((statement) => statement.match(keyword)?.[1].toLowerCase())
+    .filter(Boolean)
+const SET =
+  /^\s*set\s+(?:session\s+)?(?!(?:local|transaction|constraints)\b)([\w."«»]+)/i
+const RESET = /^\s*reset\s+([\w."]+)/i
 
 /** True when a text calls `set_config` with `false`, in the text or as a parameter. */
 function setsConfigForSession({ text, values, parameters }) {
@@ -583,19 +649,19 @@ function isOwnConnection(node, context) {
   )
 }
 
-/** True inside `pool.on('connect', …)`, which runs once for each connection. */
-const isOnConnect = (node) =>
-  functionsAround(node).some(
-    ({ parent }) =>
-      parent.type === 'CallExpression' &&
-      nameOfCallee(parent) === 'on' &&
-      textOf(parent.arguments[0]) === 'connect',
-  )
+/** True in a listener for `connect`, which runs once for each connection. */
+const isOnConnect = (node, context) =>
+  functionsAround(node)
+    .flatMap((fn) => callsThatGet(fn, context))
+    .some(
+      (call) =>
+        nameOfCallee(call) === 'on' && textOf(call.arguments[0]) === 'connect',
+    )
 
 /** A setting that stays on a pooled connection after the transaction. */
 export function sessionSettings({ context, report }) {
   const found = []
-  const resetting = new Set()
+  const resets = []
   const isSender = (node) =>
     node?.type === 'CallExpression' &&
     /^(execute|query)$/.test(node.callee.property?.name)
@@ -618,22 +684,17 @@ export function sessionSettings({ context, report }) {
       context,
     )
     const scope = functionsAround(node).at(-1)
-    if (sender && hasStatement(text, /^\s*reset\s/i)) resetting.add(scope)
     const parameters = list?.elements ?? []
-    if (
-      !setsConfigForSession({ text, values, parameters }) &&
-      !(
-        sender &&
-        hasStatement(
-          text,
-          /^\s*set\s+(?!(local|transaction|constraints)\b)[a-z_"]/i,
-        )
-      )
-    )
-      return
+    const names = sender ? namesAfter(SET, text) : []
+    if (sender)
+      resets.push(...namesAfter(RESET, text).map((name) => ({ name, scope })))
+    if (setsConfigForSession({ text, values, parameters })) names.push('all')
+    if (names.length === 0) return
     if (sender && isOwnConnection(sender.callee.object, context)) return
-    const isFixed = values.length === 0
-    if (!isFixed || !isOnConnect(node)) found.push({ node, scope, isFixed })
+    const isFixed =
+      values.length === 0 && parameters.every((p) => p?.type === 'Literal')
+    if (!isFixed || !isOnConnect(node, context))
+      found.push({ node, scope, isFixed, names })
   }
   return {
     TaggedTemplateExpression(node) {
@@ -649,8 +710,14 @@ export function sessionSettings({ context, report }) {
     },
     'Program:exit'() {
       // A migration lifts a limit for itself, and resets it on the same connection.
-      for (const { node, scope, isFixed } of found)
-        if (!isFixed || !resetting.has(scope)) report(node)
+      for (const { node, scope, isFixed, names } of found) {
+        const isReset = names.every((name) =>
+          resets.some(
+            (r) => r.scope === scope && (r.name === name || r.name === 'all'),
+          ),
+        )
+        if (!isFixed || !isReset) report(node)
+      }
     },
   }
 }

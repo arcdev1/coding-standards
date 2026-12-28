@@ -24,7 +24,7 @@ that an app already has. In an app without owned data the rules find nothing.
 
 Added:
 
-- `owner-from-request` (core §8): an id from the request goes into the `context` of a call, and the
+- `owner-from-request` (core §8): an owner from the request goes into the `context` of a call, and the
   function did not check it first. The request is `input`, and `data` in a server function or middleware.
   - **It leaves alone what a reader has to judge.** Before the call or around it, the function asks who is
     acting, as in `if (!can(context.org.role, …)) throw` or `await requirePermission(context, …)`, or hands
@@ -35,9 +35,14 @@ Added:
     comes from the session.
   - **It reads one function.** Where only the middleware of the server function asks for the right, it
     reports the service: a service checks for itself, whoever calls it.
+  - **In the `context` of a service** it looks at a user, an organization and the like, by the name of the
+    key. A locale or a page passes. A repository's `context` holds only the transaction and the scope, so
+    there it looks at every value.
+  - **It does not see** an owner in an item of a list that the client sent, nor one that went through a
+    function whose name does not say that it converts, as `normalize` does.
 - `optional-scope` (core §7.2): a field of a repository's `context` limits the rows, and a caller can leave
   it out. The type says so with `scope?`, `| undefined`, `Partial<…>`, or a `context?` around it. It reads
-  types that are in the same file.
+  types that are in the same file, and no condition that is written as raw `sql`.
 - `session-setting` (core §7.5, `drizzle` §7, `postgres` §3): `set_config(…, false)`, or a `SET` without
   `LOCAL`, on a pooled connection. A fixed setting in `pool.on('connect', …)` passes, and so do a
   `new Client()` of your own and a migration that lifts a limit and resets it in the same function.

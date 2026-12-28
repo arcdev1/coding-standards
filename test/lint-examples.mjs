@@ -1549,6 +1549,57 @@ export const listFor = ({ context, input }) =>
   })
 `,
       ],
+      [
+        'src/owner/bk.ts',
+        `import { insertOrder, listOrders } from './order-repo'
+export async function list({ context, input }) {
+  const organizationId = input.organizationId ?? context.org.id
+  await assertMember(context.user.id, organizationId)
+  return listOrders({ context: { scope: { organizationId } } })
+}
+`,
+      ],
+      [
+        'src/owner/bl.ts',
+        `import { insertOrder, listOrders } from './order-repo'
+export async function list({ context, input }) {
+  let organizationId = input.organizationId
+  await assertMember(context.user.id, organizationId)
+  return listOrders({ context: { scope: { organizationId } } })
+}
+`,
+      ],
+      [
+        'src/owner/bm.ts',
+        `import { insertOrder, listOrders } from './order-repo'
+export async function listFor({ context, input }) {
+  const isAdmin = context.org.role === 'admin'
+  const scope = { kind: 'owner', ownerId: input.accountId }
+  const rows = isAdmin ? await listOrders({ context: { scope } }) : []
+  return rows
+}
+`,
+      ],
+      [
+        'src/owner/bn-fns.ts',
+        `export const listFn = createServerFn()
+  .validator(z.string())
+  .handler(async ({ data: organizationId, context }) => {
+    const [member] = await findMembership({ context, query: { organizationId } })
+    if (!member) throw new AppError('FORBIDDEN')
+    return list({ context: { ...context, org: { id: organizationId } }, input: {} })
+  })
+`,
+      ],
+      [
+        'src/owner/bo.ts',
+        `import { insertOrder, listOrders } from './order-repo'
+export async function listFor({ input }) {
+  const user = await requireUser({ role: 'admin' })
+  return listOrders({ context: { scope: { ownerId: input.accountId } }, query: { by: user.id } })
+}
+`,
+      ],
       // An administrator: the account is a criterion, and the scope says who may ask.
       [
         'src/owner/f.ts',
@@ -1652,6 +1703,12 @@ export function place({ context, input }) {
         'src/owner/ja-fns.ts',
         `export const trackFn = createServerFn({ method: 'POST' })
   .handler(({ data, context }) => track({ context: { ...context, page: { ...data } }, input: data }))
+`,
+      ],
+      [
+        'src/owner/jb-middleware.ts',
+        `export const m = createMiddleware().server(({ data, next }) =>
+  next({ context: { requestId: data.requestId, pageId: data.pageId } }))
 `,
       ],
       // Not a request: what the server gave to its own job.
@@ -1820,6 +1877,66 @@ export const list = ({ input }) => listOrders({ context: { scope: { ownerIds: [i
 `,
       ],
       [
+        'src/owner/ql.ts',
+        `import { insertOrder, listOrders } from './order-repo'
+export async function list({ input }) {
+  const user = await requireUser()
+  return listOrders({ context: { scope: { kind: 'owner', ownerId: input.ownerId } }, query: { by: user.id } })
+}
+`,
+      ],
+      [
+        'src/owner/qm.ts',
+        `import { insertOrder, listOrders } from './order-repo'
+export async function place({ context, input }) {
+  assert(context.user)
+  if (!(await getSession())) throw new AppError('UNAUTHORIZED')
+  if (!(context.user && context.session)) throw new AppError('UNAUTHORIZED')
+  await checkRateLimit(input.ownerId)
+  await spendQuota(input.ownerId)
+  return insertOrder({ context: { owner: input.ownerId }, query: { input } })
+}
+`,
+      ],
+      [
+        'src/owner/qn.ts',
+        `import { insertOrder, listOrders } from './order-repo'
+export function place({ context, input }) {
+  const draft = normalizeOrder(input)
+  const label = String(draft.ownerId)
+  return insertOrder({ context: { ...context, owner: draft.ownerId }, query: { input: draft } })
+}
+`,
+      ],
+      [
+        'src/owner/qo.ts',
+        `import { insertOrder, listOrders } from './order-repo'
+export function place({ input }) {
+  const args = { context: { owner: input.ownerId }, query: { input } }
+  return insertOrder(args)
+}
+`,
+      ],
+      [
+        'src/owner/qp.ts',
+        `import { insertOrder, listOrders } from './order-repo'
+export const place = ({ input }) =>
+  insertOrder({ context: { owner: input.ownerId }, query: { input } } satisfies InsertArgs)
+`,
+      ],
+      [
+        'src/owner/qq-fns.ts',
+        `const handlePlace = ({ data, context }) =>
+  place({ context: { ...context, user: { id: data.userId } }, input: data })
+export const placeFn = createServerFn({ method: 'POST' }).handler(handlePlace)
+`,
+      ],
+      [
+        'src/owner/qr-middleware.ts',
+        `export const m = createMiddleware().server(({ data, next }) => next({ context: { organizationId: data.organization } }))
+`,
+      ],
+      [
         'src/owner/r-fns.ts',
         `export const placeFn = createServerFn({ method: 'POST' })
   .middleware([requirePermission({ order: ['create'] })])
@@ -1901,6 +2018,18 @@ export const list = ({ context }: { context: { scope: Scope } }) =>
   const isLiked = exists(db.select().from(like).where(eq(like.userId, context.viewerId)))
   return conn(context).select({ id: post.id, isLiked }).from(post)
 }
+`,
+      ],
+      [
+        'src/scope/dd-repo.ts',
+        `type Loose = { scope?: Scope; tx?: Transaction }
+interface Strict extends Loose { scope: Scope }
+export const list = ({ context }: { context: Omit<Loose, 'scope'> & { scope: Scope } }) =>
+  conn(context).select().from(order).where(scopeClause(context.scope))
+export const count = ({ context }: { context: Loose & { scope: Scope } }) =>
+  conn(context).select().from(order).where(scopeClause(context.scope))
+export const remove = ({ context }: { context: Strict }) =>
+  conn(context).delete(order).where(scopeClause(context.scope))
 `,
       ],
       // The caller says it in words: this row has no owner.
@@ -1999,6 +2128,14 @@ export const list = ({ context }: { context: Pick<Context, 'ownerId'> }) =>
 `,
       ],
       [
+        'src/scope/ii-repo.ts',
+        `export function list({ context }: { context: { ownerId?: string } }) {
+  const mine = db.$with('mine').as(db.select().from(order).where(eq(order.ownerId, context.ownerId)))
+  return db.with(mine).select().from(mine)
+}
+`,
+      ],
+      [
         'src/scope/j-repo.ts',
         `interface Base { organizationId: string | undefined }
 interface Scoped extends Base { tx?: Transaction }
@@ -2071,6 +2208,14 @@ export const list = ({ context }: { context: Partial<ScopedContext> }) =>
 }
 `,
       ],
+      [
+        'src/db/setting-hb.ts',
+        `pool.on('connect', setUp)
+function setUp(client) {
+  return client.query("SET TIME ZONE 'UTC'")
+}
+`,
+      ],
       // Only the caller knows which one it is.
       [
         'src/setting/i.ts',
@@ -2140,6 +2285,31 @@ export const f = (client, id) => client.query({ text: TEXT, values: [id] })
   await client.query(\`SET app.tenant_id = '\${id}'\`)
   await client.query('RESET app.tenant_id')
 }
+`,
+      ],
+      [
+        'src/db/setting-ra.ts',
+        `pool.on('connect', (client) => client.query("select set_config('app.tenant_id', $1, false)", [current()]))
+`,
+      ],
+      [
+        'src/setting/qf.ts',
+        `export async function f(client) {
+  await client.query('SET ROLE tenant')
+  await client.query('SET LOCAL lock_timeout = 0')
+  await client.query('RESET lock_timeout')
+}
+`,
+      ],
+      [
+        'src/setting/qh.ts',
+        `export const start = (client) => client.query('SET ROLE tenant')
+export const stop = (client) => client.query('RESET ROLE')
+`,
+      ],
+      [
+        'src/setting/qg.ts',
+        `export const f = (client, name, id) => client.query(\`SET \${name} = '\${id}'\`)
 `,
       ],
       // Per request, in the hook that runs once per connection.

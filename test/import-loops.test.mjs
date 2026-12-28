@@ -12,6 +12,7 @@ import {
   makeSource,
   only,
   readJson,
+  ROOT,
   runner,
   tempDir,
   write,
@@ -23,10 +24,12 @@ const COMPUTED = 'standards/computed-import'
 const HOME = 'standards/shared-home-import'
 const REPO = 'standards/repo-layer-import'
 const LOGIC = 'standards/slice-logic-import'
-// Every app runs agent-files too.
-const SIZE = 'standards/agent-file-size'
+const CLOSED = 'standards/slice-repo-import'
+// Every app runs the checks that none may switch off.
 const ADOPTED = Object.fromEntries(
-  [RULE, INDIRECT, COMPUTED, HOME, REPO, LOGIC, SIZE].map((rule) => [rule, 0]),
+  ['agent-files', 'dead-code', 'import-loops']
+    .flatMap((name) => readJson(ROOT, `checks/${name}/check.json`).rules)
+    .map(({ id }) => [id, 0]),
 )
 const source = makeSource()
 
@@ -1043,6 +1046,126 @@ test('the interface files of a slice, and its data access, are no logic file', (
       'src/order/order-queries.ts': `import { card } from '#/components/card'\nexport const q = card\n`,
     }),
   )
+})
+
+// ---- the repository of another slice ----
+
+const X = 'export const x = 1\nexport type X = 1\n'
+const SERVED = { 'src/order/order.ts': X, 'src/order/order-repo.ts': X }
+const importing = (file) =>
+  `import { x } from '#/${file}'\nexport const y = x\n`
+
+test('an import of the repository of another slice fails, whichever file has it', () => {
+  const callers = [
+    'invoice.ts',
+    'invoice-repo.ts',
+    'invoice-fns.ts',
+    'card.tsx',
+  ]
+  const app = appWith({
+    ...SERVED,
+    ...Object.fromEntries(
+      callers.map((file) => [
+        `src/invoice/${file}`,
+        importing('order/order-repo'),
+      ]),
+    ),
+  })
+  assertFails(
+    app,
+    ...callers.map(
+      (file) =>
+        `${CLOSED} (§4): src/invoice/${file}:1 imports src/order/order-repo.ts.`,
+    ),
+    'Call the service of that slice',
+  )
+})
+
+test('a re-export, a late import and a namespace of a repository fail too', () => {
+  for (const text of [
+    `export { x } from '#/order/order-repo'\n`,
+    `export * from '#/order/order-repo'\n`,
+    `export const y = () => import('#/order/order-repo')\n`,
+    `import * as repo from '../order/order-repo.ts'\nexport const y = repo.x\n`,
+    `import { type X, x } from '#/order/order-repo'\nexport const y: X = x\n`,
+    `import type { X } from '#/order/order-repo'
+import { x } from '#/order/order-repo'
+export const y: X = x
+`,
+  ])
+    assertFails(
+      appWith({ ...SERVED, 'src/invoice/invoice.ts': text }),
+      `${CLOSED} (§4): src/invoice/invoice.ts:`,
+    )
+})
+
+test('a repository closes with a service of its own name, or of its slice', () => {
+  const line = {
+    'src/order/line-repo.ts': X,
+    'src/invoice/invoice.ts': importing('order/line-repo'),
+  }
+  for (const service of ['order', 'line'])
+    assertFails(
+      appWith({ ...line, [`src/order/${service}.ts`]: X }),
+      `${CLOSED} (§4): src/invoice/invoice.ts:1 imports src/order/line-repo.ts.`,
+    )
+})
+
+test('a slice with a repository and no service is entered by its repository', () => {
+  assertPasses(
+    appWith({
+      'src/snapshot/snapshot-repo.ts': X,
+      // None of these is the service.
+      'src/snapshot/snapshot-validators.ts': X,
+      'src/snapshot/snapshot-fns.ts': X,
+      'src/snapshot/snapshot.test.ts': X,
+      'src/snapshot/totals.ts': X,
+      'src/invoice/invoice.ts': importing('snapshot/snapshot-repo'),
+    }),
+  )
+})
+
+test('a type of a repository, and every other file of a slice, may be imported', () => {
+  assertPasses(
+    appWith({
+      ...SERVED,
+      'src/order/total.ts': X,
+      'src/order/order-report.ts': X,
+      'src/invoice/invoice.ts': `import type { X } from '#/order/order-repo'
+import { type X as Row } from '#/order/order-repo'
+export type { X as Order } from '#/order/order-repo'
+import { x } from '#/order/order'
+import { x as total } from '#/order/total'
+import { x as report } from '#/order/order-report'
+export const y: [X, Row] = [x, total, report]
+`,
+    }),
+  )
+})
+
+test('its own slice, a test, a composition root and a shared file are free', () => {
+  const files = {
+    ...SERVED,
+    'src/order/refund/refund.ts': importing('order/order-repo'),
+    'src/invoice/invoice.test.ts': importing('order/order-repo'),
+    'src/test/orders.ts': importing('order/order-repo'),
+    'src/invoice/wiring.ts': importing('order/order-repo'),
+    'src/invoice/invoice.ts': importing('order/kept-repo'),
+    'src/order/kept-repo.ts': X,
+  }
+  const settings = {
+    compositionRoots: ['src/invoice/wiring.ts'],
+    sharedHomes: ['src/order/kept-repo.ts'],
+  }
+  assertPasses(appWith(files, { settings }))
+})
+
+test('a shared home that imports a repository has one finding, not two', () => {
+  const out = assertFails(
+    appWith({ ...SERVED, 'src/lib/late.ts': importing('order/order-repo') }),
+    `${HOME} (§4): src/lib/late.ts:1`,
+  )
+  assert.ok(!out.includes(CLOSED), out)
 })
 
 // ---- imports that dependency-cruiser does not report ----

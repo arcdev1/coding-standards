@@ -42,6 +42,17 @@ const RULES = [
       to.shown,
     why: "A slice's logic is below the interface. Move what both need into a module of the slice, and let the component import it.",
   },
+  {
+    rule: 'standards/slice-repo-import',
+    breaks: ({ from, to, typeOnly }) =>
+      from.slice &&
+      to.slice &&
+      from.folder !== to.folder &&
+      !from.wires &&
+      !typeOnly &&
+      to.served,
+    why: 'Call the service of that slice, so that nothing passes its rules by. Where the service does not offer it yet, add it there.',
+  },
 ]
 
 /** The paths a setting lists. Each must exist, so a moved file is not forgotten. */
@@ -63,7 +74,19 @@ function pathsFrom({ app, settings, name, example, isKind }) {
   return new Set(paths)
 }
 
-/** The imports that point up the layers: [{ rule, at, why, ...import }]. */
+/**
+ * Whether a file is a repository with a service above it: `line.ts` beside `line-repo.ts`,
+ * or the service of the slice. With no service, the repository is all there is to call.
+ */
+const isServed = ({ app, path, sliceService }) =>
+  REPO.test(path) &&
+  [path.replace(REPO, ''), sliceService].some((service) =>
+    ['ts', 'mts', 'cts', 'js', 'mjs', 'cjs'].some((extension) =>
+      existsSync(join(app, `${service}.${extension}`)),
+    ),
+  )
+
+/** The imports that break a rule on layers: [{ rule, at, why, ...import }]. */
 export function upwardImports({ app, imports, settings }) {
   const homes = pathsFrom({
     ...{ app, settings, name: 'sharedHomes', example: 'src/i18n' },
@@ -81,19 +104,23 @@ export function upwardImports({ app, imports, settings }) {
       path.match(/^(.*?\/)??src\/([^/]+)\/./) ?? []
     if (!folder || TEST.test(path) || GENERATED.test(path)) return null
     const named = homes.has(`${prefix}src/${folder}`) || homes.has(path)
+    const sliceService = `${prefix}src/${folder}/${folder}`
     return {
       path,
       prefix,
-      shared: SHARED.includes(folder) || named,
+      shared: (SHARED.includes(folder) || named) && !roots.has(path),
+      folder,
       slice: !HOMES.has(folder) && !named,
+      served: isServed({ app, path, sliceService }),
+      wires: roots.has(path),
       shown: INTERFACE.includes(folder) || HOOK.test(path),
     }
   }
   return imports.flatMap((i) => {
     const [from, to] = [place(i.from), place(i.to)]
     if (!from || !to || from.prefix !== to.prefix) return []
-    if (roots.has(i.from)) from.shared = false
-    return RULES.filter(({ breaks }) => breaks({ from, to })).map(
+    const { typeOnly } = i
+    return RULES.filter(({ breaks }) => breaks({ from, to, typeOnly })).map(
       ({ rule, why }) => ({ ...i, rule, why }),
     )
   })

@@ -17,6 +17,7 @@ import { packageScripts } from './commands.mjs'
 import {
   asList,
   asMap,
+  dotted,
   isSet,
   PULL_REQUEST,
   readYaml,
@@ -138,6 +139,14 @@ export function patterns({ workflow, actions, root, app, appFolder }) {
         })
       : []),
     ...deployWithoutPaths({ events, items, deploys, report }),
+    ...otherLabels({ workflow, texts, report }),
+    ...bareDrizzleKit({ items, report }),
+    ...(onPullRequest
+      ? [
+          ...stoppedChecks({ items, report }),
+          ...coverage({ events, items, report, skipsPullRequest }),
+        ]
+      : []),
   ]
 }
 
@@ -238,6 +247,104 @@ function deployWithoutPaths({ events, items, deploys, report }) {
       message: `each push deploys (job ${deploying[0].id}), also one that changes only documentation. Give push a paths-ignore with the Markdown files, the docs folder and the configuration of the pull request's checks.`,
     }),
   ]
+}
+
+const LABEL = 'ready-to-merge'
+
+/** The host starts a run for each label, so the workflow has to compare its name. */
+function otherLabels({ workflow, texts, report }) {
+  const event = PULL_REQUEST.find((name) =>
+    asList(asMap(workflow.events[name]).types ?? []).includes('labeled'),
+  )
+  // A shell line of the first job can compare it too.
+  const compares = /\bevent\.label\.name\b/
+  if (!event || texts.some(({ value }) => compares.test(dotted(value))))
+    return []
+  return [
+    report({
+      rule: 'ci-other-label',
+      thing: 'labeled',
+      path: ['on', event, 'types'],
+      message: `any label starts this workflow and cancels the run in progress. Skip the first job unless github.event.action != 'labeled' || github.event.label.name == '${LABEL}', and give such a run a concurrency group of its own.`,
+    }),
+  ]
+}
+
+const commandsOf = (step) =>
+  String(step.run ?? '')
+    .split('\n')
+    .filter((line) => !/^\s*(#|echo\b)/.test(line))
+
+const DRIZZLE_KIT =
+  /\bdrizzle-kit\s+(generate|migrate|push|pull|check|up|drop|export|studio)\b/
+
+const bareDrizzleKit = ({ items, report }) =>
+  items
+    .filter(({ step }) =>
+      commandsOf(step).some((line) => DRIZZLE_KIT.test(line)),
+    )
+    .map((item) =>
+      report({
+        rule: 'ci-drizzle-kit',
+        thing: `${item.id} ${labelOf(item.step)}`,
+        path: item.path,
+        source: item.source,
+        message:
+          'this step calls drizzle-kit itself. Call the package script, such as pnpm db:migrate, so that CI and a developer machine run the same command.',
+      }),
+    )
+
+const CHECK_STEP = /^pnpm (run )?(check|lint|typecheck|test)( --run)?$/
+
+/** A check that an earlier check of the same job can stop. The first one has none before it. */
+function stoppedChecks({ items, report }) {
+  const seen = new Set()
+  return items.flatMap((item) => {
+    const { step, id } = item
+    if (!CHECK_STEP.test(String(step.run ?? '').trim())) return []
+    const isFirst = !seen.has(id)
+    seen.add(id)
+    if (isFirst || /\b(cancelled|always)\(\)/.test(String(step.if ?? '')))
+      return []
+    return [
+      report({
+        rule: 'ci-stopped-check',
+        thing: `${id} ${labelOf(step)}`,
+        path: item.path,
+        source: item.source,
+        message:
+          'a check that fails before this step hides what this one would find. Give it if: ${{ !cancelled() }}.',
+      }),
+    ]
+  })
+}
+
+/** Coverage needs the whole suite, which a push to a pull request into the trunk does not run. */
+function coverage({ events, items, report, skipsPullRequest }) {
+  const { branches } = asMap(events.pull_request)
+  const isPromotion =
+    isSet(branches) &&
+    !asList(branches).some((name) => /^(main|master|trunk)$|[*!]/.test(name))
+  if (isPromotion) return []
+  const isFullRun = ({ job, step, callers }) =>
+    [job, step, ...callers].some((part) =>
+      /schedule|base_ref|\bfull\b|\bready\b/i.test(String(part.if ?? '')),
+    )
+  return items
+    .filter(({ step }) =>
+      commandsOf(step).some((line) => /\s--coverage\b/.test(line)),
+    )
+    .filter((item) => !isFullRun(item) && !skipsPullRequest(item))
+    .map((item) =>
+      report({
+        rule: 'ci-coverage',
+        thing: `${item.id} ${labelOf(item.step)}`,
+        path: item.path,
+        source: item.source,
+        message:
+          'coverage needs the output of the whole suite. Measure it in the promotion pull request and in the scheduled run, not on every push.',
+      }),
+    )
 }
 
 /** Something must run on a schedule: the full suite, when the trunk has new commits. */

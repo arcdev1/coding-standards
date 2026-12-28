@@ -1486,10 +1486,8 @@ reorders a CI job, or touches a label, an area, a shard, or a cache. [note]
   last one. A repository may run them weekly if it records why in its CI notes. When the
   reason is cost, include the figures (a nightly full run that would rival the month's
   pull-request checks).
-- **Know what a run costs.** [waiting; judgment: people] Shards shorten the wait and bill the same total, plus each
+- **Know what a run costs.** [judgment: people] Shards shorten the wait and bill the same total, plus each
   shard's own setup.
-  - Record the billed minutes of one push run and one full run in the repository's CI
-    notes. Measure again when the suite has grown by half.
   - Push a branch when its commits are ready to be checked, not after each commit. Every
     push bills a run, and a run the next push cancels still bills the minutes it used.
   - Batch related changes into one pull request, since every merge bills a push run and

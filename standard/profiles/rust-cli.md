@@ -92,7 +92,6 @@ Each part has a fixed home: [waiting]
 - **A command module never calls another command module.** [waiting] Put a step two commands share
   (a teardown) in the slice.
 - **Put unit tests inline**, in a `#[cfg(test)] mod tests` at the end of their module. [waiting]
-- **Put integration tests in `tests/`**, where cargo looks for them. [waiting]
 <!-- /slot -->
 
 <!-- slot: 5 -->

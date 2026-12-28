@@ -13,7 +13,7 @@ app records what it already has with `--baseline`, so none of its existing code 
 code is held to the check. `standards:check` still fails between the sync and that first
 `--baseline`, so both go in one pull request.
 
-## 6.6.1 — 2026-12-28
+## 6.4.2 — 2026-12-28
 
 `loosening` no longer says nothing when it could not look. An empty list means that there is nothing to
 approve, and in three cases the check gave one where that was not true.
@@ -34,6 +34,24 @@ Fixed:
   damaged main branch. The check then passed with "compared nothing", or compared with `origin/main` where
   the default branch has another name. It now stops with an error, as the approval job already did. Only a
   main branch that is not here, or that shares no commit with this one, still gives "compared nothing".
+
+## 6.4.1 — 2026-12-28
+
+Two rules are deleted, with the owner's yes (core §5.4). A tool could decide each of them, and neither is
+worth a check.
+
+**What an app does:** nothing beyond the sync. A note that already holds the minutes of a run may stay or
+go.
+
+Deleted:
+
+- Core §12.1, "Know what a run costs": the part that asked a repository to record the billed minutes of a
+  push run and a full run, and to measure again. Why: the number in the note goes out of date, and the Git
+  host shows the real one. The rest of the rule stays.
+- `rust-cli` §4, "Put integration tests in `tests/`". Why: cargo looks for them there by default, so nobody
+  has to be told.
+
+548 labels now say `waiting`, two fewer.
 
 ## 6.4.0 — 2026-12-28
 

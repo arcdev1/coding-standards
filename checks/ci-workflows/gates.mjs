@@ -339,7 +339,7 @@ export function smokeChecks({ workflow, actions, root, appFolder, app }) {
 // ---- the deploy jobs of an Azure pipeline ----
 
 /** The files named like an Azure pipeline, wherever the repository keeps them. */
-function azurePipelines(root) {
+export function azurePipelines(root) {
   const { ignores } = gitIgnored(root)
   const walk = (folder) =>
     readdirSync(join(root, folder), { withFileTypes: true }).flatMap(

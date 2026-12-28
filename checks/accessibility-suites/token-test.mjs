@@ -1,5 +1,5 @@
 // Rule: the token test reads the stylesheet as text, because Vitest stubs a stylesheet import.
-import { STYLES, TOKEN_TEST } from './read.mjs'
+import { STYLES, TOKEN_TEST } from './suite-read.mjs'
 
 export const RULE = 'standards/accessibility-token-test'
 

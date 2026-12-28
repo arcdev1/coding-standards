@@ -2,7 +2,7 @@
 // a `bg-` and a `text-` class of one state in one string, such as "bg-card text-muted".
 //
 // It leaves out a translucent color, as the class does not say what lies under it.
-import { TOKEN_TEST, filesUnder } from './read.mjs'
+import { TOKEN_TEST, filesUnder } from './suite-read.mjs'
 
 export const RULE = 'standards/accessibility-token-pairs'
 const NOT_SHIPPED =

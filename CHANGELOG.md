@@ -51,7 +51,7 @@ Added, five checks for a `tanstack-start` app:
 
 Added, rules in the checks that are there:
 
-- **`tanstack-lint`, 64 rules.** On queries and transactions: `query-in-loop`, `query-per-item`, `writes-apart`,
+- **`tanstack-lint`, 61 rules.** On queries and transactions: `query-in-loop`, `query-per-item`, `writes-apart`,
   `call-in-transaction`, `version-in-where`, `timestamp-lock-type`, `unique-key`, `limit-without-order` and more.
   On who may do what: `owner-in-input`, `role-literal`, `access-control-home`. On errors, forms, tests and names, the
   rest. `check.json` lists them all.

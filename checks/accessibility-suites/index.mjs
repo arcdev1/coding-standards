@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import * as axe from './axe.mjs'
 import * as browserRun from './browser-run.mjs'
 import * as exemptions from './exemptions.mjs'
-import * as files from './files.mjs'
+import * as files from './home-files.mjs'
 import * as noScript from './no-script.mjs'
 import * as openedPages from './opened-pages.mjs'
 import * as pageState from './page-state.mjs'
@@ -19,7 +19,7 @@ import {
   makeReader,
   readStyles,
   together,
-} from './read.mjs'
+} from './suite-read.mjs'
 import * as themes from './themes.mjs'
 import * as tokenPairs from './token-pairs.mjs'
 import * as tokenTest from './token-test.mjs'

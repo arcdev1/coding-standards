@@ -19,6 +19,12 @@ import { createReader } from './read-config.mjs'
 import { commands, failureStops, hidesTool, narrowing } from './scripts.mjs'
 import { parseTags } from './tags.mjs'
 import { browserRuns, literalPorts } from './test-suites.mjs'
+import {
+  devEngines,
+  importProtection,
+  smokeLimit,
+  strictPort,
+} from './tool-settings.mjs'
 
 const MAX_WORKERS = 8
 const SCRIPT_FILES = ['ts', 'mts', 'cts', 'js', 'mjs', 'cjs']
@@ -95,6 +101,10 @@ export async function run({ app, settings = {} }) {
   vitest(context)
   playwright({ ...context, files })
   skipTags({ ...context, files })
+  importProtection({ ...context, files })
+  devEngines({ ...context, manifests: manifestsUp(app) })
+  strictPort({ ...context, viteConfig: configFile(app, 'vite') })
+  smokeLimit({ ...context, configFile: configFile(app, 'playwright') })
 
   if (unread.length > 0)
     throw new Error(
@@ -620,11 +630,16 @@ function packageManager({ app, pkg, tell }) {
   }
 }
 
-function toolVersions({ app, tell }) {
-  const manager = foldersUp(app)
+/** The package.json of the app, and of each folder above it in its repository. */
+const manifestsUp = (app) =>
+  foldersUp(app)
     .map((dir) => join(dir, 'package.json'))
     .filter((path) => existsSync(path))
-    .map((path) => readJson(path).packageManager)
+    .map((path) => readJson(path))
+
+function toolVersions({ app, tell }) {
+  const manager = manifestsUp(app)
+    .map(({ packageManager: named }) => named)
     .find(Boolean)
   if (!/^pnpm@\d+\.\d+\.\d+(-[\w.]+)?(\+\S+)?$/.test(manager ?? ''))
     tell(

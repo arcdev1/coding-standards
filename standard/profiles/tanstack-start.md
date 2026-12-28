@@ -52,9 +52,9 @@ Use this framework primitive for each concern: [check: second-library, form-subm
   change the tokens in the entry CSS.
 - **Commit `components.json`.** [check: components-json; judgment] The generator requires it. It sets the `new-york` style, TSX without
   RSC, `lucide` icons, CSS variables, an empty `tailwind.config` (Tailwind v4 has no JS config), and
-  every alias on the `#/` path, with `utils` as `#/lib/utils`. `standards/components-json` prints the
-  key to correct. In review, check that `tailwind.baseColor` is the base that matches the app's token
-  hue (`neutral` for achromatic), even for a hand-tuned palette.
+  every alias on the `#/` path, with `utils` as `#/lib/utils`. In review, check that
+  `tailwind.baseColor` is the base that matches the app's token hue (`neutral` for achromatic), even
+  for a hand-tuned palette.
 - **Never run a fresh `shadcn init` on an app that already has `components/ui/`.** [waiting] `init`
   regenerates the base primitives and rewrites the Tailwind entry CSS, which destroys hand-tuned
   tokens and any brand layer. Write `components.json` by hand instead, then use `add` only.
@@ -71,7 +71,7 @@ Use this framework primitive for each concern: [check: second-library, form-subm
 <!-- slot: 1 -->
 - **Import through the `#/` alias.** [check: import-alias; waiting] Map `#/*` to `./src/*` in both the `package.json` `imports`
   field and `tsconfig.json` `paths`.
-- **Export named entry points from logic modules.** [check: named-export] Avoid a default export except in a file where
+- **Export named entry points from logic modules.** [check: named-export; waiting] Avoid a default export except in a file where
   a framework convention requires one (some route or config files).
 <!-- /slot -->
 
@@ -82,7 +82,7 @@ Use this framework primitive for each concern: [check: second-library, form-subm
 `noFallthroughCasesInSwitch`, `noUncheckedSideEffectImports`, and `verbatimModuleSyntax`. [check: typescript-flags]
 
 **ESLint** starts from the framework's shared config (for this stack,
-`@tanstack/eslint-config`). [check: framework-rule, stated-value, lint-warnings, floating-promise, misused-promise; judgment] A rule that the framework's config turns on stays on. `.standards.json`
+`@tanstack/eslint-config`). [check: framework-rule, stated-value, lint-warnings, floating-promise, misused-promise; waiting; judgment] A rule that the framework's config turns on stays on. `.standards.json`
 lists each one that the app lowers, with the reason. Four style rules are off for every app, because
 they found no fault: `import/order`, `sort-imports`, `@typescript-eslint/array-type` and
 `@typescript-eslint/require-await`. `lint` runs with `--max-warnings 0`. Handle the failure
@@ -139,12 +139,12 @@ export default [
   with their sections.
 - **`standards-baseline.json` is an exemption file under [§5.3](#53-comments).** [check: standards:check] It holds the
   violations an app had when it adopted a rule.
-- **Put an app's own bans for a file in one config block.** [note] When two blocks set
+- **Put an app's own bans for a file in one config block.** [waiting] When two blocks set
   `no-restricted-syntax` for one file, the later block replaces the options of the earlier one. The
   same is true of `no-restricted-imports`. The shipped rules have names of their own, so an app's
   block never switches them off.
-- **In review, check that no field value is in `useState`.** [waiting] `standards/form-submit` checks only the
-  submit path. A server error (a taken email) may be there until the field is next edited.
+- **Keep no field value in `useState`.** [waiting] A server error (a taken email) may be there until the
+  field is next edited.
 
 The five steps are package scripts: `check` runs `prettier --check .`, `lint` runs `eslint`,
 `typecheck` runs `tsc --noEmit`, `test` runs `vitest`, and `test:e2e` runs
@@ -154,12 +154,12 @@ The five steps are package scripts: `check` runs `prettier --check .`, `lint` ru
 <!-- slot: 3 -->
 **Use a dash inside a module's name, and a dot only where a tool reads it.**
 
-- **A dash (kebab-case) names a module.** [check: file-name] The whole name is one concept: `app-error.ts`,
+- **A dash (kebab-case) names a module.** [check: file-name; waiting] The whole name is one concept: `app-error.ts`,
   `auth-client.ts`, `order-repo.ts`.
-- **A dot marks a delimiter a tool or the framework acts on:** [check: file-suffix] a route segment
+- **A dot marks a delimiter a tool or the framework acts on:** [check: file-suffix; waiting] a route segment
   (`posts.$postId.tsx` → `/posts/$postId`), a generated file (`*.gen.ts`), or a suffix a tool globs
   (`.test`, `.config`, `.d`).
-- **Never mark a layer with a dot** (`*.service.ts`, `*.middleware.ts`). [check: file-suffix] No tool globs those
+- **Never mark a layer with a dot** (`*.service.ts`, `*.middleware.ts`). [check: file-suffix; waiting] No tool globs those
   suffixes, and inside a file-based routes folder a dot already means a route segment.
 <!-- /slot -->
 
@@ -185,7 +185,6 @@ Slices are under `src/`, one folder each. [check: file-name; waiting] Inside a s
 
 **No file imports itself back, directly or through other files.** [check: import-loop] In this stack the rule against
 loops covers files as well as slices, inside one folder and across folders.
-`standards/import-loop` checks it.
 
 - **What counts:** [note] `import`, `import type`, `import()`, and `export … from`, in tests and scripts
   too. A type-only import in a generated `*.gen.ts` file does not count, because the router's tree
@@ -194,7 +193,7 @@ loops covers files as well as slices, inside one folder and across folders.
   still import a file in it. After you rename a file in an old loop, change its name in the baseline
   by hand.
 - **The check follows `import.meta.glob` and an `import()` with a built path,** or refuses one that it
-  cannot follow. [check: import-loops] It also refuses an import that points up the layers.
+  cannot follow. [check: import-loops]
 
 Cross-cutting code has these fixed homes: [check: shared-home-import, test-support-import, ui-app-code; waiting]
 
@@ -225,7 +224,7 @@ The named-argument form is **a single options object**: `reconcile({ order, dryR
 The framework owns these signatures on this stack: [note]
 
 - **TanStack server functions** take input through `.validator(schema)`, and hand the handler the
-  framework's `{ data, context }` object. [check: positional-parameters; judgment] Use it as given, and translate it to your service's
+  framework's `{ data, context }` object. [judgment] Use it as given, and translate it to your service's
   shape inside the body.
 
   ```ts
@@ -290,7 +289,7 @@ auth secrets included.
   is the step that catches a leak.
 - **Build in CI through `standards/client-canary/build.mjs`**, which fails when a server value is in a
   client file. [check: client-canary; waiting] Never deploy that build.
-- **Do not use `*.server.*` file names**, which break the [§4](#4-project-structure) names. [check: file-suffix]
+- **Do not use `*.server.*` file names**, which break the [§4](#4-project-structure) names. [check: file-suffix; waiting]
 - **Do not use a guard on `import.meta.env.SSR`.** [check: server-only-marker; waiting] The client build passes with that guard in place
   and ships the secrets.
 <!-- /slot -->
@@ -309,10 +308,12 @@ check('order_refunded_at_ck', sql`${t.refundedAt} IS NULL OR ${t.status} = 'refu
 <!-- /slot -->
 
 <!-- slot: 7.2 -->
-- **Get the connection from one of two shared helpers.** [check: query-outside-repo, query-other-handle; waiting] Use `conn(context)`, which returns
+- **Get the connection from one of two shared helpers.** [waiting] Use `conn(context)`, which returns
   `context?.tx ?? db`, for reads and single writes. Use `inTransaction(context, work)` for
   writers.
 - **Look up by id with `findMany`, not `findFirst`.** [check: repo-find-first]
+- **Give `sql.raw()` only text written in the code.** [check: sql-raw] Pass a value as a parameter, and a
+  name through `sql.identifier()`.
 - **Recognize a duplicate value by PostgreSQL's code `23505`.** [waiting] Drizzle wraps the driver's error, so
   read the code and the `constraint` name from the error's `cause`.
 
@@ -345,10 +346,9 @@ is `CONFLICT` or `NOT_FOUND`.
 The schema is in `src/db/`, and Drizzle Kit is the migration tool. [check: migration-drift; waiting]
 
 - **`db:generate`** writes the timestamped migration together with its snapshot and journal entry. [check: migration-drift, migration-snapshot, migration-journal]
-  Commit all three. `standards/migration-*` checks that they agree with each other and with the
-  schema.
+  Commit all three.
 - **Never edit or remove a migration that has reached the trunk.** [check: migration-changed] A database that ran it never runs
-  it again. `standards/migration-changed` compares it with the trunk.
+  it again.
 - **`db:migrate`** applies the pending files. [note]
 - **For SQL the schema DSL can't express**, generate an empty, tracked migration with
   `pnpm db:generate --custom`. [check: migration-journal, migration-snapshot]
@@ -392,11 +392,10 @@ pooler.
 <!-- /slot -->
 
 <!-- slot: 8 -->
-`standards/service-clock` and `standards/service-random` fail a direct read of the clock or of
-`Math.random()` in service code. [check: service-clock, service-random] The clock module is `src/context/clock.ts`, or the one the
-`clockModules` setting names.
+Service code never reads the clock or `Math.random()` directly. [check: service-clock, service-random] The
+clock module is `src/context/clock.ts`, or the one the `clockModules` setting names.
 
-The shared schema is Zod, with **no `.transform()`**. [check: validator-transform] The one schema then works in both the
+The shared schema is Zod, with **no `.transform()`**. [check: validator-transform; waiting] The one schema then works in both the
 server-function validator and the form's `validators`:
 
 ```ts
@@ -582,8 +581,8 @@ The mechanics of both checks are in
 <!-- slot: 11.1 -->
 playwright-bdd compiles the feature files into Playwright specs with `bddgen`. [note]
 
-**Every page has a scenario that runs.** [check: bdd-coverage] The check `bdd-coverage` finds a page by its address or by the
-tag `@route:/clips/$id`.
+**Every page has a scenario that runs.** [check: bdd-coverage] The check finds a page by its address or by the tag
+`@route:/clips/$id`.
 
 - **Exclude `@pending` at generation** (`tags: 'not @pending'`), and keep the default `missingSteps`. [check: bdd-config]
 - **Give each Playwright worker its own database and app server.** [waiting] One shared server with
@@ -610,7 +609,7 @@ tag `@route:/clips/$id`.
 - **Put no logic in the route files under `src/routes/api/test/`.** [waiting] They only call into `src/test-support/`
   ([§4](#4-project-structure)).
 
-The suite's files have these fixed homes: [check: bdd-config; waiting]
+The suite's files have these fixed homes: [waiting]
 
 | Path                            | Holds                                                  |
 | ------------------------------- | ------------------------------------------------------ |
@@ -631,10 +630,8 @@ The suite's files have these fixed homes: [check: bdd-config; waiting]
 <!-- /slot -->
 
 <!-- slot: 12.1 -->
-- **`ci-workflows` checks what a workflow file can prove:** [note] pinned actions and runners, tool versions
-  read from files, the token's access, secrets, path filters, the cancelled run, a time limit on every
-  job, the gate steps, the secret scan, the smoke check, the ready mark, and images. In review, look
-  at what it cannot read: a script the workflow calls, and the pipeline file of any other CI service.
+- **In review, look at what `ci-workflows` cannot read:** [judgment] a script the workflow calls, and the
+  pipeline file of any other CI service.
 - **Run CI's database as a PostgreSQL service container** at production's major version. [check: ci-image-version; waiting] Name it
   inside the test-database family, so the guard in [§11](#11-testing) accepts it.
   - CI migrates it with `db:migrate` before `test` and `test:e2e`.

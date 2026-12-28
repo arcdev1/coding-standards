@@ -60,7 +60,7 @@ Use this framework primitive for each concern: [waiting]
 <!-- /slot -->
 
 <!-- slot: 1 -->
-- **Import through the `#/` alias.** [check: import-loop; waiting] It maps to `./src/*` in both the `package.json` `imports` field
+- **Import through the `#/` alias.** [waiting] It maps to `./src/*` in both the `package.json` `imports` field
   and `tsconfig.json` `paths`.
 - **Export named entry points.** [waiting] Use a default export only where a tool requires one
   (`vite.config.ts`, `capacitor.config.ts`, `playwright.config.ts`).
@@ -78,10 +78,10 @@ Node-side configs, and any server package. Every `tsconfig` declares `strict`,
 **oxlint runs the `react`, `typescript`, and `oxc` plugins.** [waiting]
 
 - `react/rules-of-hooks` is an error. [waiting]
-- `no-use-before-define` stays off, so lint allows the [§5](#5-module-organization) order. [note]
+- `no-use-before-define` stays off, so lint allows the [§5](#5-module-organization) order. [waiting]
 - `typescript/ban-ts-comment` is an error with `'ts-expect-error': 'allow-with-description'`. [waiting] A bare
   `@ts-expect-error` then fails lint ([§5.3](#53-comments)).
-- Check in review for a lint disable with no reason. oxlint has no built-in rule for it. [waiting]
+- A lint disable gives its reason. [waiting] oxlint has no built-in rule for it.
 
 The five steps are these scripts: [waiting]
 
@@ -100,17 +100,17 @@ passes scenarios against old code.
 `node scripts/standards-sync.mjs --init` prints what is still to do.
 
 - **`import-loops`** reads every import, and refuses a loop between files and an import up the layers
-  ([§4](#4-project-structure)). [note] A workspace lists its package folders in `.standards.json`. Every app
+  ([§4](#4-project-structure)). [check: standards:check] A workspace lists its package folders in `.standards.json`. Every app
   runs this check. An app records its old loops in the baseline and never switches the check off.
 - **`ci-workflows`** reads the GitHub and Gitea workflow files
   ([§12.1](#121-continuous-integration-and-deploys)). [note]
 - **`migrations`** compares the server's Drizzle migrations with their journal, their snapshots, the
-  schema, and the base branch ([§7.4](#74-migrations)). [note] An app with no Drizzle server switches it off
+  schema, and the base branch ([§7.4](#74-migrations)). [check: standards:check] An app with no Drizzle server switches it off
   with that reason.
 - **`agent-files`** counts the characters of `AGENTS.md`, `CLAUDE.md` and the rules that an agent
-  loads ([§5.4](#54-agent-instructions)). [note] No app switches it off.
+  loads ([§5.4](#54-agent-instructions)). [check: standards:check] No app switches it off.
 - **`loosening`** lists what a change loosens in these guards, for the owner's approval
-  ([§12](#12-version-control-and-workflow)). [note] No app switches it off.
+  ([§12](#12-version-control-and-workflow)). [check: standards:check] No app switches it off.
 <!-- /slot -->
 
 <!-- slot: 3 -->
@@ -140,9 +140,9 @@ its concept in each ring it touches (`src/domain/project.ts`).
 | `src/hooks/`, `src/components/`, `src/routes/` | Unowned hooks; one component per file; file routes                                   |
 | `src/main.tsx`                                 | Wires the modules together: router, service worker, analytics, sync, native wiring         |
 
-- **Import only toward the pure core.** [check: repo-layer-import; waiting] `domain` ← `db` ← `lib` ← `hooks` ← `components` ← `routes` ←
+- **Import only toward the pure core.** [waiting] `domain` ← `db` ← `lib` ← `hooks` ← `components` ← `routes` ←
   `main`. `db` may import the analytics module, which imports nothing from `db`.
-- **No file imports itself back, directly or through other files.** [check: import-loop, indirect-loop, computed-import] `standards/import-loop` checks it,
+- **No file imports itself back, directly or through other files.** [check: import-loop, indirect-loop, computed-import] This holds
   inside one ring as well as between rings. `import type`, `import()`, and `export … from` count. Old
   loops stay in `standards-baseline.json`, import by import. The check follows
   `import.meta.glob` and an `import()` with a built path, or refuses one that it cannot follow.
@@ -152,7 +152,7 @@ its concept in each ring it touches (`src/domain/project.ts`).
 <!-- /slot -->
 
 <!-- slot: 5.2 -->
-`Result` is `{ ok: true; value: T } | { ok: false; error: E }` with `E extends { code: string }`. [note]
+`Result` is `{ ok: true; value: T } | { ok: false; error: E }` with `E extends { code: string }`. [waiting]
 
 - **Define it once, in `src/domain/result.ts`.** [waiting] That is the innermost ring, so every ring can import
   it.
@@ -243,7 +243,7 @@ export async function renameProject(opts: { id: string; name: string }) {
 
 - **Re-read inside a `rw` transaction on every write**, and write the whole document back. [waiting] A fast
   double tap between a render and its write then loses nothing.
-- **Take no `context` argument.** [waiting] The device has one user, so no owner scope is passed. Dexie joins a
+- **Take no `context` argument.** [note] The device has one user, so no owner scope is passed. Dexie joins a
   nested `db.transaction()` to the open one, so no transaction handle is passed.
 - **A finder never throws.** [waiting] `table.get(id)` may return `undefined`, because IndexedDB enforces a
   primary key's uniqueness. Any other lookup returns an array, so a duplicate shows.

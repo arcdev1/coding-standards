@@ -134,7 +134,7 @@ Q&A [S1]).
 
 - **Supply the password as a function the driver calls per new connection.** [waiting] Cache the token until
   shortly before it expires, so a connect never waits on a token fetch it did not need.
-- **Keep connections warm (§5).** [note] A token makes a cold connection cost more than a static password
+- **Keep connections warm (§5).** [check: pool-options; waiting] A token makes a cold connection cost more than a static password
   does.
 - **Where the pool offers a maximum connection lifetime, it can be long.** [waiting] Keep it under the token's
   lifetime only if something requires re-authentication (revoking a deleted user's access, which

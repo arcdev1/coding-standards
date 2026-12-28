@@ -68,13 +68,13 @@ BEGIN
 END $$;
 ```
 
-- **The login that migrates must own the database,** or have its owner's role. [note]
+- **The login that migrates must own the database,** or have its owner's role. [judgment: outside]
 - **A connection that is open keeps its old value.** [note] The setting starts with the next connection.
 - **The connection that migrates needs longer limits.** [waiting] An index on a large table can take more than
   ten seconds, and an app that waits for an advisory lock at start can wait longer than three. Run
   `SET statement_timeout = 0` and `SET lock_timeout = 0` on it first, and reset both before it goes
   back to the pool.
-- **`lock_timeout` also ends a wait for an advisory lock.** [note] An app that takes one chooses the value with
+- **`lock_timeout` also ends a wait for an advisory lock.** [judgment: design] An app that takes one chooses the value with
   that wait in mind.
 - **A copy made with `TEMPLATE`, or a restore from a plain dump, does not have the setting.** [note]
 
@@ -151,7 +151,7 @@ const lines = await db
 const byOrder = Map.groupBy(lines, (l) => l.orderId)
 ```
 
-`inArray` with an empty array matches nothing. [note] Skip the query when `orderIds` is empty.
+`inArray` with an empty array matches nothing. [waiting] Skip the query when `orderIds` is empty.
 
 ## 3. Writes: one statement for many rows
 
@@ -266,7 +266,7 @@ Build an index on a populated table `CONCURRENTLY`, in a tracked custom migratio
 
 ## 7. Transactions
 
-- **Use one transaction per unit of work.** [check: query-other-handle; waiting; judgment] The outermost caller opens it and passes it down as
+- **Use one transaction per unit of work.** [waiting; judgment] The outermost caller opens it and passes it down as
   `context.tx`. A tenant check, a rate-limit spend, and the write they guard share one
   `BEGIN … COMMIT`:
 
@@ -301,7 +301,7 @@ Build an index on a populated table `CONCURRENTLY`, in a tracked custom migratio
 - **Make session settings transaction-local.** [waiting] Write a row-level security setting as
   `select set_config('app.tenant_id', ${tenantId}, true)`, the first statement in the transaction.
   Never use a session-level `SET` (see the PostgreSQL reference on transaction-mode poolers).
-- **Abort with a throw.** [note] `tx.rollback()` throws to roll back. An app error thrown from the
+- **Abort with a throw.** [waiting] `tx.rollback()` throws to roll back. An app error thrown from the
   callback does the same ([§5.2](CODING_STANDARDS.md#52-return-values)). Nested
   `tx.transaction(…)` is a savepoint [8].
 - **Use no transaction for a single statement.** [waiting] `db.transaction` around one `insert` adds a
@@ -320,7 +320,7 @@ Build an index on a populated table `CONCURRENTLY`, in a tracked custom migratio
 
   Each call checks out its own pool client. This costs one round trip instead of three, and up to
   three connections from the budget.
-- **Inside a transaction, reduce the number of statements (§2 to §4).** [note] A `tx` is one client, and
+- **Inside a transaction, reduce the number of statements (§2 to §4).** [judgment: design] A `tx` is one client, and
   `pg` sends one query at a time on a client by default [9]. The statements run in turn, so
   `Promise.all` over `tx` calls saves nothing.
 - **Leave pipelining until the statement count is right.** [judgment: outside] It is opt-in from pg 8.23
@@ -358,7 +358,7 @@ it('loads an order page in four statements whatever its line count', async () =>
 
 - **Call it with `await` in the test itself.** [check: statement-count-test] A call in a helper, a `try` or an `if` does not count.
 - **Seed more than one child row**, so N+1 queries show as a count that grows. [waiting]
-- **A lower count fails too.** [check: statement-count-test] Lower the number in the test, so the gain is kept.
+- **A lower count fails too.** [check: statement-counts] Lower the number in the test, so the gain is kept.
 
 In production, Drizzle's logger feeds a per-request counter [12]. [waiting] Keep the count in an
 `AsyncLocalStorage` store opened by a request middleware, and log it with the request's duration

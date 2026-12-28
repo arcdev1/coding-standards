@@ -20,12 +20,13 @@ const PARTS =
 
 /** What a label says, or null when it is not in the form that the standard gives. */
 function parseLabel(raw) {
-  if (raw === '[note]') return { checks: [], waiting: false }
+  if (raw === '[note]') return { checks: [], waiting: false, judgment: null }
   const parts = raw.slice(1, -1).match(PARTS)?.groups
   if (!parts || (parts.reason && !REASONS.includes(parts.reason))) return null
   return {
     checks: parts.checks?.split(', ') ?? [],
     waiting: parts.waiting !== undefined,
+    judgment: parts.judgment ?? null,
   }
 }
 
@@ -72,6 +73,10 @@ function blocksOf(text) {
 
 const labelsIn = ({ text }) => text.replace(CODE, '').match(LABEL) ?? []
 
+/** The words of a block without its labels, however its lines are wrapped. */
+const wordsOf = ({ text }) =>
+  text.replace(LABEL, ' ').replace(/\s+/g, ' ').trim()
+
 /**
  * Whether the list under a paragraph is a note as a whole. The paragraph ends in "[note]",
  * and no item has a label: where one has, each needs its own.
@@ -102,7 +107,7 @@ function headsRules(block, next) {
 
 /**
  * The labels of a text, and the rules that have none:
- * { labels: [{ line, section, checks, waiting }], problems }.
+ * { labels: [{ line, section, words, checks, waiting, judgment }], problems }.
  *
  * Each paragraph and each list item that opens in bold has a label of its own. A plain
  * item or a table shares the label of the paragraph above it, or of the item that it is
@@ -132,7 +137,8 @@ export function readLabels(text) {
       else problems.push(`${line}: ${raw} is not a label`)
     }
     const section = slot ?? heading.match(/^(\d+(?:\.\d+)?)\.? /)?.[1] ?? '0'
-    labels.push(...found.map((label) => ({ line, section, ...label })))
+    const words = wordsOf(block)
+    labels.push(...found.map((label) => ({ line, section, words, ...label })))
     const top = kind === 'text' && indent === 0
     const own = block.text.startsWith('**') && !(kind === 'item' && inNotes)
     const alone =
@@ -152,6 +158,48 @@ export function readLabels(text) {
   return { labels, problems }
 }
 
+const saysTheSame = (a, b) =>
+  a.waiting === b.waiting &&
+  a.judgment === b.judgment &&
+  a.checks.toSorted().join() === b.checks.toSorted().join()
+
+/** Whether `waiting` is all that the label gained, and it lost nothing. */
+const onlyWaits = ({ before, after }) =>
+  !before.waiting && saysTheSame({ ...before, waiting: true }, after)
+
+/** Whether a check or `waiting` is gone from the label, and no check came for it. */
+const holdsLess = ({ before, after }) =>
+  after.checks.every((name) => before.checks.includes(name)) &&
+  (after.checks.length < before.checks.length ||
+    (before.waiting && !after.waiting))
+
+/**
+ * What changed in the labels of the rules whose words are the same: how many labels only
+ * gained `waiting`, and the pairs { before, after } that hold less now.
+ */
+export function relabelled({ before, after }) {
+  const left = Map.groupBy(before, ({ words }) => words)
+  const pairs = []
+  // Two rules can have the same words, so the labels that did not change go first.
+  let rest = after.map((label) => ({ after: label }))
+  for (const fits of [
+    (pair) => saysTheSame(pair.before, pair.after),
+    onlyWaits,
+    () => true,
+  ])
+    rest = rest.filter((pair) => {
+      const olds = left.get(pair.after.words) ?? []
+      const at = olds.findIndex((old) => fits({ ...pair, before: old }))
+      if (at === -1) return true
+      pairs.push({ ...pair, before: olds.splice(at, 1)[0] })
+      return false
+    })
+  return {
+    corrected: pairs.filter(onlyWaits).length,
+    weaker: pairs.filter(holdsLess),
+  }
+}
+
 const shortId = (id) => id.replace(/^standards\//, '')
 
 /** The names that a label may give a check: each of its rules, or its own name for all. */
@@ -161,7 +209,7 @@ const namesOf = ({ name, rules }) => [
 ]
 
 /**
- * What breaks the rule that every rule of the standard has a label, and how many wait.
+ * What breaks the rule that every rule of the standard has a label, and all the labels.
  * `texts` are { file, text, checks?, isReference? }, where `checks` are the ones a profile
  * ships: only they can hold a rule of that profile. A reference numbers its own sections,
  * so a label there does not say that a rule of the core has its check.
@@ -169,7 +217,7 @@ const namesOf = ({ name, rules }) => [
 export function judgeLabels({ texts, checks }) {
   const problems = []
   const cited = new Set()
-  let waiting = 0
+  const labels = []
   const all = checks.map(({ name }) => name)
   for (const { file, text, checks: shipped = all, isReference } of texts) {
     const names = new Set([
@@ -179,7 +227,7 @@ export function judgeLabels({ texts, checks }) {
     const read = readLabels(text)
     problems.push(...read.problems.map((problem) => `${file}:${problem}`))
     for (const label of read.labels) {
-      if (label.waiting) waiting += 1
+      labels.push({ file, ...label })
       for (const name of label.checks) {
         if (!isReference) cited.add(`${label.section} ${name}`)
         if (!names.has(name))
@@ -198,5 +246,5 @@ export function judgeLabels({ texts, checks }) {
         problems.push(
           `checks/${check.name}: no rule of §${section} has the label ${shortId(id)}`,
         )
-  return { problems, waiting }
+  return { problems, labels }
 }

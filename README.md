@@ -43,7 +43,9 @@ a `standards:check` script fails CI if one is edited by hand.
 
 **Each rule says what holds it,** in a label such as `[check: file-name; waiting]`. The core's
 [How to use this document](standard/core.md#how-to-use-this-document) says what each label means. In a
-vendored copy, a check that the app does not have gives way to `waiting`.
+vendored copy, a check that the app does not have gives way to `waiting`. **An app syncs with the new
+runner:** copy the current `scripts/standards-sync.mjs` into it first. A runner from before 6.3.0 copies
+the labels unchanged, and the current one's `--check` then fails on each check that the app lacks.
 
 [`CODING_STANDARDS.md`](CODING_STANDARDS.md) at this repo's root is build output: the
 core plus the `tanstack-start` profile, rebuilt by `scripts/build.mjs`. Consumers on
@@ -643,6 +645,25 @@ after the adoption".
    - a rule has no label, or a label names a check that does not exist or that the profile does not ship
    - no label in the section that a check cites names the check's rule
    - more rules wait for a check than in the last commit or, on a pull request, than on its base branch
+
+   A label may gain `waiting` while the words of its rule stay the same, because that corrects a label
+   that claims too much. The build also prints each rule whose words are the same and whose label lost a
+   check or `waiting`, with no check in its place. Look at those lines in the review. Without git, as in
+   an unpacked archive, the number has no limit, and the build says so.
+
+   The build does not see these, so the reviewer looks for them:
+   - a new rule in a paragraph that has a label, in one that opens with "Why:", or in a list that is a
+     note as a whole
+   - a new rule in §13, in "How to use this document", or before the first section of a reference
+   - a label that names a check which does not hold the rule
+   - a new waiting rule in a change that makes another one a judgment or a note: the number stays the
+     same, and the build prints only the other one
+
+   A green run can also be out of date, because it compared the branch with the `main` of that moment.
+   If `main` has changed since, a merge can raise the number again, or bring in a rule without a label
+   and turn `main` red. In the ruleset of `main`, `strict_required_status_checks_policy: true` for the
+   check `build` closes this: a branch must be up to date before it merges. It costs each open pull
+   request another run after every merge. The owner decides whether to set it.
 4. For a check, edit its folder in [`checks/`](checks) and add an example it must accept
    and one it must refuse in [`test/`](test). Run `pnpm install`, `pnpm check` and
    `pnpm test`; the schema tests need PostgreSQL 15 or later installed (`PG_BIN` names its

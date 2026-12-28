@@ -134,8 +134,9 @@ A label in each rule says what holds it:
 
 In a label with two parts, the check holds what it can see, and the rest waits or is a
 judgment. A list or a table shares the label of the rule above it, unless its lines have
-their own. Each check is in `standards/`, and its `check.json` lists its rules. One that is
-not there holds nothing here. `standards:check` is the script itself.
+their own. A name is a rule, listed as `standards/<name>` in `standards/<check>/check.json`,
+or a whole check. A name that no `check.json` there has holds nothing here. `standards:check`
+is the script itself. `loosening` fails nothing: it lists, and the approval job decides.
 
 ---
 
@@ -160,9 +161,8 @@ in the primitive reaches every caller.
   - Use a well-known, maintained library or the platform's own formatter.
   - Exactly one wrapper module, which the app owns, imports each such library. Every
     other module calls the wrapper.
-  - Lint fails an import of the library anywhere else. Lint also fails the platform's
-    display formatting outside the wrapper: locale-string methods, the built-in date and
-    number formatters, and fixed-point rounding for display.
+  - No other module uses the platform's display formatting: locale-string methods, the
+    built-in date and number formatters, and fixed-point rounding for display.
   - Why: the wrapper sets the locale and the time zone once, so a server render and a
     client render print the same text. Replacing the library changes one file.
 - **Never edit generated code by hand.** [waiting] A file that a generator writes changes only
@@ -204,9 +204,9 @@ Use this framework primitive for each concern: [check: second-library, form-subm
   change the tokens in the entry CSS.
 - **Commit `components.json`.** [check: components-json; judgment] The generator requires it. It sets the `new-york` style, TSX without
   RSC, `lucide` icons, CSS variables, an empty `tailwind.config` (Tailwind v4 has no JS config), and
-  every alias on the `#/` path, with `utils` as `#/lib/utils`. `standards/components-json` prints the
-  key to correct. In review, check that `tailwind.baseColor` is the base that matches the app's token
-  hue (`neutral` for achromatic), even for a hand-tuned palette.
+  every alias on the `#/` path, with `utils` as `#/lib/utils`. In review, check that
+  `tailwind.baseColor` is the base that matches the app's token hue (`neutral` for achromatic), even
+  for a hand-tuned palette.
 - **Never run a fresh `shadcn init` on an app that already has `components/ui/`.** [waiting] `init`
   regenerates the base primitives and rewrites the Tailwind entry CSS, which destroys hand-tuned
   tokens and any brand layer. Write `components.json` by hand instead, then use `add` only.
@@ -228,21 +228,21 @@ Use this framework primitive for each concern: [check: second-library, form-subm
   switched off, suspect the design, not the configuration.
 - **Import through a stable path from the project root**, not a deep relative chain
   (`../../..`). [check: import-alias, parent-chain, slice-import; waiting] Use relative imports only for siblings inside the same slice.
-- **Name your exports.** [check: named-export] The import name then stays the same everywhere, and a text
+- **Name your exports.** [check: named-export; waiting] The import name then stays the same everywhere, and a text
   search finds it.
 
 - **Import through the `#/` alias.** [check: import-alias; waiting] Map `#/*` to `./src/*` in both the `package.json` `imports`
   field and `tsconfig.json` `paths`.
-- **Export named entry points from logic modules.** [check: named-export] Avoid a default export except in a file where
+- **Export named entry points from logic modules.** [check: named-export; waiting] Avoid a default export except in a file where
   a framework convention requires one (some route or config files).
 
 ---
 
 ## 2. Formatting, lint, and types (automated)
 
-Tools enforce these rules. [note] **Do not flag them in review.** Run the command.
+Tools enforce these rules. [note] Run the command.
 
-**The gate.** [check: gate-script, gate-arguments, source-file, ci-gate-step] Every project sets up the same five steps under the same names, so people,
+**The gate.** [check: gate-script, gate-arguments, source-file, ci-gate-step; waiting] Every project sets up the same five steps under the same names, so people,
 agents, and CI call them the same way on every stack. The first four must pass on every
 commit. `test:e2e` must pass before a change merges, or at promotion where
 [§12.1](#121-continuous-integration-and-deploys) allows it. That section gives its lane.
@@ -268,7 +268,7 @@ with another, the step keeps its name and runs the combined command.
 `noFallthroughCasesInSwitch`, `noUncheckedSideEffectImports`, and `verbatimModuleSyntax`. [check: typescript-flags]
 
 **ESLint** starts from the framework's shared config (for this stack,
-`@tanstack/eslint-config`). [check: framework-rule, stated-value, lint-warnings, floating-promise, misused-promise; judgment] A rule that the framework's config turns on stays on. `.standards.json`
+`@tanstack/eslint-config`). [check: framework-rule, stated-value, lint-warnings, floating-promise, misused-promise; waiting; judgment] A rule that the framework's config turns on stays on. `.standards.json`
 lists each one that the app lowers, with the reason. Four style rules are off for every app, because
 they found no fault: `import/order`, `sort-imports`, `@typescript-eslint/array-type` and
 `@typescript-eslint/require-await`. `lint` runs with `--max-warnings 0`. Handle the failure
@@ -325,12 +325,12 @@ export default [
   with their sections.
 - **`standards-baseline.json` is an exemption file under [§5.3](#53-comments).** [check: standards:check] It holds the
   violations an app had when it adopted a rule.
-- **Put an app's own bans for a file in one config block.** [note] When two blocks set
+- **Put an app's own bans for a file in one config block.** [waiting] When two blocks set
   `no-restricted-syntax` for one file, the later block replaces the options of the earlier one. The
   same is true of `no-restricted-imports`. The shipped rules have names of their own, so an app's
   block never switches them off.
-- **In review, check that no field value is in `useState`.** [waiting] `standards/form-submit` checks only the
-  submit path. A server error (a taken email) may be there until the field is next edited.
+- **Keep no field value in `useState`.** [waiting] A server error (a taken email) may be there until the
+  field is next edited.
 
 The five steps are package scripts: `check` runs `prettier --check .`, `lint` runs `eslint`,
 `typecheck` runs `tsc --noEmit`, `test` runs `vitest`, and `test:e2e` runs
@@ -349,12 +349,12 @@ The five steps are package scripts: `check` runs `prettier --check .`, `lint` ru
 
 **Use a dash inside a module's name, and a dot only where a tool reads it.**
 
-- **A dash (kebab-case) names a module.** [check: file-name] The whole name is one concept: `app-error.ts`,
+- **A dash (kebab-case) names a module.** [check: file-name; waiting] The whole name is one concept: `app-error.ts`,
   `auth-client.ts`, `order-repo.ts`.
-- **A dot marks a delimiter a tool or the framework acts on:** [check: file-suffix] a route segment
+- **A dot marks a delimiter a tool or the framework acts on:** [check: file-suffix; waiting] a route segment
   (`posts.$postId.tsx` → `/posts/$postId`), a generated file (`*.gen.ts`), or a suffix a tool globs
   (`.test`, `.config`, `.d`).
-- **Never mark a layer with a dot** (`*.service.ts`, `*.middleware.ts`). [check: file-suffix] No tool globs those
+- **Never mark a layer with a dot** (`*.service.ts`, `*.middleware.ts`). [check: file-suffix; waiting] No tool globs those
   suffixes, and inside a file-based routes folder a dot already means a route segment.
 
 ---
@@ -383,7 +383,7 @@ give the layer names.
   list the homes. As soon as one slice owns such a module, move it out of the shared
   home.
 
-**Slices depend downward, toward shared modules, and never on each other in a loop.** [check: import-loop, indirect-loop, computed-import] A
+**Slices depend downward, toward shared modules, and never on each other in a loop.** [check: import-loop, indirect-loop, computed-import; waiting] A
 loop is a chain of imports that leads back to the slice it started from, directly or
 through other slices. Every import counts, including one that brings in only a type, one
 that runs late, and one that re-exports a name. Why: slices in a loop can only be
@@ -395,7 +395,7 @@ understood, tested, and moved together, and each new import makes the group larg
   - A slice's logic imports no component, hook or route.
 - **To remove a loop, move what both slices need into a module below them.** [judgment: design] Where that
   does not fit, pass it in as an argument.
-- **A module that wires slices together may import the slices it wires.** [check: shared-home-import, import-loop] This is the
+- **A module that wires slices together may import the slices it wires.** [check: shared-home-import, import-loop; waiting] This is the
   composition root, here the auth singleton. The slices it wires never import it back.
   The project's settings name each one.
 
@@ -420,7 +420,6 @@ Slices are under `src/`, one folder each. [check: file-name; waiting] Inside a s
 
 **No file imports itself back, directly or through other files.** [check: import-loop] In this stack the rule against
 loops covers files as well as slices, inside one folder and across folders.
-`standards/import-loop` checks it.
 
 - **What counts:** [note] `import`, `import type`, `import()`, and `export … from`, in tests and scripts
   too. A type-only import in a generated `*.gen.ts` file does not count, because the router's tree
@@ -429,7 +428,7 @@ loops covers files as well as slices, inside one folder and across folders.
   still import a file in it. After you rename a file in an old loop, change its name in the baseline
   by hand.
 - **The check follows `import.meta.glob` and an `import()` with a built path,** or refuses one that it
-  cannot follow. [check: import-loops] It also refuses an import that points up the layers.
+  cannot follow. [check: import-loops]
 
 Cross-cutting code has these fixed homes: [check: shared-home-import, test-support-import, ui-app-code; waiting]
 
@@ -487,7 +486,7 @@ The named-argument form is **a single options object**: `reconcile({ order, dryR
 The framework owns these signatures on this stack: [note]
 
 - **TanStack server functions** take input through `.validator(schema)`, and hand the handler the
-  framework's `{ data, context }` object. [check: positional-parameters; judgment] Use it as given, and translate it to your service's
+  framework's `{ data, context }` object. [judgment] Use it as given, and translate it to your service's
   shape inside the body.
 
   ```ts
@@ -717,7 +716,7 @@ auth secrets included.
   is the step that catches a leak.
 - **Build in CI through `standards/client-canary/build.mjs`**, which fails when a server value is in a
   client file. [check: client-canary; waiting] Never deploy that build.
-- **Do not use `*.server.*` file names**, which break the [§4](#4-project-structure) names. [check: file-suffix]
+- **Do not use `*.server.*` file names**, which break the [§4](#4-project-structure) names. [check: file-suffix; waiting]
 - **Do not use a guard on `import.meta.env.SSR`.** [check: server-only-marker; waiting] The client build passes with that guard in place
   and ships the secrets.
 
@@ -771,7 +770,7 @@ check('order_refunded_at_ck', sql`${t.refundedAt} IS NULL OR ${t.status} = 'refu
 ### 7.2 Data-access modules (repositories)
 
 Data access is in server-only data-access modules: plain functions over the ORM or
-driver, with no business rules. [check: query-outside-repo, sql-raw; judgment]
+driver, with no business rules. [check: query-outside-repo; judgment]
 
 - **Write one module per aggregate.** [check: query-outside-repo, query-other-handle; judgment: design] It exports plain functions that own the SQL.
   Callers (server functions, route loaders, handlers) never write queries by hand.
@@ -825,10 +824,12 @@ driver, with no business rules. [check: query-outside-repo, sql-raw; judgment]
   reconcile them in place. Child rows have no identity worth keeping, and inserting them
   again avoids reordering in place under the unique `position`.
 
-- **Get the connection from one of two shared helpers.** [check: query-outside-repo, query-other-handle; waiting] Use `conn(context)`, which returns
+- **Get the connection from one of two shared helpers.** [waiting] Use `conn(context)`, which returns
   `context?.tx ?? db`, for reads and single writes. Use `inTransaction(context, work)` for
   writers.
 - **Look up by id with `findMany`, not `findFirst`.** [check: repo-find-first]
+- **Give `sql.raw()` only text written in the code.** [check: sql-raw] Pass a value as a parameter, and a
+  name through `sql.identifier()`.
 - **Recognize a duplicate value by PostgreSQL's code `23505`.** [waiting] Drizzle wraps the driver's error, so
   read the code and the `constraint` name from the error's `cause`.
 
@@ -905,10 +906,9 @@ and ordering then change in one place for people, agents, and CI.
 The schema is in `src/db/`, and Drizzle Kit is the migration tool. [check: migration-drift; waiting]
 
 - **`db:generate`** writes the timestamped migration together with its snapshot and journal entry. [check: migration-drift, migration-snapshot, migration-journal]
-  Commit all three. `standards/migration-*` checks that they agree with each other and with the
-  schema.
+  Commit all three.
 - **Never edit or remove a migration that has reached the trunk.** [check: migration-changed] A database that ran it never runs
-  it again. `standards/migration-changed` compares it with the trunk.
+  it again.
 - **`db:migrate`** applies the pending files. [note]
 - **For SQL the schema DSL can't express**, generate an empty, tracked migration with
   `pnpm db:generate --custom`. [check: migration-journal, migration-snapshot]
@@ -949,7 +949,7 @@ details are in the [reference files](#the-stack-these-standards-assume).
 
   Why: independent calls made in sequence cost the sum of their latencies. Concurrent
   ones cost only the slowest.
-- **Never fetch after render what a screen shows on arrival.** [check: ensure-query-data, use-session; waiting]
+- **Never fetch after render what a screen shows on arrival.** [check: use-session; waiting]
   - The route's loading step starts every read the first view needs, the session
     included. The server sends the results with the page. No component fetches on mount
     what its route could have loaded.
@@ -986,7 +986,7 @@ details are in the [reference files](#the-stack-these-standards-assume).
   foreign-key columns included. [check: schema-fk-index; judgment: outside] Check the plan on realistic data before a new query on a
   large or growing table merges. Why: a missing index does not show at a hundred rows,
   and it is a sequential scan at a million.
-- **Use one transaction per unit of work, not one per helper.** [check: query-other-handle; waiting; judgment]
+- **Use one transaction per unit of work, not one per helper.** [waiting; judgment]
   - The checks a request runs (the tenant check, spending from a rate limit) and the
     work they guard share the request's transaction when they must be consistent with
     it. They share it through the enlist-or-open `context.tx` of
@@ -1026,7 +1026,7 @@ details are in the [reference files](#the-stack-these-standards-assume).
     The sum stays below the server's connection limit minus its reserved slots. Keep the
     calculation in the repository's operations notes. Why: a scale-out that exceeds the
     limit makes new connections fail under load.
-  - **Set the pool's limits.** [check: pool-options, pool-config; waiting] An idle connection outlives the time a person spends
+  - **Set the pool's limits.** [check: pool-options, pool-config; waiting; judgment: outside] An idle connection outlives the time a person spends
     thinking between actions. Acquiring a connection has a deadline. No session state
     outlives a transaction when a pooler sits in between. The reference file for the
     database gives the settings. Why: a new connection costs a handshake on the next
@@ -1160,11 +1160,10 @@ the data-access layer. [note] It owns the rules that neither of them can.
 
 A rule across fields ("an order needs at least one line item") belongs in the service. [judgment: design]
 
-`standards/service-clock` and `standards/service-random` fail a direct read of the clock or of
-`Math.random()` in service code. [check: service-clock, service-random] The clock module is `src/context/clock.ts`, or the one the
-`clockModules` setting names.
+Service code never reads the clock or `Math.random()` directly. [check: service-clock, service-random] The
+clock module is `src/context/clock.ts`, or the one the `clockModules` setting names.
 
-The shared schema is Zod, with **no `.transform()`**. [check: validator-transform] The one schema then works in both the
+The shared schema is Zod, with **no `.transform()`**. [check: validator-transform; waiting] The one schema then works in both the
 server-function validator and the form's `validators`:
 
 ```ts
@@ -1429,7 +1428,7 @@ sets the direction.
 
   Why: an agent or a designer reads one file to learn the system before changing the UI.
   A file that matches the code can be trusted without opening the stylesheet.
-- **Show the design system on a `/design-system` page in the app.** [check: design-system-page; waiting] The page has the
+- **Show the design system on a `/design-system` page in the app.** [waiting] The page has the
   theme toggle and shows:
   - every token with its name and value (color, type scale, radius, spacing, shadow,
     motion)
@@ -1601,9 +1600,8 @@ The mechanics of both checks are in
     waits, from its caller's `context`. The real clock is the default, from the shared
     module of [§8](#8-domain--service-layer-and-validation). Such code includes a rate
     limiter, a window, a response floor (a minimum response time), a deadline, a token
-    expiry, and a retry backoff. Where the stack's linter can, lint fails a direct read
-    (`Date.now()`, an argument-less `new Date()`, `performance.now()`) in service code,
-    outside that module and the edge.
+    expiry, and a retry backoff. Outside that module and the edge, service code never reads
+    the clock directly (`Date.now()`, an argument-less `new Date()`, `performance.now()`).
   - **Never race the clock.** [check: test-sleep, test-elapsed-time; judgment] A test never asserts that work took less than a fixed time
     and never sleeps to let time pass. It never relies on a burst of requests being fast
     enough to beat a refill or slow enough to span a window. It moves the clock, holds a
@@ -1631,7 +1629,7 @@ The mechanics of both checks are in
     release its work. A test of ordering or of a bound holds the queue until every
     request is in it. It never relies on concurrent requests arriving together.
   - **Do not add a slowed-down test run,** one that holds back the processor or the
-    workers to imitate a slower machine, and remove one that exists. [waiting] CI and the
+    workers to imitate a slower machine, and remove one that exists. [waiting; judgment] CI and the
     development sandboxes are modest machines, so the normal run already shows a test
     that depends on speed. Fix such a test by the rules above.
 - **No test depends on the order tests run in.** [check: vitest-config; waiting] Each test builds the state it reads, or
@@ -1740,9 +1738,8 @@ one scenario and ten faster tests.
   quiet.** [check: fixed-wait; waiting] A step that must wait on the server does one of two things. It starts waiting
   for that response (by its path and method) before the action that causes it, or it
   waits for what the page shows once the response has landed. Never wait for network
-  quiet or for a fixed pause. Lint fails both in step code. Why: a long-lived request
-  makes the step time out, and a read that moves lets the step pass without testing
-  anything.
+  quiet or for a fixed pause. Why: a long-lived request makes the step time out, and a
+  read that moves lets the step pass without testing anything.
 
 **`@smoke` marks the scenarios that run on every push.** [waiting; judgment] Tag the few scenarios that
 prove each main journey works from start to finish: one per journey, on its successful
@@ -1767,7 +1764,7 @@ path. The tagged set finishes in two minutes on one runner.
   - It has an HTTP-level test showing that it answers not-found without the flag.
   - An endpoint that signs a user in still checks their credentials.
 - **Run scenarios in parallel once the suite takes more than five minutes on one
-  worker.** [check: playwright-config; waiting] Each worker gets its own throwaway database and its own app process.
+  worker.** [waiting] Each worker gets its own throwaway database and its own app process.
   In-memory state (rate-limit counters, captured mail, a test clock) is then isolated
   with the data. A suite that shares one server and one database can only run serially,
   and its cost grows with every scenario.
@@ -1812,8 +1809,8 @@ describes.
 
 playwright-bdd compiles the feature files into Playwright specs with `bddgen`. [note]
 
-**Every page has a scenario that runs.** [check: bdd-coverage] The check `bdd-coverage` finds a page by its address or by the
-tag `@route:/clips/$id`.
+**Every page has a scenario that runs.** [check: bdd-coverage] The check finds a page by its address or by the tag
+`@route:/clips/$id`.
 
 - **Exclude `@pending` at generation** (`tags: 'not @pending'`), and keep the default `missingSteps`. [check: bdd-config]
 - **Give each Playwright worker its own database and app server.** [waiting] One shared server with
@@ -1840,7 +1837,7 @@ tag `@route:/clips/$id`.
 - **Put no logic in the route files under `src/routes/api/test/`.** [waiting] They only call into `src/test-support/`
   ([§4](#4-project-structure)).
 
-The suite's files have these fixed homes: [check: bdd-config; waiting]
+The suite's files have these fixed homes: [waiting]
 
 | Path                            | Holds                                                  |
 | ------------------------------- | ------------------------------------------------------ |
@@ -1937,13 +1934,13 @@ reorders a CI job, or touches a label, an area, a shard, or a cache. [note]
   - **When to mark.** [waiting] Mark a pull request when its review is done, no further commit is
     planned, and the push run has passed on its head commit. Why: a mark cancels a push
     run still in progress.
-  - **Who marks.** [check: ci-ready-mark] An author never marks their own pull request. Whoever reviews it marks
+  - **Who marks.** [check: ci-ready-mark; waiting] An author never marks their own pull request. Whoever reviews it marks
     it. A step in the workflow compares the two accounts. Where both are the owner's account,
     it says that the mark rests on trust, and passes.
   - **Before marking.** [judgment: people] Where the full suite runs faster on a developer machine than in
     CI, run it there before you mark. The CI run then confirms a result instead of
     finding a failure.
-  - **A new commit takes the mark off.** [check: ci-ready-mark] The same step does that, because nobody has
+  - **A new commit takes the mark off.** [check: ci-ready-mark; waiting] The same step does that, because nobody has
     reviewed the new commit.
   - A pull request that changes documentation alone needs no mark.
 - **Where the trunk deploys nothing to users, the full suite runs at promotion.** [waiting] Such a
@@ -2075,7 +2072,7 @@ it, so every branch can read any secret that check can read.
 - **Add a step that reads a protected store only to runs of the allowed branch, when the
   pipeline compiles.** [waiting] A runtime condition leaves the reference in place, and the check
   then fails every other run.
-- **Prefer short-lived credentials:** [waiting] workload identity federation for a cloud deploy
+- **Prefer short-lived credentials:** [waiting; judgment: outside] workload identity federation for a cloud deploy
   and an app installation token for repository access. Neither CI nor the deploy
   pipeline holds a personal access token.
 - **Map each secret into the one step that uses it.** [waiting]
@@ -2091,10 +2088,8 @@ job, and its name is `Smoke check`. The scheduled run makes the same
 builds and packages a deploy makes and publishes nothing. A broken deploy path then
 shows within a day of the change that broke it, or within a week on a weekly schedule.
 
-- **`ci-workflows` checks what a workflow file can prove:** [note] pinned actions and runners, tool versions
-  read from files, the token's access, secrets, path filters, the cancelled run, a time limit on every
-  job, the gate steps, the secret scan, the smoke check, the ready mark, and images. In review, look
-  at what it cannot read: a script the workflow calls, and the pipeline file of any other CI service.
+- **In review, look at what `ci-workflows` cannot read:** [judgment] a script the workflow calls, and the
+  pipeline file of any other CI service.
 - **Run CI's database as a PostgreSQL service container** at production's major version. [check: ci-image-version; waiting] Name it
   inside the test-database family, so the guard in [§11](#11-testing) accepts it.
   - CI migrates it with `db:migrate` before `test` and `test:e2e`.

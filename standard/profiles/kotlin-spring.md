@@ -178,7 +178,7 @@ sealed class OrderMatchFailure(override val code: String) : Failure {
 <!-- /slot -->
 <!-- slot: 7.5 -->
 Once the service has a PostgreSQL database, add `"references": ["postgres"]` to
-`.standards.json`. [note] The sync then copies in
+`.standards.json`. [waiting] The sync then copies in
 [`CODING_STANDARDS.postgres.md`](CODING_STANDARDS.postgres.md).
 
 - **Use HikariCP as the pool**, set through `spring.datasource.hikari.*`. [waiting] Spring Boot picks it
@@ -209,7 +209,7 @@ Once the service has a PostgreSQL database, add `"references": ["postgres"]` to
   - Give each constraint the `@field:` target (`@field:NotBlank`).
   - Mark a nested payload `@field:Valid`.
   - A non-null property needs no `@NotNull`.
-- **Write a format as a constraint when a constraint can express it.** [judgment: design] A pattern, a size, or an
+- **Write a format as a constraint when a constraint can express it.** [waiting; judgment: design] A pattern, a size, or an
   allowed set then fails at the edge with Spring's 400.
   `spring.mvc.problemdetails.enabled: true` renders that as a `ProblemDetail`.
 - **Put a rule that needs decoded content or other state in the service**, thrown as

@@ -57,11 +57,11 @@ they need Node and the `yaml` package.
 - **`ci-workflows`** reads the GitHub and Gitea workflow files
   ([§12.1](#121-continuous-integration-and-deploys)). [note]
 - **`agent-files`** counts the characters of `AGENTS.md`, `CLAUDE.md` and the rules that an agent
-  loads ([§5.4](#54-agent-instructions)). [note] No app switches it off.
+  loads ([§5.4](#54-agent-instructions)). [check: standards:check] No app switches it off.
 - **`loosening`** lists what a change loosens in these guards, for the owner's approval
-  ([§12](#12-version-control-and-workflow)). [note] No app switches it off.
+  ([§12](#12-version-control-and-workflow)). [check: standards:check] No app switches it off.
 
-The five steps are these commands: [check: ci-gate-step; waiting]
+The five steps are these commands: [waiting]
 
 | Step        | Command, from the backend root                                                      |
 | ----------- | ----------------------------------------------------------------------------------- |
@@ -85,7 +85,7 @@ suffix.
 <!-- /slot -->
 
 <!-- slot: 4 -->
-Slices are packages under `app/`, on top of a small `app.core`. [waiting] The module suffix names the
+Slices are packages under `app/`, on top of a small `app.core`. [waiting; judgment] The module suffix names the
 layer, and keeps module names unique, so a traceback names the layer:
 
 | Module | Layer |

@@ -15,7 +15,8 @@
 //                                    check's manifest does not match its folder
 //
 // Both fail when a rule has no label (scripts/labels.mjs), and when more rules wait for a
-// check than in the last commit or, on a pull request, than on the base branch.
+// check than in the last commit or, on a pull request, than on the base branch. A label
+// that only gained `waiting` may raise the number, because it corrects a wrong label.
 
 import { execFileSync } from 'node:child_process'
 import {
@@ -28,7 +29,7 @@ import {
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { judgeLabels, readLabels } from './labels.mjs'
+import { judgeLabels, readLabels, relabelled } from './labels.mjs'
 import {
   assemble,
   parseCheck,
@@ -179,7 +180,7 @@ const markdownIn = (dir) =>
       file: `${dir}/${f}`,
       text: readFileSync(join(ROOT, dir, f), 'utf8'),
     }))
-const { problems, waiting } = judgeLabels({
+const { problems, labels } = judgeLabels({
   texts: [
     { file: 'standard/core.md', text: core },
     ...markdownIn('standard/profiles').map(({ file, text }) => ({
@@ -194,25 +195,48 @@ const { problems, waiting } = judgeLabels({
   ],
   checks,
 })
-const before = waitingBefore()
-if (waiting > before)
-  problems.push(
-    `${waiting} rules wait for a check, and ${before} did before. A new rule has a check or is a judgment in the pull request that adds it (§5.4).`,
-  )
+const countWaiting = (list) => list.filter((label) => label.waiting).length
+const waiting = countWaiting(labels)
+const before = labelsBefore()
+if (before) {
+  const { corrected, weaker } = relabelled({ before, after: labels })
+  if (waiting > countWaiting(before) + corrected)
+    problems.push(
+      `${waiting} rules wait for a check, and ${countWaiting(before)} did before.${corrected > 0 ? ` ${corrected} more may, because their words are the same and only their label was corrected.` : ''} A new rule has a check or is a judgment in the pull request that adds it (§5.4).`,
+    )
+  for (const { before: old, after } of weaker)
+    console.log(
+      `For the reviewer: ${after.file}:${after.line} has the same words and lost ${lostBy(old, after)}: "${after.words.slice(0, 60)}"`,
+    )
+}
 if (problems.length > 0) {
   console.error(problems.join('\n'))
   process.exit(1)
 }
 
+/** What a label said and does not say any more. */
+function lostBy(old, now) {
+  const names = old.checks.filter((name) => !now.checks.includes(name))
+  return [...names, ...(old.waiting && !now.waiting ? ['waiting'] : [])].join(
+    ', ',
+  )
+}
+
 /**
- * How many rules wait in the last commit or, on a pull request, on the base branch. There
- * CI checks out a merge, whose first parent is the base that it was made from. The branch
- * itself may have moved on since.
+ * The labels of the last commit or, on a pull request, of the base branch. There CI checks
+ * out a merge, whose first parent is the base that it was made from. The branch itself may
+ * have moved on since. Null when nothing there can set a limit.
  */
-function waitingBefore() {
+function labelsBefore() {
   const git = (...args) =>
     execFileSync('git', ['-C', ROOT, ...args], { encoding: 'utf8' })
   const { GITHUB_BASE_REF: branch, GITHUB_REF: ref = '' } = process.env
+  if (!branch && !existsSync(join(ROOT, '.git'))) {
+    console.log(
+      'There is no git here, so the number of rules that wait for a check has no limit.',
+    )
+    return null
+  }
   let commit = 'HEAD'
   if (branch) {
     const [, parent] = /^refs\/pull\/\d+\/merge$/.test(ref)
@@ -226,8 +250,7 @@ function waitingBefore() {
     .filter((file) => file.endsWith('.md'))
     .flatMap((file) => readLabels(git('show', `${commit}:${file}`)).labels)
   // A commit from before the labels sets no limit.
-  if (labels.length === 0) return Infinity
-  return labels.filter((label) => label.waiting).length
+  return labels.length === 0 ? null : labels
 }
 
 const profiles = [loadProfile('tanstack-start')]

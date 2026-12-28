@@ -1,10 +1,17 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { cpSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import {
+  cpSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { judgeLabels, readLabels } from '../scripts/labels.mjs'
+import { judgeLabels, readLabels, relabelled } from '../scripts/labels.mjs'
 import { labelsFor, partialChecks } from '../scripts/standards-sync.mjs'
 import {
   ROOT,
@@ -125,12 +132,12 @@ const judge = (text, more = {}) =>
     texts: [{ file: 'a.md', text: `## 1. Part\n\n${text}\n`, ...more }],
     checks: CHECKS,
   })
+const waitingIn = ({ labels }) => labels.filter((l) => l.waiting).length
 
 test('a label names a rule of a check, a whole check, or standards:check', () => {
-  assert.deepEqual(
-    judge('Do. [check: a-rule, two, standards:check; waiting]'),
-    { problems: [], waiting: 1 },
-  )
+  const good = judge('Do. [check: a-rule, two, standards:check; waiting]')
+  assert.deepEqual(good.problems, [])
+  assert.equal(waitingIn(good), 1)
   assert.deepEqual(judge('Do. [check: one]').problems, [])
   assert.deepEqual(judge('Do. [check: a-rule, no-such]').problems, [
     'a.md:3: "no-such" names no check',
@@ -155,6 +162,58 @@ test('each rule of a check is in the section that its manifest cites', () => {
         .problems,
       ['checks/one: no rule of §1 has the label a-rule'],
     )
+})
+
+// ---- what changed in a label ----
+
+test('a label may gain "waiting" when the words of its rule stay the same', () => {
+  const read = (text) => readLabels(`## 1. Part\n\n${text}\n`).labels
+  const change = (before, after) => {
+    const { corrected, weaker } = relabelled({
+      before: read(before),
+      after: read(after),
+    })
+    return [corrected, weaker.length]
+  }
+  for (const [before, after, expected] of [
+    ['[check: one]', '[check: one; waiting]', [1, 0]],
+    ['[check: one, two]', '[check: two, one; waiting]', [1, 0]],
+    ['[judgment: design]', '[waiting; judgment: design]', [1, 0]],
+    // A note asks for nothing, so it has nothing to lose.
+    ['[note]', '[waiting]', [1, 0]],
+    ['[check: one]', '[waiting]', [0, 1]],
+    ['[check: one, two]', '[check: one; waiting]', [0, 1]],
+    ['[judgment]', '[waiting]', [0, 0]],
+    ['[check: one; waiting]', '[waiting]', [0, 1]],
+    ['[check: one; waiting]', '[check: one]', [0, 1]],
+    ['[waiting]', '[judgment]', [0, 1]],
+    ['[waiting]', '[note]', [0, 1]],
+    ['[waiting]', '[check: one]', [0, 0]],
+    ['[check: one]', '[check: two]', [0, 0]],
+    ['[check: one]', '[check: one]', [0, 0]],
+  ])
+    assert.deepEqual(
+      change(`**Do this.** ${before} So.`, `**Do this.** ${after} So.`),
+      expected,
+      `${before} to ${after}`,
+    )
+
+  const [checked, waits] = ['[check: one]', '[check: one; waiting]']
+  // Other line breaks are the same words, and another word is another rule.
+  assert.deepEqual(
+    change(`Do this and\nthat. ${checked}`, `Do this\nand that. ${waits}`),
+    [1, 0],
+  )
+  assert.deepEqual(change(`Do this. ${checked}`, `Do that. ${waits}`), [0, 0])
+  // Each rule of the base allows for one rule, whatever their order.
+  const list = (...labels) =>
+    labels.map((l) => `- **Do this.** ${l}`).join('\n')
+  assert.deepEqual(change(list(checked), list(waits, waits)), [1, 0])
+  assert.deepEqual(change(list(waits, checked), list(waits, waits)), [1, 0])
+  assert.deepEqual(
+    change(list('[note]', checked), list(waits, '[note]')),
+    [1, 0],
+  )
 })
 
 // ---- the build ----
@@ -217,6 +276,52 @@ test('the build refuses more waiting rules than the last commit has', () => {
     text.replace('**A new rule.** [judgment]', '**A new rule.** [waiting]'),
   )
   assert.match(build().out, MORE)
+})
+
+test('a corrected label may raise the number, and one that holds less is printed', () => {
+  const { dir, build } = makeBuild()
+  const correct = (text) =>
+    text.replace(
+      '[check: schema-nulls-distinct]',
+      '[check: schema-nulls-distinct; waiting]',
+    )
+  edit(dir, 'standard/core.md', correct)
+  const corrected = build()
+  assert.equal(corrected.code, 0, corrected.out)
+  assert.doesNotMatch(corrected.out, /For the reviewer/)
+
+  // It makes no room for a new rule that waits.
+  edit(dir, 'standard/core.md', addRule('[waiting]'))
+  const { code, out } = build()
+  assert.equal(code, 1)
+  assert.match(out, MORE)
+  assert.match(out, /did before\. 1 more may/)
+
+  // A judgment in place of `waiting` makes room for one, so the build prints it.
+  edit(dir, 'standard/core.md', (text) =>
+    text.replace(
+      '**Never run a query in a loop.** [waiting]',
+      '**Never run a query in a loop.** [judgment]',
+    ),
+  )
+  const traded = build()
+  assert.equal(traded.code, 0, traded.out)
+  assert.match(
+    traded.out,
+    /For the reviewer: standard\/core\.md:\d+ has the same words and lost waiting: "\*\*Never run a query in a loop/,
+  )
+})
+
+test('without git the build sets no limit and says so, but never on a pull request', () => {
+  const { dir, build } = makeBuild()
+  assert.doesNotMatch(build().out, /no git here/)
+  renameSync(join(dir, '.git'), join(dir, 'not-git'))
+  edit(dir, 'standard/core.md', addRule('[waiting]'))
+  const { code, out } = build()
+  assert.equal(code, 0, out)
+  assert.match(out, /no git here/)
+  assert.equal(build(['--check']).code, 0)
+  assert.notEqual(build(['--check'], { GITHUB_BASE_REF: 'main' }).code, 0)
 })
 
 test('on a pull request, the base that it was merged with sets the limit', () => {
@@ -313,9 +418,9 @@ test('a check of one part of an app holds only a part of what all parts share', 
     two,
   ])
   assert.deepEqual(partialChecks({ profiles: [front], checks }), [])
-  // Without a scope, each profile is about the whole app.
+  // Without a scope too: one of the two stacks does not bring the check.
   const everywhere = [front, back].map((p) => ({ ...p, scope: undefined }))
-  assert.deepEqual(partialChecks({ profiles: everywhere, checks }), [])
+  assert.deepEqual(partialChecks({ profiles: everywhere, checks }), [one, two])
 
   for (const [label, shown] of [
     ['[check: one-rule]', '[check: one-rule; waiting]'],
@@ -326,53 +431,105 @@ test('a check of one part of an app holds only a part of what all parts share', 
     assert.equal(labelsFor({ text: label, checks, partial: [one, two] }), shown)
 })
 
-test('the vendored copy shows what holds each rule in that app', () => {
-  const from = makeSource()
-  const copy = (config) => {
-    const app = makeApp({
-      files: {
-        '.standards.json': config,
-        'docs/local.md':
-          '---\nname: local\n---\n\n<!-- slot: 12 -->\n- **Ours.** [check: our-own-test] So.\n<!-- /slot -->\n',
-      },
-    })
-    const { code, out } = runner(app, ['--source', from])
-    assert.equal(code, 0, out)
-    return { app, text: readFileSync(join(app, 'CODING_STANDARDS.md'), 'utf8') }
-  }
-  const named = /\*\*Name your exports\.\*\* (\[[^\]]*\])/
-  const rust = copy({ profiles: ['rust-cli'], local: 'docs/local.md' })
-  assert.equal(rust.text.match(named)[1], '[waiting]')
-  assert.match(rust.text, /\[check: agent-file-size; judgment\]/)
-  assert.match(rust.text, /\*\*Ours\.\*\* \[check: our-own-test\]/)
+const source = makeSource()
+const copyOf = (app) => readFileSync(join(app, 'CODING_STANDARDS.md'), 'utf8')
+const syncedApp = (config) => {
+  const app = makeApp({
+    files: {
+      '.standards.json': config,
+      'docs/local.md':
+        '---\nname: local\n---\n\n<!-- slot: 12 -->\n- **Ours.** [check: our-own-test] So.\n<!-- /slot -->\n',
+    },
+  })
+  const { code, out } = runner(app, ['--source', source])
+  assert.equal(code, 0, out)
+  return app
+}
 
-  const mixed = copy({
-    profiles: [
+test('the vendored copy shows what holds each rule in that app', () => {
+  const nulls =
+    /\*\*Uniqueness that spans nullable columns must be `NULLS NOT DISTINCT`\*\* \(Postgres\s+15\+\)\. (\[[^\]]*\])/
+  const labelOf = (app) => copyOf(app).match(nulls)[1]
+  const rust = syncedApp({ profiles: ['rust-cli'], local: 'docs/local.md' })
+  assert.equal(labelOf(rust), '[waiting]')
+  assert.match(copyOf(rust), /\[check: agent-file-size; judgment\]/)
+  assert.match(copyOf(rust), /\*\*Ours\.\*\* \[check: our-own-test\]/)
+
+  for (const profiles of [
+    [
       { name: 'tanstack-start', scope: 'web/' },
       { name: 'rust-cli', scope: 'cli/' },
     ],
-  })
-  assert.equal(mixed.text.match(named)[1], '[check: named-export; waiting]')
-  // Both bring this one, and the web app's own rules are about the web app.
-  assert.match(mixed.text, /\[check: agent-file-size; judgment\]/)
-  assert.match(
-    mixed.text,
-    /\*\*Export named entry points from logic modules\.\*\* \[check: named-export\]/,
-  )
+    ['tanstack-start', 'rust-cli'],
+  ]) {
+    const mixed = syncedApp({ profiles })
+    assert.equal(labelOf(mixed), '[check: schema-nulls-distinct; waiting]')
+    // Both bring this one, and the web app's own rules are about the web app.
+    assert.match(copyOf(mixed), /\[check: agent-file-size; judgment\]/)
+    assert.match(
+      copyOf(mixed),
+      /\*\*Look up by id with `findMany`, not `findFirst`\.\*\* \[check: repo-find-first\]/,
+    )
+  }
 
-  const start = copy({ checks: {} })
-  assert.equal(start.text.match(named)[1], '[check: named-export]')
+  // A local profile without a scope is no part of the app.
+  const start = syncedApp({ checks: {}, local: 'docs/local.md' })
+  assert.equal(labelOf(start), '[check: schema-nulls-distinct]')
   // Switching a check off changes the copy, although the commit is the same.
   writeFileSync(
-    join(start.app, '.standards.json'),
-    JSON.stringify({ checks: { 'tanstack-lint': { off: 'a reason' } } }),
+    join(start, '.standards.json'),
+    JSON.stringify({
+      checks: { 'postgres-schema': { off: 'a reason' } },
+      local: 'docs/local.md',
+    }),
   )
-  assert.match(runner(start.app, ['--source', from]).out, /rebuilt/)
-  assert.equal(
-    readFileSync(join(start.app, 'CODING_STANDARDS.md'), 'utf8').match(
-      named,
-    )[1],
-    '[waiting]',
-  )
-  assert.match(runner(start.app, ['--source', from]).out, /already up to date/)
+  assert.match(runner(start, ['--source', source]).out, /rebuilt/)
+  assert.equal(labelOf(start), '[waiting]')
+  assert.match(runner(start, ['--source', source]).out, /already up to date/)
+})
+
+test('--check refuses a label whose check the app lacks or has switched off', () => {
+  for (const config of [
+    { profiles: ['rust-cli'], local: 'docs/local.md' },
+    {
+      checks: { 'tanstack-lint': { off: 'a reason' } },
+      local: 'docs/local.md',
+    },
+  ]) {
+    const app = syncedApp(config)
+    const check = () => {
+      const { code, out } = runner(app, ['--check'])
+      return { code, refused: /has no such check/.test(out), out }
+    }
+    // The app's own label names a check of its own, and that is no fault.
+    assert.equal(check().refused, false)
+
+    // What a runner from before the labels leaves: the labels as they are written, with a
+    // hash that agrees.
+    const relabel = (change) => {
+      edit(app, 'CODING_STANDARDS.md', change)
+      const body = copyOf(app).replace(/^<!--[\s\S]*?-->\n\n/, '')
+      const hash = createHash('sha256').update(body).digest('hex')
+      edit(app, '.standards-version', (text) =>
+        JSON.stringify({ ...JSON.parse(text), bodyHash: `sha256:${hash}` }),
+      )
+    }
+    relabel((text) =>
+      text.replace(
+        /(\*\*Never merge a `TODO` or `FIXME`\.\*\*) \[waiting\]/,
+        '$1 [check: no-todo; waiting]',
+      ),
+    )
+    const { code, out } = check()
+    assert.equal(code, 1)
+    assert.match(
+      out,
+      /CODING_STANDARDS\.md says that no-todo holds a rule, and this app has no such check\. Copy the current scripts\/standards-sync\.mjs/,
+    )
+    // A copy from before the labels has none.
+    relabel((text) =>
+      text.replace(/ \[(check: |waiting|judgment|note)[^\]]*\]/g, ''),
+    )
+    assert.equal(check().refused, false)
+  }
 })

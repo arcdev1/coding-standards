@@ -54,12 +54,13 @@
 //   --check    Network-free: recompute the local body hash (and each reference's, each
 //              check file's and each local profile's hash) and compare them to
 //              .standards-version; fail if a vendored file was hand-edited, a local
-//              profile changed without a re-sync, or a check of the app's profiles is
-//              missing. Fail too if a check is not wired in, or the baseline grew. Run
-//              the lint rules with their own config, where no comment or block of the app
-//              can hide a violation. A rule that needs types is left to the app's lint
-//              script, and --check looks that nothing switches it off. ESLint needs the
-//              app's packages installed.
+//              profile changed without a re-sync, a check of the app's profiles is
+//              missing, or a label names a check that the app does not have. Fail too if
+//              a check is not wired in, or the baseline grew. Run the lint rules with
+//              their own config, where no comment or block of the app can hide a
+//              violation. A rule that needs types is left to the app's lint script, and
+//              --check looks that nothing switches it off. ESLint needs the app's
+//              packages installed.
 //   --init     Print what this app still has to do to adopt the standard, with the
 //              exact commands and lines. Syncs first when no check is vendored yet, and
 //              edits no file of the app's own.
@@ -176,6 +177,12 @@ const labelNames = ({ name, rules }) => [
   ...rules.map(({ id }) => id.replace(/^standards\//, '')),
 ]
 
+const CHECK_LABEL = /\[check: ([\w:, -]+)((?:; [\w: ]+)*)\](?!\()/g
+
+/** Every name that a label may give to one of these checks. */
+const namesHere = (checks) =>
+  new Set(['standards:check', ...checks.flatMap(labelNames)])
+
 /**
  * The text with its labels as they hold in one app. `checks` are the manifests of the
  * checks that the app has. One that it lacks holds nothing there, so its name gives way to
@@ -183,28 +190,24 @@ const labelNames = ({ name, rules }) => [
  * label says `waiting` too.
  */
 export function labelsFor({ text, checks, partial = [] }) {
-  const here = new Set(['standards:check', ...checks.flatMap(labelNames)])
+  const here = namesHere(checks)
   const inPart = new Set(partial.flatMap(labelNames))
-  return text.replace(
-    /\[check: ([\w:, -]+)((?:; [\w: ]+)*)\](?!\()/g,
-    (label, names, rest) => {
-      const named = names.split(', ')
-      const held = named.filter((name) => here.has(name))
-      if (held.length === named.length && !held.some((n) => inPart.has(n)))
-        return label
-      const others = rest.split('; ').filter((p) => p && p !== 'waiting')
-      const check = held.length > 0 ? [`check: ${held.join(', ')}`] : []
-      return `[${[...check, 'waiting', ...others].join('; ')}]`
-    },
-  )
+  return text.replace(CHECK_LABEL, (label, names, rest) => {
+    const named = names.split(', ')
+    const held = named.filter((name) => here.has(name))
+    if (held.length === named.length && !held.some((n) => inPart.has(n)))
+      return label
+    const others = rest.split('; ').filter((p) => p && p !== 'waiting')
+    const check = held.length > 0 ? [`check: ${held.join(', ')}`] : []
+    return `[${[...check, 'waiting', ...others].join('; ')}]`
+  })
 }
 
 /**
- * The checks that hold only a part of an app. A profile with a scope is about that part
- * alone, and so are the checks it brings, unless every other profile brings them too.
+ * The checks that hold only a part of an app: those that one of its profiles brings and
+ * another does not. `profiles` are the stacks of the app and its other scoped parts.
  */
 export function partialChecks({ profiles, checks }) {
-  if (!profiles.some(({ scope }) => scope)) return []
   return checks.filter(({ name }) => {
     const bring = profiles.filter((profile) => profile.checks.includes(name))
     return bring.length > 0 && bring.length < profiles.length
@@ -740,7 +743,8 @@ async function runCheck(dest) {
   }
   const { local } = readConfig(dest)
   const recorded = meta.localHashes ?? {}
-  for (const { entry, hash } of readLocalProfiles({ dest, local })) {
+  const locals = readLocalProfiles({ dest, local })
+  for (const { entry, hash } of locals) {
     if (recorded[entry.path] !== hash) {
       console.error(
         `standards:check FAILED — local profile ${entry.path} changed since the last sync.\n` +
@@ -754,6 +758,7 @@ async function runCheck(dest) {
   // Wiring and baseline are read through the vendored manifests, so they say nothing
   // until those are intact.
   if (problems.length === 0) {
+    problems.push(...labelProblems({ dest, meta, checks, locals }))
     for (const check of checks) {
       const unwired = await wiringProblems({ dest, check })
       problems.push(...unwired)
@@ -782,6 +787,32 @@ async function runCheck(dest) {
     console.log(
       `Not run here, because ${typed.length > 1 ? 'they need' : 'it needs'} types: ${typed.join(', ')}. The app's own \`lint\` script runs ${typed.length > 1 ? 'them' : 'it'}.`,
     )
+}
+
+/**
+ * The labels that name a check this app does not have. A runner from before the labels
+ * copies them as they are written for an app with every check. A local profile's lines
+ * are the app's own, and so are the checks that they name.
+ */
+function labelProblems({ dest, meta, checks, locals }) {
+  const here = namesHere(checks)
+  const own = new Set(locals.flatMap(({ text }) => lf(text).split('\n')))
+  return [STANDARD_PATH, ...Object.keys(meta.referenceHashes ?? {})].flatMap(
+    (file) => {
+      const lines = lf(readFileSync(join(dest, file), 'utf8')).split('\n')
+      const missing = lines
+        .filter((line) => !own.has(line))
+        .flatMap((line) => [...line.matchAll(CHECK_LABEL)])
+        .flatMap(([, names]) => names.split(', '))
+        .filter((name) => !here.has(name))
+      const names = [...new Set(missing)]
+      if (names.length === 0) return []
+      const more = names.length > 3 ? ` and ${names.length - 3} more` : ''
+      return [
+        `${file} says that ${names.slice(0, 3).join(', ')}${more} hold${names.length > 1 ? '' : 's'} a rule, and this app has no such check. Copy the current scripts/standards-sync.mjs and re-run \`pnpm standards:sync\`.`,
+      ]
+    },
+  )
 }
 
 // ---- checks: vendored files, wiring, baseline ----

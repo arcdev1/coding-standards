@@ -104,8 +104,9 @@ A label in each rule says what holds it:
 
 In a label with two parts, the check holds what it can see, and the rest waits or is a
 judgment. A list or a table shares the label of the rule above it, unless its lines have
-their own. Each check is in `standards/`, and its `check.json` lists its rules. One that is
-not there holds nothing here. `standards:check` is the script itself.
+their own. A name is a rule, listed as `standards/<name>` in `standards/<check>/check.json`,
+or a whole check. A name that no `check.json` there has holds nothing here. `standards:check`
+is the script itself. `loosening` fails nothing: it lists, and the approval job decides.
 
 ---
 
@@ -130,9 +131,8 @@ in the primitive reaches every caller.
   - Use a well-known, maintained library or the platform's own formatter.
   - Exactly one wrapper module, which the app owns, imports each such library. Every
     other module calls the wrapper.
-  - Lint fails an import of the library anywhere else. Lint also fails the platform's
-    display formatting outside the wrapper: locale-string methods, the built-in date and
-    number formatters, and fixed-point rounding for display.
+  - No other module uses the platform's display formatting: locale-string methods, the
+    built-in date and number formatters, and fixed-point rounding for display.
   - Why: the wrapper sets the locale and the time zone once, so a server render and a
     client render print the same text. Replacing the library changes one file.
 - **Never edit generated code by hand.** [waiting] A file that a generator writes changes only
@@ -152,7 +152,7 @@ in the primitive reaches every caller.
   switched off, suspect the design, not the configuration.
 - **Import through a stable path from the project root**, not a deep relative chain
   (`../../..`). [check: import-alias, parent-chain, slice-import; waiting] Use relative imports only for siblings inside the same slice.
-- **Name your exports.** [check: named-export] The import name then stays the same everywhere, and a text
+- **Name your exports.** [check: named-export; waiting] The import name then stays the same everywhere, and a text
   search finds it.
 
 <!-- profile: 1 -->
@@ -161,9 +161,9 @@ in the primitive reaches every caller.
 
 ## 2. Formatting, lint, and types (automated)
 
-Tools enforce these rules. [note] **Do not flag them in review.** Run the command.
+Tools enforce these rules. [note] Run the command.
 
-**The gate.** [check: gate-script, gate-arguments, source-file, ci-gate-step] Every project sets up the same five steps under the same names, so people,
+**The gate.** [check: gate-script, gate-arguments, source-file, ci-gate-step; waiting] Every project sets up the same five steps under the same names, so people,
 agents, and CI call them the same way on every stack. The first four must pass on every
 commit. `test:e2e` must pass before a change merges, or at promotion where
 [§12.1](#121-continuous-integration-and-deploys) allows it. That section gives its lane.
@@ -224,7 +224,7 @@ give the layer names.
   list the homes. As soon as one slice owns such a module, move it out of the shared
   home.
 
-**Slices depend downward, toward shared modules, and never on each other in a loop.** [check: import-loop, indirect-loop, computed-import] A
+**Slices depend downward, toward shared modules, and never on each other in a loop.** [check: import-loop, indirect-loop, computed-import; waiting] A
 loop is a chain of imports that leads back to the slice it started from, directly or
 through other slices. Every import counts, including one that brings in only a type, one
 that runs late, and one that re-exports a name. Why: slices in a loop can only be
@@ -236,7 +236,7 @@ understood, tested, and moved together, and each new import makes the group larg
   - A slice's logic imports no component, hook or route.
 - **To remove a loop, move what both slices need into a module below them.** [judgment: design] Where that
   does not fit, pass it in as an argument.
-- **A module that wires slices together may import the slices it wires.** [check: shared-home-import, import-loop] This is the
+- **A module that wires slices together may import the slices it wires.** [check: shared-home-import, import-loop; waiting] This is the
   composition root, here the auth singleton. The slices it wires never import it back.
   The project's settings name each one.
 
@@ -491,7 +491,7 @@ applies the same rule to state in code, and to the moves between states.
 ### 7.2 Data-access modules (repositories)
 
 Data access is in server-only data-access modules: plain functions over the ORM or
-driver, with no business rules. [check: query-outside-repo, sql-raw; judgment]
+driver, with no business rules. [check: query-outside-repo; judgment]
 
 - **Write one module per aggregate.** [check: query-outside-repo, query-other-handle; judgment: design] It exports plain functions that own the SQL.
   Callers (server functions, route loaders, handlers) never write queries by hand.
@@ -633,7 +633,7 @@ details are in the [reference files](#the-stack-these-standards-assume).
 
   Why: independent calls made in sequence cost the sum of their latencies. Concurrent
   ones cost only the slowest.
-- **Never fetch after render what a screen shows on arrival.** [check: ensure-query-data, use-session; waiting]
+- **Never fetch after render what a screen shows on arrival.** [check: use-session; waiting]
   - The route's loading step starts every read the first view needs, the session
     included. The server sends the results with the page. No component fetches on mount
     what its route could have loaded.
@@ -670,7 +670,7 @@ details are in the [reference files](#the-stack-these-standards-assume).
   foreign-key columns included. [check: schema-fk-index; judgment: outside] Check the plan on realistic data before a new query on a
   large or growing table merges. Why: a missing index does not show at a hundred rows,
   and it is a sequential scan at a million.
-- **Use one transaction per unit of work, not one per helper.** [check: query-other-handle; waiting; judgment]
+- **Use one transaction per unit of work, not one per helper.** [waiting; judgment]
   - The checks a request runs (the tenant check, spending from a rate limit) and the
     work they guard share the request's transaction when they must be consistent with
     it. They share it through the enlist-or-open `context.tx` of
@@ -710,7 +710,7 @@ details are in the [reference files](#the-stack-these-standards-assume).
     The sum stays below the server's connection limit minus its reserved slots. Keep the
     calculation in the repository's operations notes. Why: a scale-out that exceeds the
     limit makes new connections fail under load.
-  - **Set the pool's limits.** [check: pool-options, pool-config; waiting] An idle connection outlives the time a person spends
+  - **Set the pool's limits.** [check: pool-options, pool-config; waiting; judgment: outside] An idle connection outlives the time a person spends
     thinking between actions. Acquiring a connection has a deadline. No session state
     outlives a transaction when a pooler sits in between. The reference file for the
     database gives the settings. Why: a new connection costs a handshake on the next
@@ -966,7 +966,7 @@ sets the direction.
 
   Why: an agent or a designer reads one file to learn the system before changing the UI.
   A file that matches the code can be trusted without opening the stylesheet.
-- **Show the design system on a `/design-system` page in the app.** [check: design-system-page; waiting] The page has the
+- **Show the design system on a `/design-system` page in the app.** [waiting] The page has the
   theme toggle and shows:
   - every token with its name and value (color, type scale, radius, spacing, shadow,
     motion)
@@ -1108,9 +1108,8 @@ from 320px. Level AAA is not a target.
     waits, from its caller's `context`. The real clock is the default, from the shared
     module of [§8](#8-domain--service-layer-and-validation). Such code includes a rate
     limiter, a window, a response floor (a minimum response time), a deadline, a token
-    expiry, and a retry backoff. Where the stack's linter can, lint fails a direct read
-    (`Date.now()`, an argument-less `new Date()`, `performance.now()`) in service code,
-    outside that module and the edge.
+    expiry, and a retry backoff. Outside that module and the edge, service code never reads
+    the clock directly (`Date.now()`, an argument-less `new Date()`, `performance.now()`).
   - **Never race the clock.** [check: test-sleep, test-elapsed-time; judgment] A test never asserts that work took less than a fixed time
     and never sleeps to let time pass. It never relies on a burst of requests being fast
     enough to beat a refill or slow enough to span a window. It moves the clock, holds a
@@ -1138,7 +1137,7 @@ from 320px. Level AAA is not a target.
     release its work. A test of ordering or of a bound holds the queue until every
     request is in it. It never relies on concurrent requests arriving together.
   - **Do not add a slowed-down test run,** one that holds back the processor or the
-    workers to imitate a slower machine, and remove one that exists. [waiting] CI and the
+    workers to imitate a slower machine, and remove one that exists. [waiting; judgment] CI and the
     development sandboxes are modest machines, so the normal run already shows a test
     that depends on speed. Fix such a test by the rules above.
 - **No test depends on the order tests run in.** [check: vitest-config; waiting] Each test builds the state it reads, or
@@ -1238,9 +1237,8 @@ one scenario and ten faster tests.
   quiet.** [check: fixed-wait; waiting] A step that must wait on the server does one of two things. It starts waiting
   for that response (by its path and method) before the action that causes it, or it
   waits for what the page shows once the response has landed. Never wait for network
-  quiet or for a fixed pause. Lint fails both in step code. Why: a long-lived request
-  makes the step time out, and a read that moves lets the step pass without testing
-  anything.
+  quiet or for a fixed pause. Why: a long-lived request makes the step time out, and a
+  read that moves lets the step pass without testing anything.
 
 **`@smoke` marks the scenarios that run on every push.** [waiting; judgment] Tag the few scenarios that
 prove each main journey works from start to finish: one per journey, on its successful
@@ -1265,7 +1263,7 @@ path. The tagged set finishes in two minutes on one runner.
   - It has an HTTP-level test showing that it answers not-found without the flag.
   - An endpoint that signs a user in still checks their credentials.
 - **Run scenarios in parallel once the suite takes more than five minutes on one
-  worker.** [check: playwright-config; waiting] Each worker gets its own throwaway database and its own app process.
+  worker.** [waiting] Each worker gets its own throwaway database and its own app process.
   In-memory state (rate-limit counters, captured mail, a test clock) is then isolated
   with the data. A suite that shares one server and one database can only run serially,
   and its cost grows with every scenario.
@@ -1399,13 +1397,13 @@ reorders a CI job, or touches a label, an area, a shard, or a cache. [note]
   - **When to mark.** [waiting] Mark a pull request when its review is done, no further commit is
     planned, and the push run has passed on its head commit. Why: a mark cancels a push
     run still in progress.
-  - **Who marks.** [check: ci-ready-mark] An author never marks their own pull request. Whoever reviews it marks
+  - **Who marks.** [check: ci-ready-mark; waiting] An author never marks their own pull request. Whoever reviews it marks
     it. A step in the workflow compares the two accounts. Where both are the owner's account,
     it says that the mark rests on trust, and passes.
   - **Before marking.** [judgment: people] Where the full suite runs faster on a developer machine than in
     CI, run it there before you mark. The CI run then confirms a result instead of
     finding a failure.
-  - **A new commit takes the mark off.** [check: ci-ready-mark] The same step does that, because nobody has
+  - **A new commit takes the mark off.** [check: ci-ready-mark; waiting] The same step does that, because nobody has
     reviewed the new commit.
   - A pull request that changes documentation alone needs no mark.
 - **Where the trunk deploys nothing to users, the full suite runs at promotion.** [waiting] Such a
@@ -1537,7 +1535,7 @@ it, so every branch can read any secret that check can read.
 - **Add a step that reads a protected store only to runs of the allowed branch, when the
   pipeline compiles.** [waiting] A runtime condition leaves the reference in place, and the check
   then fails every other run.
-- **Prefer short-lived credentials:** [waiting] workload identity federation for a cloud deploy
+- **Prefer short-lived credentials:** [waiting; judgment: outside] workload identity federation for a cloud deploy
   and an app installation token for repository access. Neither CI nor the deploy
   pipeline holds a personal access token.
 - **Map each secret into the one step that uses it.** [waiting]

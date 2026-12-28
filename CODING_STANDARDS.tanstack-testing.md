@@ -11,7 +11,7 @@ coverage](CODING_STANDARDS.md#111-end-to-end-coverage).
 ## 1. Accessibility checks
 
 - **Read `src/styles.css` as text in the token test** (`readFileSync`), because Vitest stubs
-  stylesheet imports. [check: accessibility-check; waiting] The test takes `:root` for light, and `.dark` over it for dark.
+  stylesheet imports. [waiting] The test takes `:root` for light, and `.dark` over it for dark.
 - **List `styles.css` in `forceRerunTriggers`** in `vitest.config.ts`. [waiting] A token change then
   reruns the token test under a related-files run.
 - **Use `@axe-core/playwright` for the browser check**, with

@@ -18,12 +18,12 @@ code is held to the check. `standards:check` still fails between the sync and th
 Every rule of the standard says what holds it, in a label: a check, a judgment with its reason, or
 `waiting`. No rule changes its meaning, and nothing is deleted.
 
-**What an app does:** copy the new `scripts/standards-sync.mjs` into the app, then sync. An app that
-syncs with the older runner gets the same labels, and some of them name checks that it does not have.
-No code of the app's own has to change.
+**What an app does:** copy the new `scripts/standards-sync.mjs` into the app, then sync. The older
+runner copies the labels unchanged, and some of them then name checks that the app does not have. The
+new runner's `--check` fails on those. No code of the app's own has to change.
 
-**What the labels show.** 528 labels say `waiting`: a tool could decide the rule, or a part of it, and
-no check does so yet. 153 of them are in the core. 237 are in the four profiles other than
+**What the labels show.** 549 labels say `waiting`: a tool could decide the rule, or a part of it, and
+no check does so yet. 159 of them are in the core. 241 are in the four profiles other than
 `tanstack-start`, whose linters `standards:check` does not look at. A reviewer reads the diff against
 those rules by hand, as before.
 
@@ -32,11 +32,14 @@ Added:
 - A label on each rule of the core, the profiles and the references. The core's "How to use this
   document" says what each label means.
 - The runner puts `waiting` where a label names a check that the app does not have or has switched off.
-  In an app whose profiles have a scope, it adds `waiting` where only some of them bring the check. The
-  labels of a local profile stay as they are.
+  In an app with several profiles, it adds `waiting` where only some of them bring the check. The labels
+  of a local profile stay as they are. `--check` fails on a label whose check the app does not have.
 - `node scripts/build.mjs` refuses a rule without a label, a label that names no check, a check whose
   rule no label names in the section that it cites, and more waiting rules than the last commit has or,
-  on a pull request, than its base branch has.
+  on a pull request, than its base branch has. A label that only gained `waiting` is allowed, and one
+  that lost a check or `waiting` is printed for the reviewer.
+- `tanstack-start` §7.2 states the rule of the check `sql-raw`, which no text had: give `sql.raw()` only
+  text written in the code.
 
 Changed, with no change in what passes:
 
@@ -44,6 +47,9 @@ Changed, with no change in what passes:
   most. The reviewer also reads the diff against the other waiting rules of the sections that it touches,
   and looks for what an item leaves to a check that the app does not have.
 - `tanstack-start` §2: the list of checks is shorter, because the labels show which rules each one holds.
+- Core §2 no longer says "Do not flag them in review". The label of each rule says whether a check holds
+  it in that app.
+- Sentences that only repeated a label are gone, such as "`standards/import-loop` checks it."
 
 **Not yet:** an app's own rules need no label, and no check looks for one.
 

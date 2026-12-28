@@ -74,7 +74,7 @@ rules that an agent loads ([§5.4](#54-agent-instructions)). No app switches it 
 <!-- /slot -->
 
 <!-- slot: 3 -->
-A slice's entry point is the bare module (`src/preview.rs`). [waiting] Its layers are child modules named
+A slice's entry point is the bare module (`src/preview.rs`). [waiting; judgment] Its layers are child modules named
 for the layer (`preview::db`).
 <!-- /slot -->
 
@@ -232,7 +232,7 @@ covered by [§9](#9-errors-and-middleware) and [§11.1](#111-end-to-end-coverage
   - `PGHOST` points at that socket, or at an empty directory when the scenario starts none.
   - That environment is the guard §11 requires, since no run can reach the development server.
 - **Stub only programs that leave the machine, never return or are random** (`gh`, `tail -F`,
-  `openssl rand`). [judgment] Write each stub as a shell script, first on `PATH`. psql, git and the tool's
+  `openssl rand`). [waiting; judgment] Write each stub as a shell script, first on `PATH`. psql, git and the tool's
   own modules run for real, with no mock crate and no trait-object fake.
 - **Take test ports from a band derived from a hash of `CARGO_MANIFEST_DIR`**, so two
   worktrees' suites run at once. [waiting] Scenarios sharing a band or stub hold one static `Mutex`.

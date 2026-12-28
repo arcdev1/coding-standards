@@ -247,9 +247,6 @@ export async function run({ app, settings = {} }) {
   assertLooked({ app, issues: all, ignores })
   assertLooked({ app, issues: shipped, ignores })
   const inApp = isJudged(app)
-  const entries = entriesOf(app)
-  const isStarted = (file) =>
-    entries.some((e) => `${file}/`.startsWith(`${e}/`))
   const unused = new Set(all.map((issue) => `${issue.type} ${placeOf(issue)}`))
   const findings = [
     ...all.map((issue) => ({ rule: RULE_OF[issue.type], ...issue })),
@@ -263,7 +260,6 @@ export async function run({ app, settings = {} }) {
   ]
     .filter(({ name, file }) => name !== PLANTED && inApp(file))
     .filter(({ file }) => !ignores(file))
-    .filter(({ type, file }) => type === 'files' || !isStarted(file))
     .map((issue) => ({ ...issue, at: placeOf(issue) }))
   return {
     findings,

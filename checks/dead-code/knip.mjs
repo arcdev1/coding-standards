@@ -169,8 +169,8 @@ function usedByConfigs(dir) {
   })
 }
 
-/** The settings for the package in `folder`. */
-function configFor({ app, folder, production }) {
+/** What starts by its name in the package in `folder`. */
+function startsIn({ app, folder, production }) {
   const dir = join(app, folder)
   const named = entriesOf(app)
     .map((path) => posix.relative(folder, path))
@@ -185,19 +185,26 @@ function configFor({ app, folder, production }) {
     ...(areRoutesNamed({ app, folder }) ? ROUTES : []),
     ...named,
   ]
+  return production
+    ? [...byName, ...usersBeside(dir), ...usedByConfigs(dir)]
+    : [
+        ...byName,
+        `{features,e2e}/**/*.${CODE}`,
+        `**/*.{test,spec}{,-d}.${CODE}`,
+        `*.config.${CODE}`,
+      ]
+}
+
+const doesOffer = ({ app, folder }) =>
+  readJson(join(app, folder, 'package.json')).exports !== undefined
+
+/** The settings for the package in `folder`. */
+function configFor({ app, folder, production }) {
   return {
     // knip starts from a file that another package imports by the name of this one, and
     // judges no export of such a file without this.
-    includeEntryExports:
-      readJson(join(dir, 'package.json')).exports !== undefined,
-    entry: production
-      ? [...byName, ...usersBeside(dir), ...usedByConfigs(dir)]
-      : [
-          ...byName,
-          `{features,e2e}/**/*.${CODE}`,
-          `**/*.{test,spec}{,-d}.${CODE}`,
-          `*.config.${CODE}`,
-        ],
+    includeEntryExports: doesOffer({ app, folder }),
+    entry: startsIn({ app, folder, production }),
     // What ships has to be in this list as a whole. knip judges no file that one outside
     // the list imports, and says nothing. CSS brings in packages.
     project: [
@@ -208,6 +215,16 @@ function configFor({ app, folder, production }) {
     ],
   }
 }
+
+/** The files that `includeEntryExports` judges too, and that no import has to use. */
+const startsWhereOffered = ({ app, production }) =>
+  packagesOf(app)
+    .filter((folder) => doesOffer({ app, folder }))
+    .flatMap((folder) =>
+      startsIn({ app, folder, production })
+        .filter((pattern) => !pattern.startsWith('!'))
+        .map((pattern) => posix.join(folder, pattern.replace(/!$/, ''))),
+    )
 
 /**
  * What git ignores beside src/, such as the output of a build. knip does not ask git itself,
@@ -319,6 +336,12 @@ export default function knipConfig({ production = false } = {}) {
       '**/*.gen.*': ['exports', 'types'],
       // It ships in the server, and it is for tests (§4).
       ...(production && { '**/src/test-support/**': ['exports', 'files'] }),
+      ...Object.fromEntries(
+        startsWhereOffered({ app, production }).map((pattern) => [
+          pattern,
+          ['exports', 'types'],
+        ]),
+      ),
     },
     compilers: Object.fromEntries(
       EXTENSIONS.map((extension) => {

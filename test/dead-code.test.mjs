@@ -892,6 +892,23 @@ test('a package that offers a file in "exports" does not use it', async () => {
   }
 })
 
+test('in an app with "exports", what a tool finds by name counts as used', async () => {
+  const app = shopWith({
+    'package.json': {
+      ...PACKAGE,
+      scripts: { ...PACKAGE.scripts, jobs: 'node src/jobs/run.ts' },
+      exports: { './money': './src/lib/money.ts' },
+    },
+    'src/jobs/run.ts': 'export const last = 1\n',
+    'src/order/total.ts': `${SHOP['src/order/total.ts']}export const half = 1\n`,
+  })
+  const listed = async () =>
+    (await run({ app })).findings.map(({ rule, at }) => `${rule} ${at}`)
+  assert.deepEqual(await listed(), [`${EXPORT} src/order/total.ts#half`])
+  rmSync(join(app, 'src/routeTree.gen.ts'))
+  assert.deepEqual(await listed(), [`${EXPORT} src/order/total.ts#half`])
+})
+
 describe('knip', { concurrency: 3 }, () => {
   for (const [name, work] of waiting) each(name, work)
 })

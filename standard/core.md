@@ -497,7 +497,7 @@ driver, with no business rules. [check: query-outside-repo; judgment]
   Callers (server functions, route loaders, handlers) never write queries by hand.
 - **Take one argument holding `context` and `query`, and no positional parameters.** [check: repo-one-argument; waiting]
   Every exported function takes a single argument with up to two parts:
-  - **`context`** carries cross-cutting concerns. [waiting]
+  - **`context`** carries cross-cutting concerns. [check: optional-scope; waiting]
     - Its only optional field is the transaction. The transaction is enlist-or-open: the
       function uses the caller's transaction, or opens one. Several calls can then run
       as one atomic unit.
@@ -511,7 +511,7 @@ driver, with no business rules. [check: query-outside-repo; judgment]
   - **`query`** holds the call's own parameters: the lookup criteria (`{ email }`) or
     the write payload (`{ id, expectedVersion, input }`). [waiting]
 - **Make owner scope a required, closed value on `context`, so that a missing scope
-  fails closed.** [check: repo-permission; waiting] This applies when rows belong to owners and a caller may see only its
+  fails closed.** [check: repo-permission, optional-scope; waiting] This applies when rows belong to owners and a caller may see only its
   own.
   - Type the scope as a closed union with no unset state: `{ kind: 'owner'; ownerId } |
     { kind: 'all' }`. The `all` case is only for a caller the service has cleared to
@@ -670,7 +670,7 @@ details are in the [reference files](#the-stack-these-standards-assume).
   foreign-key columns included. [check: schema-fk-index; judgment: outside] Check the plan on realistic data before a new query on a
   large or growing table merges. Why: a missing index does not show at a hundred rows,
   and it is a sequential scan at a million.
-- **Use one transaction per unit of work, not one per helper.** [waiting; judgment]
+- **Use one transaction per unit of work, not one per helper.** [check: session-setting; waiting; judgment]
   - The checks a request runs (the tenant check, spending from a rate limit) and the
     work they guard share the request's transaction when they must be consistent with
     it. They share it through the enlist-or-open `context.tx` of
@@ -678,7 +678,7 @@ details are in the [reference files](#the-stack-these-standards-assume).
   - A helper never opens a transaction of its own around one statement.
   - A read that needs no consistency across statements runs without an explicit
     transaction, unless a transaction-local setting (a row-level-security tenant id)
-    requires one.
+    requires one. Such a setting is never one of the session.
 
   Why: each `BEGIN` and `COMMIT` is a round trip, and a chain of short transactions is
   not atomic where a single one would be.
@@ -749,10 +749,21 @@ the data-access layer. [note] It owns the rules that neither of them can.
   which is their one home. The schema's check repeats some of this on purpose. That is
   safe **only because the operations are idempotent**, so never duplicate one that is
   not.
-- **Take the owner from `context`, never from the payload.** [waiting] The input type carries no
-  owner id. The service takes it from the session on `context`, so a client cannot
-  assign ownership by editing its request.
-- **`input` is what the client sent. `context` is what the server supplies.** [waiting] The
+- **Take the owner from `context`, never from the payload.** [check: owner-from-request; waiting; judgment] The input
+  type carries no owner id. The service takes it from the session on `context`, so a client
+  cannot assign ownership by editing its request.
+  - The lint rule finds a value from the request that goes into the `context` of a call. It
+    does not see an owner that goes on as a plain argument or in `query`.
+  - An administrator, or a member of several organizations, may pick another account. The
+    input type then names it, and the service checks that this caller may pick it, before
+    it uses the id.
+  - The lint rule reports that account too, because it cannot tell whether the right was
+    checked. Check the right, then disable the rule on that line, and give as the reason
+    where the right is checked. That is no deviation, for the code complies
+    ([§5.3](#53-comments)). A comment without a reason is refused.
+  - An input type looks the same with that check and without it. The reviewer finds the
+    check for each account id that an input type holds, and reads each such reason.
+- **`input` is what the client sent. `context` is what the server supplies.** [check: owner-from-request; waiting] The
   service validates `input` and never trusts it for identity or scope. Middleware at the
   edge fills `context` with two kinds of thing:
   - **Who is acting:** [waiting] the user, the organization, the role. These are required and come
@@ -802,7 +813,7 @@ the data-access layer. [note] It owns the rules that neither of them can.
 
   | Suffix | What it is |
   | --- | --- |
-  | `*Payload` | untrusted input received over the wire; it carries no owner id or derived column, so one that leaks into it is obvious on sight |
+  | `*Payload` | untrusted input received over the wire; it carries no owner id or derived column, so one that leaks into it is obvious on sight. An account that the caller may pick is the exception |
   | `*Draft` | the cleaned and normalized value inside the service |
   | `*Insert` | one table's row |
   | `*Write` | the whole aggregate |
@@ -1600,7 +1611,8 @@ touches.
 9. **Failures?** An app error code for a failure that ends the request
    ([§9](#9-errors-and-middleware)). A `Result` only where the direct caller branches on
    it, and never to abort a transaction ([§5.2](#52-return-values)).
-10. **Input?** One lenient shared schema, cleaning in the service, owner from context
+10. **Input?** One lenient shared schema, cleaning in the service, owner from context. For
+    an account id in an input type, the service checks that this caller may pick it
     ([§8](#8-domain--service-layer-and-validation)).
 11. **Order and comments?** A module reads from the top down
     ([§5](#5-module-organization)). A comment says only what the code cannot

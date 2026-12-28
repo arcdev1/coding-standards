@@ -35,6 +35,55 @@ Fixed:
   is damaged. Before, it could pass. It still says "compared nothing" when the main branch is not here or
   shares no commit with this one.
 
+## 6.5.0 — 2026-12-28
+
+Three lint rules hold the first parts of who owns the data. They are in `tanstack-lint`, so only a
+`tanstack-start` app gets them.
+
+**What an app does:** copy the new `scripts/standards-sync.mjs` into the app, sync, then run
+`node scripts/standards-sync.mjs --baseline`, in one pull request. `standards:check` fails between the sync
+and the baseline. An older runner refuses a comment that `owner-from-request` accepts. There is nothing to
+set up, and the baseline holds the faults that an app already has. In an app without owned data the rules
+find nothing.
+
+Added:
+
+- `owner-from-request` (core §8): a value from the request goes into the `context` of a call. The request is
+  `input`, and `data` in a server function or middleware.
+  - **In the `context` of a repository** it reports such a value under any key, because that `context` holds
+    only the transaction and the scope. **In the `context` of a service** it reports a user, an organization, a role
+    and the like, by the name of the key. A locale or a page passes.
+  - **It does not judge whether the caller may pick that owner.** So it also reports an administrator who
+    picks an account. Check that right, and disable the rule on that line with the reason:
+    `// eslint-disable-next-line standards/owner-from-request -- requirePermission above`.
+  - **It sees only what goes into `context`.** An app that passes the owner as a plain argument or in `query`
+    is not covered, and that part of the rule still waits for a check. Nor does the rule see an owner in an
+    item of a list that the client sent, one in a `let` that is taken apart from the input, one that went
+    through a function whose name does not say that it converts, as `normalize` does, one that is put
+    together with `+`, or a service that takes only a `context` and no `input`.
+- **The runner accepts that comment, for this rule only.** `standards:check` refuses a comment that switches
+  off any other shipped rule, as before. It also refuses one here that gives no reason, does not name the
+  rule, or holds for more than one line. A line with an accepted comment does not count in the baseline.
+- `optional-scope` (core §7.2): a field of a repository's `context` limits the rows, and a caller can leave
+  it out. The type says so with `scope?`, `| undefined`, `Partial<…>`, or a `context?` around it. It reads
+  types that are in the same file. It does not see a condition that is written as raw `sql`, or one that is
+  a selected column too.
+- `session-setting` (core §7.5, `drizzle` §7, `postgres` §3): `set_config(…, false)`, or a `SET` without
+  `LOCAL`, on a pooled connection. A fixed setting in `pool.on('connect', …)` passes, and so do a
+  `new Client()` of your own and a migration that lifts a limit and resets it later in the same function,
+  on the same client.
+
+Rules whose meaning changes:
+
+- Core §8, "Take the owner from `context`": the text now names the exception. A caller who may pick another
+  account, such as an administrator, names it in the input, and the service checks that right before it
+  uses the id. A comment with the reason then disables `owner-from-request` on that line, and is no
+  deviation. The reviewer finds that check for each account id in an input type, and reads each such reason.
+  The `*Payload` row and §14 name the exception too.
+
+**Not a check:** an owner id in a `*Payload` type. The payload of an administrator who picks an account looks
+the same as a faulty one, so that part is a judgment.
+
 ## 6.4.1 — 2026-12-28
 
 Two rules are deleted, with the owner's yes (core §5.4). A tool could decide each of them, and neither is

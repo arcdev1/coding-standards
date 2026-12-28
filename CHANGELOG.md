@@ -41,9 +41,8 @@ Fewer wrong findings, after a trial of 6.6.0 on real apps, and three things more
   with or that holds a secret. One that more branches open is the gap `environment NAME`. An app accepts it
   under `"accepted"` with `"branch": "*"`. The token of the scheduled step cannot see everything, so an
   administrator runs `host.mjs` by hand.
-- **A branch is up to date before it merges.** Otherwise it is the gap `outdated`.
-- **`outdated` and `host-version` are notes until 2027-01-31.** From 2027-02-01 on they fail the scheduled step. Only
-  the owner can close them, on the host. In 6.6.0, `host-version` failed at once.
+- **A branch is up to date before it merges.** Otherwise it is the gap `outdated`: a note until 2027-01-31, and from
+  2027-02-01 on it fails the scheduled step. Only the owner can close it, on the host.
 
 **`ci-workflows` takes an accepted finding of zizmor.** Write `"accepted": [{ "at": "…", "reason": "why" }]` under
 `ci-workflows` in `.standards.json`. `zizmor.mjs` prints the `at` of each finding. One entry covers one finding, and
@@ -69,7 +68,8 @@ setting that it does not know.
 - **`void-promise`:** a promise that handled its failure, by `.catch(…)` or `.then(yes, no)`, also through a `const`.
 - **`query-in-loop`:** a loop over a list whose length the code gives, such as a list of tables.
 - **`absence-only`:** a step that fails on an empty page. Its matcher needs the element, as `not.toHaveText('a')` does,
-  or it acts on an element first, itself or in a function that it calls. Also a step that reads no page.
+  or it acts on an element first, itself or in a function that it calls. A step about an answer or a file stays a
+  finding, with a message that fits it.
 - **`ci-long-lived-credential`:** a stored key in a workflow of Gitea, which gives a job no identity token before
   version 29. The check prints a note that names the key. From version 29 on, `id-token: write` works where the
   cloud can reach the Gitea.

@@ -337,6 +337,10 @@ export const patternExamples = {
       // A fixture of the app's own can stand for a page.
       "Then('x', async ({ orders }) => { expect(await orders.names()).not.toContain('a') })",
       "Then('x', async ({}, text) => { await expect(list.getByText(text)).not.toBeVisible() })",
+      // An empty file and an empty answer pass too, with a message of their own.
+      "Then('x', async ({}, text) => { await expect.poll(() => readNote('a.md')).not.toContain(text) })",
+      "Then('x', async ({ request }) => { expect(await (await request.get('/api/a')).json()).not.toHaveProperty('b') })",
+      "Then('x', function (this: World, text: string) { expect(lastAnswer(this).body).not.toContain(text) })",
       // An empty page has none of the texts of a list.
       "Then('x', async ({ page }) => { await expect(page.getByRole('row')).not.toHaveText(['a']) })",
       "Then('x', async ({ page }, names: string[]) => { await expect(page.getByRole('row')).not.toHaveText(names) })",
@@ -359,9 +363,6 @@ export const patternExamples = {
       "Then('x', async ({ page }) => { await page.getByRole('row').click(); await expect(a).toHaveCount(0) })",
       "import { openRow } from './support/ui'\nThen('x', async ({ page }) => { await openRow(page); await expect(a).toHaveCount(0) })",
       "async function openIt(page) { await page.getByRole('row').click() }\nThen('x', async ({ page }) => { await openIt(page); await expect(a).toHaveCount(0) })",
-      // A file and an answer are no page.
-      "Then('x', async ({}, text) => { await expect.poll(() => readNote('a.md')).not.toContain(text) })",
-      "Then('x', async ({ request }) => { expect(await (await request.get('/api/a')).json()).not.toHaveProperty('b') })",
       "Then('x', async ({ page }) => { await expectDashboard(page); await expect(a).toBeHidden() })",
       "Then('x', async ({ page }) => { await expect(h).toBeVisible(); await expect(a).toBeHidden() })",
       "Then('x', async ({ page }) => { await expect(a).toHaveCount(2) })",

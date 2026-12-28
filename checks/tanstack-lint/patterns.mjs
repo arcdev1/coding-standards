@@ -4,7 +4,7 @@
 // hand edit. index.mjs makes a rule of each entry. `selectors` takes the app's names
 // from app-names.mjs. `accept` turns down a match that other code shows to be right.
 
-import { accepts, hasErrorHandler } from './accepts.mjs'
+import { accepts, hasErrorHandler, readsNoPage } from './accepts.mjs'
 
 /** A transaction: db.transaction(…) and the helper inTransaction(…). */
 const TX =
@@ -403,8 +403,12 @@ const PATTERNS = [
     name: 'absence-only',
     ...STEPS,
     message:
-      'First assert that the right page is on screen, or that the answer holds what it should: an empty one also lacks this (§11.1).',
+      'First assert that the right page is on screen: an empty page also lacks this (§11.1).',
     accept: accepts['absence-only'],
+    messageFor: (node, context) =>
+      readsNoPage(node, context)
+        ? 'First assert what the answer has to hold: an empty answer also lacks this (§11.1).'
+        : undefined,
     selectors: () => {
       const negated =
         'CallExpression:matches([callee.object.property.name="not"],[callee.property.name="toBeHidden"],[callee.property.name="toHaveCount"][arguments.0.value=0])'

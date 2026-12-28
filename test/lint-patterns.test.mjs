@@ -157,6 +157,34 @@ test('an app with no stylesheet needs no trigger for one', () => {
   )
 })
 
+test('a step about an answer or a file is told so, and one about a page is not', async () => {
+  const app = synced({ eslint: 'eslint10', files: HOMES })
+  const load = createRequire(join(ROOT, 'package.json'))
+  const { Linter } = load('eslint10')
+  const { default: config } = await import(
+    pathToFileURL(join(app, 'standards/tanstack-lint/index.mjs')).href
+  )
+  const found = new Linter({ cwd: app, configType: 'flat' }).verify(
+    `Then('a', async ({}) => { await expect.poll(() => readNote('a.md')).not.toContain('b') })
+Then('b', function (this: World) { expect(lastAnswer(this).body).not.toContain('b') })
+Then('c', async ({ page }) => { expect(await names(page)).not.toContain('b') })
+Then('d', async ({ orders }) => { await expect(orders.row).toBeHidden() })
+`,
+    [
+      {
+        files: ['**/*.ts'],
+        languageOptions: { parser: load('@typescript-eslint/parser') },
+      },
+      ...config.filter(({ rules = {} }) => 'standards/absence-only' in rules),
+    ],
+    { filename: join(app, 'features/steps/order.steps.ts') },
+  )
+  assert.deepEqual(
+    found.map(({ message }) => /what the answer has/.test(message)),
+    [true, true, false, false],
+  )
+})
+
 test('one helper for a duplicate is right in any file, and a second one is not', () => {
   const helper = `export function duplicateOf(error) {
   return error.cause.code === '23505' ? error.cause.constraint : undefined

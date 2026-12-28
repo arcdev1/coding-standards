@@ -368,36 +368,37 @@ function needsPage({ node, context, until, follow, isAwaited = false }) {
   return false
 }
 
-/** True when a step reads no page: a file, say, or the answer to a request. */
-function readsNoPage({ step, absences, context }) {
-  const [given] = step.params
-  const fixtures = given?.type === 'ObjectPattern' ? given.properties : []
-  return (
-    absences.every(
-      ({ matcher }) => !PRESENCE.test(matcher) && !NEEDS_ELEMENT.test(matcher),
-    ) &&
-    (given === undefined || given.type === 'ObjectPattern') &&
-    // Any other fixture can stand for a page.
-    fixtures.every(({ key }) => key?.name === 'request') &&
-    ![...within(step.body, context)].some(
-      ({ type, name }) =>
-        type === 'ThisExpression' ||
-        (type === 'Identifier' && /page|locator|^getBy[A-Z]/i.test(name)),
-    )
-  )
-}
+/** What a step that asserts an absence says is not there, as [{ matcher, call }]. */
+const absencesIn = (step, context) =>
+  [...within(step.body, context)]
+    .map((call) => ({ ...assertionOf(call, context), call }))
+    .filter(({ isAbsence }) => isAbsence)
 
-/** True when a step that asserts an absence cannot pass on an empty page, or reads none. */
+/** True when a step that asserts an absence cannot pass on an empty page. */
 function failsWithoutPage(node, context) {
   const step = node.arguments.find(isFunction)
   if (!step) return false
-  const absences = [...within(step.body, context)]
-    .map((call) => ({ ...assertionOf(call, context), call }))
-    .filter(({ isAbsence }) => isAbsence)
-  const until = Math.min(...absences.map(({ call }) => call.range[0]))
+  const starts = absencesIn(step, context).map(({ call }) => call.range[0])
+  return needsPage({
+    node: step.body,
+    context,
+    until: Math.min(...starts),
+    follow: true,
+  })
+}
+
+/** True when a step reads an answer or a file, as far as its own code shows. */
+export function readsNoPage(node, context) {
+  const step = node.arguments.find(isFunction)
   return (
-    needsPage({ node: step.body, context, until, follow: true }) ||
-    readsNoPage({ step, absences, context })
+    step !== undefined &&
+    absencesIn(step, context).every(
+      ({ matcher }) => !PRESENCE.test(matcher) && !NEEDS_ELEMENT.test(matcher),
+    ) &&
+    ![...within(step.body, context)].some(
+      ({ type, name }) =>
+        type === 'Identifier' && /page|locator|^getBy[A-Z]/i.test(name),
+    )
   )
 }
 

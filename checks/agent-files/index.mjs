@@ -1,10 +1,10 @@
 // An agent starts to work with at most 5,000 characters of instructions (§5.4).
 //
-// The AGENTS.md and CLAUDE.md of the app load at the start of every session, and those of
-// another folder when work starts there. The files of one folder count together, as a
-// session loads them: a file behind a symlink once, and with each file that an `@path`
-// import brings in. Imports follow the rules of Claude Code
-// (https://code.claude.com/docs/en/memory#import-additional-files).
+// The AGENTS.md and CLAUDE.md of the app load at the start of every session, with the rules
+// in .claude/rules/ that have no `paths`. Those of another folder load when work starts
+// there. The files of one folder count together, as a session loads them: a file behind a
+// symlink once, and with each file that an `@path` import brings in. Imports follow the
+// rules of Claude Code (https://code.claude.com/docs/en/memory#import-additional-files).
 //
 // Each character over the limit is one finding, at the folder. So the baseline holds how far
 // the files were over the limit when the app adopted the check, and they cannot grow while
@@ -14,7 +14,9 @@
 // What it leaves out:
 // - A file that git does not list: an ignored one, one in the home folder, one in another
 //   repository. It is there on one machine and not on another.
-// - The rules in .claude/rules/, and the files that other agents have under other names.
+// - A rule with `paths`, which loads for a matching file alone. What it imports counts,
+//   because Claude Code loads that at the start.
+// - The files that other agents have under other names.
 //
 // It finds imports by patterns and not with a Markdown parser. Where those are in doubt, it
 // counts the import, so it can count more than Claude Code loads: a comment, and an import in
@@ -26,10 +28,11 @@ import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { dirname, join, posix, relative, resolve, sep } from 'node:path'
 
 import { gitEnv } from './git-ignored.mjs'
+import { rulesIn, waits } from './rules.mjs'
 
 const RULE = 'standards/agent-file-size'
 const LIMIT = 5000
-/** The files of one folder that load together. */
+/** The files of one folder that load together, beside its rules. */
 const NAMES = [
   'AGENTS.md',
   'CLAUDE.md',
@@ -38,6 +41,8 @@ const NAMES = [
 ]
 const MAX_HOPS = 4
 const AGENT_FILE = /(^|\/)(AGENTS|CLAUDE)\.md$/
+const RULES = '.claude/rules'
+const RULE_FILE = /(^|\/)\.claude\/rules(\/.*)?$/
 const PACKAGE = /(^|\/)node_modules\//
 // What a test run or a build leaves outside src/, when git does not ignore it.
 const LEFTOVER =
@@ -50,8 +55,8 @@ export function run({ app, settings }) {
       `it has no setting "${unknown}". The limit is the same in every app`,
     )
   const { root, listed } = repository(app)
-  const starts = agentFiles({ root, app, listed }).map(({ folder, files }) => {
-    const loaded = load({ root, app, listed, files })
+  const starts = foldersOf({ root, app, listed }).map((folder) => {
+    const loaded = load({ root, app, listed, folder })
     const size = loaded.reduce((total, { length }) => total + length, 0)
     return { at: `${folder}/`, folder, loaded, size }
   })
@@ -112,8 +117,8 @@ function isFile(path) {
   }
 }
 
-/** Each folder of the app with a file that an agent loads: [{ folder, files }]. */
-function agentFiles({ root, app, listed }) {
+/** Each folder of the app with a file that an agent loads, and always the app's own. */
+function foldersOf({ root, app, listed }) {
   const above = pathFrom(root, realpathSync(app))
   const prefix = above && `${above}/`
   const own = [...listed]
@@ -123,41 +128,45 @@ function agentFiles({ root, app, listed }) {
   const skills = own
     .filter((path) => path.endsWith('/SKILL.md'))
     .map((path) => `${posix.dirname(path)}/`)
+  const inSkill = (path) => skills.some((skill) => path.startsWith(skill))
   const folders = own
-    .filter((path) => AGENT_FILE.test(path))
-    .filter((path) => !skills.some((skill) => path.startsWith(skill)))
-    .map((path) => posix.dirname(path).replace(/(^|\/)\.claude$/, '') || '.')
-  // By what is on the disk: git does not list a file behind a folder that is a link. The
-  // app's own folder is always asked, because .claude can be such a link.
-  return [...new Set(['.', ...folders])]
-    .sort()
-    .map((folder) => ({
-      folder,
-      files: NAMES.map((name) => posix.join(folder, name)).filter((path) =>
-        isFile(join(app, path)),
-      ),
-    }))
-    .filter(({ files }) => files.length > 0)
+    .filter((path) => AGENT_FILE.test(path) || RULE_FILE.test(path))
+    .filter((path) => !inSkill(path))
+    .map((path) =>
+      RULE_FILE.test(path)
+        ? path.replace(RULE_FILE, '')
+        : posix.dirname(path).replace(/(^|\/)\.claude$/, ''),
+    )
+  return [...new Set(['.', ...folders.map((folder) => folder || '.')])].sort()
 }
 
-/** What a session loads with `files`, each file once: [{ path, length, imported }]. */
-function load({ root, app, listed, files }) {
+/**
+ * What a session loads for `folder`, each file once: [{ path, length, imported }]. It looks
+ * on the disk, because git does not list a file behind a folder that is a link.
+ */
+function load({ root, app, listed, folder }) {
   const loaded = new Map()
-  let next = files.map((path) => join(app, path))
+  const rules = new Set(rulesIn(join(app, folder, RULES)))
+  let next = [...NAMES.map((name) => join(app, folder, name)), ...rules]
   for (let hop = 0; hop <= MAX_HOPS; hop += 1) {
-    const found = next.filter(isFile).map((path) => realpathSync(path))
+    const found = next.filter(isFile)
     next = []
-    for (const file of found) {
+    for (const path of found) {
+      const file = realpathSync(path)
       if (loaded.has(file) || !listed.has(pathFrom(root, file))) continue
       const text = readFileSync(file, 'utf8').replace(/\r\n/g, '\n')
       // An image or another file that is not text does not load.
       if (text.includes('\0')) continue
+      next.push(...importsIn(text).map((name) => resolve(dirname(file), name)))
+      // A rule waits only under its own name, and its imports do not wait with it.
+      const isRule = hop === 0 && rules.has(path)
+      if (isRule && waits(text)) continue
       loaded.set(file, {
         path: pathFrom(app, file),
         length: [...text].length,
         imported: hop > 0,
+        isRule,
       })
-      next.push(...importsIn(text).map((path) => resolve(dirname(file), path)))
     }
   }
   return [...loaded.values()]
@@ -219,6 +228,11 @@ function explain({ folder, loaded, size }) {
     'Keep what every task needs, and a table that says which page to read for which work. Move the rest to those pages.',
     ...(loaded.some(({ imported }) => imported)
       ? ['Name such a page without the @, because an import loads at once.']
+      : []),
+    ...(loaded.some(({ isRule }) => isRule)
+      ? [
+          'Give a rule in .claude/rules/ its paths, each in quotes, so that it loads only for matching files.',
+        ]
       : []),
     'A file that standards-baseline.json already allows over the limit may shrink, and never grow.',
   ].join(' ')

@@ -149,7 +149,7 @@ to `standards/<name>/`. You import it, and never edit it.
 | `bdd-coverage`      | Refuses a page that no scenario that runs, and no step, names                                | `typescript`                                            |
 | `host-rules`        | Asks GitHub or Gitea, on a schedule, whether the branch rules still hold                     | `yaml`                                                  |
 | `client-canary`     | Looks for server values in the client build, in CI                                           | `yaml`                                                  |
-| `agent-files`       | Refuses more than 5,000 characters in the `AGENTS.md` and `CLAUDE.md` that an agent loads    | git                                                     |
+| `agent-files`       | Refuses over 5,000 characters of `AGENTS.md`, `CLAUDE.md` and rules that an agent loads     | git                                                     |
 | `loosening`         | Lists what a change loosens in the guards of the standard, for the owner's approval         | `yaml`                                                  |
 
 Which checks an app gets depends on its profile:
@@ -383,14 +383,29 @@ that takes settings:
 - **`ci-workflows`** has no settings of its own. An app whose full run starts by a label needs `owner`,
   and a first job that runs `standards/ci-workflows/ready-mark.mjs`. That step takes the label off at a
   new commit, and refuses a label that the pull request's author gave.
-- **`agent-files`** has no settings, because the limit is the same in every app. The `AGENTS.md` and
-  `CLAUDE.md` at the app's root count together, and so do those of each other folder.
+- **`agent-files`** has no settings, because the limit is the same in every app. The `AGENTS.md`, the
+  `CLAUDE.md` and the rules at the app's root count together, and so do those of each other folder.
   - **It counts what a session loads.** A file behind a symlink counts once. A file that an `@path`
     import brings in counts too, by
     [the rules of Claude Code](https://code.claude.com/docs/en/memory#import-additional-files): from
     the folder of the file that holds it, for four hops, and not in backticks. Where the Markdown is in
     doubt, such as a fence that nothing closes, the import counts. The two files in `.claude/` count with
     the folder that holds it.
+  - **A rule in `.claude/rules/` counts when it has no `paths`,** also from a folder below, because it
+    loads at the start of every session. With `paths` it loads only for matching files, and has no
+    limit. Write each pattern in quotes, as in
+    [Claude Code's docs](https://code.claude.com/docs/en/memory#path-specific-rules):
+
+    ```yaml
+    ---
+    paths:
+      - "src/db/**"
+    ---
+    ```
+
+    A pattern in a list that starts with `*` or `{` and has no quotes is not valid YAML. Claude Code then
+    loads the rule every time, so it counts. So does one whose `paths` are empty or only `"**"`. What a
+    rule imports counts in every case, because Claude Code loads an import at once.
   - **It leaves out** a folder with a `SKILL.md`, `node_modules`, what git ignores, and another
     repository inside the app. In an app that is not at the root of its repository, it also leaves out
     the files above the app, unless the app's own files import them.
@@ -445,7 +460,8 @@ For example: `"postgres-schema": { "off": "DynamoDB, no PostgreSQL" }`.
 
 **`import-loops` is on in every app whose profile names it.** An app may record its old loops in the
 baseline. It may never switch the check off, and the sync refuses an `off` for it. The same is true of
-`loosening`.
+`loosening` and `agent-files`. A file that has to stay over the limit of `agent-files` gets an `exempt`
+entry in the baseline.
 
 ### The approval job
 
@@ -512,12 +528,13 @@ Do this in one pull request. An app that still has 5.1 does the steps of
    `node scripts/standards-sync.mjs --init`, and do what it prints: the formatter leaves `/standards/`
    alone, and CI runs `standards:check`.
 3. Run `node scripts/standards-sync.mjs --baseline`, with the test database running if the app has
-   `postgres-schema`. It records how many characters each `AGENTS.md` or `CLAUDE.md` is over the limit.
+   `postgres-schema`. It records how many characters each folder's files are over the limit.
 4. Commit `standards-baseline.json` with the sync.
 
 **Then bring each file under the limit,** in the same pull request or in one of its own:
 
-1. Keep what every task needs. Move the rest to pages, one for each kind of work.
+1. Keep what every task needs. Move the rest to pages, one for each kind of work. Text that belongs to
+   certain files can go in a rule in `.claude/rules/` with `paths`.
 2. Add a table that says which page to read for which work. Write each path without an `@`: an import
    loads at once, so it counts. An import of `CODING_STANDARDS.md` alone is far over the limit.
 3. Tell your agents, where they read how to finish a ticket, to add to those pages or to the developer

@@ -32,8 +32,9 @@ const sync = (app, from = source) => {
   assert.equal(code, 0, out)
   return out
 }
-const RULES = [...Object.keys(WIRED), 'import-loops'].flatMap((name) =>
-  readJson(source, `checks/${name}/check.json`).rules.map((r) => r.id),
+const RULES = [...Object.keys(WIRED), 'import-loops', 'agent-files'].flatMap(
+  (name) =>
+    readJson(source, `checks/${name}/check.json`).rules.map((r) => r.id),
 )
 const CLEAN = {
   adopted: Object.fromEntries(RULES.map((id) => [id, 0])),

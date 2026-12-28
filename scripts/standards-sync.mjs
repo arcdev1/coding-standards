@@ -142,7 +142,7 @@ export const PROFILE_CHECKS = {
     'loosening',
   ],
 }
-export const REQUIRED_CHECKS = ['import-loops', 'loosening']
+export const REQUIRED_CHECKS = ['agent-files', 'import-loops', 'loosening']
 const HEADER_SIGNATURE = '<!--\n  GENERATED — DO NOT EDIT.'
 
 // ---- assembly: core + profiles → one standard ----

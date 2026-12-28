@@ -71,8 +71,8 @@ step runs the formatter alone:
 | `test:e2e`  | none of its own: the consuming app's suite ([§11.1](#111-end-to-end-coverage)) |
 
 **The sync copies one check into `standards/`, beside this file.** `standards:check` runs it, and it
-needs Node and git alone. **`agent-files`** counts the characters of `AGENTS.md` and `CLAUDE.md` that
-an agent loads ([§5.4](#54-agent-instructions)).
+needs Node and git alone. **`agent-files`** counts the characters of `AGENTS.md`, `CLAUDE.md` and the
+rules that an agent loads ([§5.4](#54-agent-instructions)). No app switches it off.
 <!-- /slot -->
 
 <!-- slot: 3 -->

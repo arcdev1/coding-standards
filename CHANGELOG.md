@@ -13,7 +13,7 @@ app records what it already has with `--baseline`, so none of its existing code 
 code is held to the check. `standards:check` still fails between the sync and that first
 `--baseline`, so both go in one pull request.
 
-## 6.1.0 — 2026-12-27
+## 6.1.0 — 2026-12-28
 
 The files that an agent loads at the start of every session have a size limit, and `standards:check`
 holds them to it. An app's file had grown past 130,000 characters, because each finished ticket added
@@ -28,10 +28,12 @@ over it, so `standards:check` is green without that.
 Added:
 
 - `agent-files`, for every profile: the `AGENTS.md` and `CLAUDE.md` of an app hold at most 5,000
-  characters together, with every file that they import. Those of another folder have the same limit on
-  their own. A skill's folder has none. The baseline holds the number of characters over the limit, so
-  a file that waits there may shrink and never grow. Its rule is `agent-file-size`. It is the first
-  check for `kotlin-spring` and `rust-cli`, and needs Node and git alone.
+  characters together, with the rules in `.claude/rules/` that have no `paths`, and with every file that
+  these import. Those of another folder have the same limit on their own. A skill's folder has no limit,
+  and a rule with `paths` has none either. The baseline holds the number of characters over the limit, so
+  a file that waits there may shrink and never grow. No app may switch the check off. An exemption with a
+  count and a reason is possible. Its rule is `agent-file-size`. It is the first check for
+  `kotlin-spring` and `rust-cli`, and needs Node and git alone.
 
 Rules whose meaning changes:
 

@@ -69,8 +69,8 @@ with `git config core.hooksPath .githooks`. With no CI, the hook is the gate, an
 merges runs `test:e2e` first.
 
 **The sync copies one check into `standards/`, beside this file.** `standards:check` runs it, and it
-needs Node and git alone. **`agent-files`** counts the characters of `AGENTS.md` and `CLAUDE.md` that
-an agent loads ([§5.4](#54-agent-instructions)).
+needs Node and git alone. **`agent-files`** counts the characters of `AGENTS.md`, `CLAUDE.md` and the
+rules that an agent loads ([§5.4](#54-agent-instructions)). No app switches it off.
 <!-- /slot -->
 
 <!-- slot: 3 -->

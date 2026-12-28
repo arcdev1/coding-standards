@@ -49,7 +49,10 @@ function over(files, app = '.') {
 /** How many characters a session loads from `files`, seen through the limit. */
 function loads(files) {
   // The filler takes the whole limit, so everything else is over it.
-  const { './': found } = over({ ...files, '.claude/CLAUDE.md': chars(LIMIT) })
+  const { './': found = 0 } = over({
+    ...files,
+    '.claude/CLAUDE.md': chars(LIMIT),
+  })
   return found
 }
 
@@ -255,6 +258,170 @@ describe('an import', () => {
   })
 })
 
+describe('a file in .claude/rules/', () => {
+  const rule = (head, body = 'text') => `---\n${head}\n---\n${body}\n`
+  const loadsRule = (text) => loads({ '.claude/rules/a.md': text })
+
+  test('counts with the root files, also from a folder below', () => {
+    assert.equal(
+      loads({
+        'AGENTS.md': chars(1),
+        '.claude/rules/a.md': chars(20),
+        '.claude/rules/web/forms/b.md': chars(300),
+        '.claude/rules/.web/.c.md': chars(4000),
+        '.claude/rules/not-one.txt': chars(9),
+        '.claude/rules/not-one.mdx': chars(9),
+      }),
+      4321,
+    )
+    // Also where the repository has no AGENTS.md and no CLAUDE.md.
+    assert.deepEqual(over({ '.claude/rules/a.md': chars(LIMIT + 1) }), {
+      './': 1,
+    })
+  })
+
+  // Each of these waits for a matching file in Claude Code 2.1.358.
+  test('does not count when it has paths', () => {
+    for (const text of [
+      rule('paths:\n  - "src/**/*.ts"'),
+      rule("paths:\n- 'src/**'\n- lib/a.ts"),
+      rule('paths:\n\n  # the source\n  - "src/**" # all of it'),
+      rule('paths: src/**/*.ts, lib/**'),
+      rule('paths: **/*.ts'),
+      rule('paths: {src,lib}/*.ts'),
+      rule('paths: ["src/**"]'),
+      rule('paths: [\n  "src/**",\n  "lib/**",\n]'),
+      rule('paths: "**/*"'),
+      rule('paths:\n  - "**"\n  - "src/**"'),
+      rule('description: forms: all\ntags:\n  - web\npaths: "src/**"'),
+      rule('meta:\n  owner: x\npaths: "src/**"\nother: y'),
+      rule('paths: "src/**"').replaceAll('\n', '\r\n'),
+      `\uFEFF${rule('paths: "src/**"')}`,
+      '--- \npaths: "src/**"\n--- \ntext\n',
+    ])
+      assert.equal(loadsRule(text), 0, text)
+  })
+
+  // And each of these loads at the start of a session there.
+  test('counts when its paths name nothing, everything, or cannot be read', () => {
+    for (const text of [
+      rule('description: x'),
+      rule('globs: "src/**"'),
+      rule('Paths: "src/**"'),
+      rule('meta:\n  paths: "src/**"'),
+      rule('# paths: "src/**"'),
+      rule('paths:'),
+      rule('paths: # none yet'),
+      rule('paths: []'),
+      rule('paths: ""'),
+      rule('paths: ","'),
+      rule('paths: null'),
+      rule('paths: ~'),
+      rule('paths: true'),
+      rule('paths: 5'),
+      rule('paths:\n  - ""'),
+      rule('paths: "**"'),
+      rule('paths: ["**"]'),
+      rule('paths: "/**"'),
+      rule('paths:\n  - "**"\n  - "**"'),
+      rule('paths:\n  a: "src/**"'),
+      rule('paths:\n  - "src/**"\n  a: b'),
+      rule('paths: "src/**"\nno field'),
+      rule('paths:"src/**"'),
+      rule('paths: "src/**"\npaths:'),
+      // YAML takes a star or a brace without quotes for something else.
+      rule('paths:\n  - **/*.ts'),
+      rule('paths:\n  - {src,lib}/*.ts'),
+      rule('paths:\n  - src/**\n  - *.md'),
+      rule('paths: "src/**"\ntags:\n  - *web'),
+      `\n${rule('paths: "src/**"')}`,
+      `text\n\n${rule('paths: "src/**"')}`,
+      '---\npaths: "src/**"\ntext\n',
+      '---\npaths: "src/**"\n...\ntext\n',
+      '----\npaths: "src/**"\n----\ntext\n',
+    ])
+      assert.equal(loadsRule(text), text.length, text)
+  })
+
+  test('counts once, by its real file, behind any number of links', () => {
+    const outside = tempDir('outside-rules')
+    write(outside, { 'c.md': chars(9000) })
+    assert.equal(
+      loads({
+        'docs/a.md': chars(10),
+        'docs/more/b.md': chars(200),
+        'docs/more/b.txt': chars(9),
+        'docs/plain.txt': chars(3000),
+        'docs/scoped.md': rule('paths: "src/**"'),
+        links: {
+          '.claude/rules/a.md': '../../docs/a.md',
+          '.claude/rules/again.md': '../../docs/a.md',
+          '.claude/rules/more': '../../docs/more',
+          '.claude/rules/more-again': '../../docs/more',
+          // The name of the link decides, and not the name of the file.
+          '.claude/rules/plain.md': '../../docs/plain.txt',
+          '.claude/rules/scoped.md': '../../docs/scoped.md',
+          '.claude/rules/loop': '.',
+          '.claude/rules/gone.md': 'nowhere.md',
+          '.claude/rules/outside': outside,
+        },
+      }),
+      3210,
+    )
+    // The whole folder can be a link too.
+    assert.equal(
+      loads({ 'docs/a.md': chars(7), links: { '.claude/rules': '../docs' } }),
+      7,
+    )
+  })
+
+  test('brings in its imports, also when it has paths', () => {
+    const files = { 'docs/a.md': '@b.md', 'docs/b.md': chars(100) }
+    const text = '@../../docs/a.md'
+    assert.equal(
+      loads({ ...files, '.claude/rules/r.md': text }),
+      text.length + 5 + 100,
+    )
+    // Claude Code holds back the rule alone, and not what it imports.
+    assert.equal(
+      loads({ ...files, '.claude/rules/r.md': rule('paths: "src/**"', text) }),
+      5 + 100,
+    )
+  })
+
+  test('counts when another file imports it, whatever its paths', () => {
+    const text = rule('paths: "src/**"')
+    assert.equal(
+      loads({ 'CLAUDE.md': '@.claude/rules/r.md', '.claude/rules/r.md': text }),
+      19 + text.length,
+    )
+  })
+
+  test('counts when CLAUDE.md is a link to it, whatever its paths', () => {
+    const text = rule('paths: "src/**"')
+    assert.equal(
+      loads({
+        '.claude/rules/r.md': text,
+        links: { 'CLAUDE.md': '.claude/rules/r.md' },
+      }),
+      text.length,
+    )
+  })
+
+  test('counts with the folder that holds its .claude/', () => {
+    assert.deepEqual(
+      over({
+        'AGENTS.md': chars(LIMIT),
+        'apps/api/AGENTS.md': chars(LIMIT),
+        'apps/api/.claude/rules/a.md': chars(2),
+        'apps/api/.claude/rules/b.md': rule('paths: "src/**"', chars(9000)),
+        'apps/web/.claude/rules/web/a.md': chars(LIMIT + 3),
+      }),
+      { 'apps/api/': 2, 'apps/web/': 3 },
+    )
+  })
+})
+
 describe('another folder', () => {
   test('has the same limit on its own', () => {
     assert.deepEqual(
@@ -360,7 +527,16 @@ describe('what it says', () => {
       message,
       /^An agent loads 5,001 characters when it starts to work in src\/db\/, .*: src\/db\/AGENTS\.md \(5,001\)\. /,
     )
-    assert.doesNotMatch(message, /@/)
+    assert.doesNotMatch(message, /@|paths/)
+  })
+
+  test('how a rule waits for a matching file, when a rule counts', () => {
+    const [message] = said({ '.claude/rules/web.md': chars(5001) })
+    assert.match(message, /§5\.4\): \.claude\/rules\/web\.md \(5,001\)\. /)
+    assert.match(
+      message,
+      / Give a rule in \.claude\/rules\/ its paths, each in quotes, so that it loads only for matching files\. /,
+    )
   })
 })
 
@@ -422,7 +598,7 @@ describe('a file that is over the limit when the app adopts the check', () => {
     check(app, /An agent loads 6,001 characters/)
   })
 
-  test('gets more room, or loses the check, only as a loosening', async () => {
+  test('gets more room only as a loosening', async () => {
     const before = {
       '.standards-version': {
         version: '6.1.0',
@@ -468,15 +644,6 @@ describe('a file that is over the limit when the app adopts the check', () => {
         },
         `${RULE}: ./, new exemption for 50. Reason given: "why not"`,
       ],
-      [
-        {
-          '.standards.json': {
-            profiles: ['rust-cli'],
-            checks: { 'agent-files': { off: reason } },
-          },
-        },
-        'agent-files: off. Reason given: "why not"',
-      ],
     ]) {
       write(app, { ...before, ...change })
       const lines = []
@@ -484,5 +651,23 @@ describe('a file that is over the limit when the app adopts the check', () => {
       const blocked = lines.filter((line) => line.startsWith('  - '))
       assert.deepEqual(blocked, expected ? [`  - ${expected}`] : [])
     }
+  })
+  test('has no way to switch the check off', () => {
+    const source = makeSource()
+    const app = makeApp({
+      files: { '.standards.json': { profiles: ['rust-cli'] } },
+    })
+    assert.equal(runner(app, ['--source', source]).code, 0)
+    write(app, {
+      '.standards.json': {
+        profiles: ['rust-cli'],
+        checks: { 'agent-files': { off: 'the file is long' } },
+      },
+    })
+    const refused = /switches off agent-files, which every app runs/
+    check(app, refused)
+    const { code, out } = runner(app, ['--source', source])
+    assert.equal(code, 1)
+    assert.match(out, refused)
   })
 })

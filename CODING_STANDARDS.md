@@ -288,13 +288,14 @@ The sync copies these checks into `standards/`, beside this file:
   is gone ([§12.1](#121-continuous-integration-and-deploys)).
 - **`client-canary`** builds the app in CI with a marker in each server variable, and looks for the
   markers in the client files ([§6](#6-server--client-boundary)).
-- **`agent-files`** counts the characters of `AGENTS.md` and `CLAUDE.md` that an agent loads
-  ([§5.4](#54-agent-instructions)).
+- **`agent-files`** counts the characters of `AGENTS.md`, `CLAUDE.md` and the rules that an agent
+  loads ([§5.4](#54-agent-instructions)).
 - **`loosening`** lists what a change loosens in these guards, for the owner's approval
   ([§12](#12-version-control-and-workflow)).
 
-You wire in the first two. `standards:check` runs the others itself. Every app runs `import-loops`
-and `loosening`, and never switches one of them off. An app records its old loops in the baseline.
+You wire in the first two. `standards:check` runs the others itself. Every app runs `import-loops`,
+`agent-files` and `loosening`, and never switches one of them off. An app records its old loops, and
+how far its agent files are over the limit, in the baseline.
 
 Spread the lint rules last in the config, after the app's own blocks:
 
@@ -630,8 +631,10 @@ of date when the code changes.
 - **State each rule in one place.** An instruction file links to this standard, a
   convention, or an ADR, and never copies from it.
 - **`AGENTS.md` and `CLAUDE.md` load at most 5,000 characters at the start of a
-  session.** The two root files count together, with every file they import. Those of
-  another folder have the same limit on their own. A skill's folder has none.
+  session.** The two root files count together, with the rules in `.claude/rules/` that
+  have no `paths`, and with every file that these import. Those of another folder have
+  the same limit on their own. A skill's folder has no limit. A rule with `paths` has
+  none either, because it loads only for the files it names.
   - The root file holds what every task needs, and a table that says which page to read
     for which work. Details go on those pages, which an agent reads only when it needs
     them.

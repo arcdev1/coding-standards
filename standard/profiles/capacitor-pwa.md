@@ -103,8 +103,8 @@ passes scenarios against old code.
 - **`migrations`** compares the server's Drizzle migrations with their journal, their snapshots, the
   schema, and the base branch ([§7.4](#74-migrations)). An app with no Drizzle server switches it off
   with that reason.
-- **`agent-files`** counts the characters of `AGENTS.md` and `CLAUDE.md` that an agent loads
-  ([§5.4](#54-agent-instructions)).
+- **`agent-files`** counts the characters of `AGENTS.md`, `CLAUDE.md` and the rules that an agent
+  loads ([§5.4](#54-agent-instructions)). No app switches it off.
 - **`loosening`** lists what a change loosens in these guards, for the owner's approval
   ([§12](#12-version-control-and-workflow)). No app switches it off.
 <!-- /slot -->

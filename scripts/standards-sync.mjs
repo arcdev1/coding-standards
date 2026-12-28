@@ -119,6 +119,7 @@ export const PROFILE_CHECKS = {
   'capacitor-pwa': [
     'import-loops',
     'dead-code',
+    'copied-code',
     'ci-workflows',
     'migrations',
     'agent-files',
@@ -132,6 +133,7 @@ export const PROFILE_CHECKS = {
     'postgres-schema',
     'import-loops',
     'dead-code',
+    'copied-code',
     'ci-workflows',
     'migrations',
     'permission-census',

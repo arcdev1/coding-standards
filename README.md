@@ -148,6 +148,7 @@ to `standards/<name>/`. You import it, and never edit it.
 | `postgres-schema`   | A test that reads a migrated PostgreSQL 15+ database's catalog                               | `pg`, `vitest`                                          |
 | `import-loops`      | Refuses a loop of imports between files, an import that points up the layers, and one of another slice's repository | `dependency-cruiser` 18, `typescript`, a `tsconfig.json` |
 | `dead-code`         | Refuses a file, an export, a type or a package that nothing uses, and an export that only tests use | `knip` 6                                                |
+| `copied-code`       | Refuses a new copy of a piece of code, of 100 tokens or more                                 | `jscpd` 5                                               |
 | `ci-workflows`      | Rules for GitHub and Gitea workflow files                                                    | `yaml` 2                                                |
 | `migrations`        | Compares Drizzle migrations with their journal, snapshots, schema, and git history, and refuses `drizzle-kit push` | `drizzle-kit` 0.x, `typescript`, the full git history   |
 | `permission-census` | A census of the guard on each server function, route handler, page and test endpoint         | `typescript`                                            |
@@ -165,7 +166,7 @@ Which checks an app gets depends on its profile:
 | Profile                      | Checks                                       |
 | ---------------------------- | -------------------------------------------- |
 | `tanstack-start`             | all of them                                  |
-| `capacitor-pwa`              | `import-loops`, `dead-code`, `ci-workflows`, `migrations`, `agent-files`, `loosening` |
+| `capacitor-pwa`              | `import-loops`, `dead-code`, `copied-code`, `ci-workflows`, `migrations`, `agent-files`, `loosening` |
 | `python-fastapi`             | `ci-workflows`, `agent-files`, `loosening`   |
 | `kotlin-spring`, `rust-cli`  | `agent-files`                                |
 

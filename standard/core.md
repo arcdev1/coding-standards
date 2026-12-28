@@ -285,6 +285,17 @@ exported function, and interface that the diff adds:
   reviewer names the ones that no other slice, route or script calls, and the ones that
   every caller calls together. The first go inside, and the second become one.
 
+**Write a piece of code once.** [check: copied-code; judgment: design] Move what two places need into one
+function, in a place that both may import ([§4](#4-project-structure)). Why: a fault that is
+fixed in one copy stays in the other.
+
+- The check finds a copy of 100 tokens or more, about ten lines. Tests, generated files, the
+  schema and the design system may repeat. [note]
+- It does not see a copy with other names, or a rule that is written again in other words.
+  Look for both. [judgment: design]
+- Two pieces that only look alike today, and change for different reasons, stay apart. The
+  owner accepts that where the check finds them ([§5.3](#53-comments)). [judgment: design]
+
 <!-- profile: 5 -->
 
 ### 5.1 Function signatures
@@ -1600,10 +1611,10 @@ shows within a day of the change that broke it, or within a week on a weekly sch
 ## 13. Code-smell baseline
 
 Review also looks for the code smells of Martin Fowler's _Refactoring_ (ch. 3), such as
-duplicated code, feature envy and data clumps. Each one is a judgment call, never a
-violation, and any rule in this file wins over it. Four of his smells are rules here. Dead
-code fails the gate ([§2](#2-formatting-lint-and-types-automated)). A lazy element, a middle
-man and speculative generality break [§5](#5-module-organization).
+feature envy, long functions and data clumps. Each one is a judgment call, never a
+violation, and any rule in this file wins over it. Five of his smells are rules here. Dead
+code fails the gate ([§2](#2-formatting-lint-and-types-automated)). Duplicated code, a lazy
+element, a middle man and speculative generality break [§5](#5-module-organization).
 
 ---
 

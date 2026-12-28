@@ -297,10 +297,17 @@ export const timeouts = ({ jobs, finding }) =>
 
 // ---- the smoke check ----
 
-export const DEPLOYS =
+const DEPLOYS =
   /\baws\s+(s3\s+(sync|cp)|lambda\s+update-function-code|cloudformation\s+deploy|ecs\s+update-service)\b|\baz\s+webapp\s+(deploy|deployment)\b|\baz\s+containerapp\s+(up|update)\b|\bswa\s+deploy\b|\bwrangler\s+(deploy|publish|pages\s+deploy)\b|\bazd\s+(up|deploy)\b|\bkubectl\s+(apply|set\s+image|rollout\s+restart)\b|\bhelm\s+upgrade\b|\bfly(ctl)?\s+deploy\b|\bvercel\s+(deploy|--prod)\b|\bnetlify\s+deploy\b/
 export const DEPLOY_ACTION =
   /^azure\/(webapps-deploy|static-web-apps-deploy|container-apps-deploy-action|functions-action|k8s-deploy)@|^cloudflare\/wrangler-action@/i
+/** What a test run leaves behind goes to a storage too, and ships nothing. */
+const SENDS_REPORT =
+  /\baws\s+s3\s+(sync|cp)\b.*(report|results|coverage|trace|screenshot)/i
+
+export const isDeploy = (line) =>
+  DEPLOYS.test(line) && !/--dry-?run\b/i.test(line) && !SENDS_REPORT.test(line)
+
 const SMOKE = /^smoke check\b/i
 
 const smokeMessage = ({ id, last }) =>
@@ -316,8 +323,8 @@ export function smokeChecks({ workflow, actions, root, appFolder, app }) {
       own.some(
         (item) =>
           DEPLOY_ACTION.test(item.step.uses ?? '') ||
-          linesRunBy({ item, root, appFolder, scripts }).some(
-            ({ line }) => DEPLOYS.test(line) && !/--dry-?run\b/i.test(line),
+          linesRunBy({ item, root, appFolder, scripts }).some(({ line }) =>
+            isDeploy(line),
           ),
       )
     if (!deploys) return []

@@ -1391,12 +1391,67 @@ refuses('a deploy that a pull request starts', [
   ],
 ])
 
+const BOTH = `pull_request:\n${PUSH}`
+
+refuses('a deploy that a pull request starts beside a push', [
+  ...[
+    '',
+    "\n  if: github.event_name != 'schedule'",
+    "\n  if: ${{ !cancelled() && vars.DEPLOY == 'on' }}",
+    "\n  if: github.ref == 'refs/heads/main' || github.actor == 'boss'",
+    "\n  if: startsWith(github.ref, 'refs/')",
+    // Whether it runs is worked out, and nothing there asks what started the run.
+    '\n  if: steps.pick.outputs.app',
+  ].map((condition) => [
+    {
+      on: BOTH,
+      steps: `- id: pick\n  run: ./pick\n${DEPLOY}${condition}`,
+    },
+    'ci-deploy-on-pull-request build Smoke check',
+  ]),
+])
+
 accepts('a deploy that no pull request starts, and one that ships nothing', [
-  { on: `pull_request:\n${PUSH}`, steps: DEPLOY },
+  { on: PUSH, steps: DEPLOY },
   { steps: '- run: pnpm exec wrangler deploy --dry-run' },
+  { steps: '- run: aws s3 cp playwright-report s3://reports --recursive' },
   {
     on: 'pull_request:\nworkflow_dispatch:',
     steps: `${DEPLOY}\n  if: github.event_name == 'workflow_dispatch'`,
+  },
+  // Each of these is false in a run of a pull request.
+  ...[
+    "github.event_name == 'push'",
+    "github.event_name != 'pull_request'",
+    "github.ref == 'refs/heads/main'",
+    "github['ref_name'] == 'main'",
+    "startsWith(github.ref, 'refs/tags/')",
+    'contains(fromJSON(\'["push", "schedule"]\'), github.event_name)',
+    "success() && (github.event_name == 'push' || github.event_name == 'schedule')",
+    "${{ always() && !(github.event_name == 'pull_request') }}",
+    '!github.event.pull_request',
+    'github.event.pull_request == null',
+    'inputs.deploy',
+    // What it ships is merged.
+    'github.event.pull_request.merged == true',
+  ].map((condition) => ({
+    on: BOTH,
+    steps: `${DEPLOY}\n  if: ${JSON.stringify(condition)}`,
+  })),
+  {
+    on: BOTH,
+    job: `if: github.ref == 'refs/heads/main'\n${GOOD.job}`,
+    steps: DEPLOY,
+  },
+  // A step or a job before it asks what started the run.
+  {
+    on: BOTH,
+    steps: `- id: pick\n  run: 'echo "go=$([ "$GITHUB_REF" = refs/heads/main ] && echo 1)" >> "$GITHUB_OUTPUT"'\n${DEPLOY}\n  if: steps.pick.outputs.go`,
+  },
+  {
+    on: BOTH,
+    job: `if: github.event_name == 'push'\n${GOOD.job}`,
+    jobs: `ship:\n  needs: build\n  ${GOOD.job}\n  timeout-minutes: 5\n  steps:\n${indent(DEPLOY, 4)}`,
   },
 ])
 

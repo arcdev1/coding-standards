@@ -218,10 +218,10 @@ the sync alone is red.
 Two tools need a line of their own if your app uses them:
 
 - **knip**: `node standards/dead-code/index.mjs` lists all that the check `dead-code` finds, also what the
-  baseline allows. The check reads no `knip.json`, and a line in `.gitignore` or a comment hides nothing
-  from it, except `/** @internal the reason */` above an export that a test needs. It fails on a `knip`
-  key in `package.json`, because knip adds that to any settings it is given. With a `knip.json` of your
-  own, add `standards/**` to its `ignore`, and `dependency-cruiser` to its `ignoreDependencies`.
+  baseline allows. The check reads no `knip.json`. A line in `.gitignore` hides nothing from it, and no tag
+  in a comment does, except `/** @internal the reason */` above an export that a test needs. It fails on a
+  `knip` key in `package.json`, because knip adds that to any settings it is given. With a `knip.json` of
+  your own, add `standards/**` to its `ignore`, and `dependency-cruiser` to its `ignoreDependencies`.
 - **`vitest --changed`** cannot see that the schema test reads files by path. Add
   `**/standards/**`, `**/.standards.json` and `**/standards-baseline.json` to
   `forceRerunTriggers`, beside your migrations.

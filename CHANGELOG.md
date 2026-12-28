@@ -29,7 +29,8 @@ decide is a judgment, and the text says what the reviewer looks at and writes do
    any value that lets it load will do. Never write a real key there.
 4. Run `node standards/dead-code/index.mjs`, and go through what it lists. `standards:check` does not list
    it before the first `--baseline`.
-   - A file that people run by hand gets a script in `package.json`.
+   - A file that people run by hand gets a script in `package.json` that starts it, such as
+     `"backfill": "node scripts/backfill.ts"`.
    - A file that a framework or a tool finds by its name goes under `entry`, with the reason.
    - Pass in what a test has to control through `context`. Where that is not possible, the hook gets
      `/** @internal the reason */` right above its export.

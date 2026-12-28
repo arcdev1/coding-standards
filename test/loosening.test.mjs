@@ -215,11 +215,42 @@ describe('the baseline', () => {
     })
     await passes(moved(2))
     await blocks(moved(3), 'standards/old: src/views/, 1 more')
-    // Another file that moves takes no entry with it.
-    await blocks(
-      moved(2, { move: [['src/ui/b.ts', 'src/views/b.ts']] }),
-      'standards/old: src/views/, 2 more',
+    // It may get its other name on the way, or be a rule alone.
+    for (const [from, to] of [
+      ['src/ui/AGENTS.md', 'src/views/.claude/CLAUDE.md'],
+      ['src/ui/.claude/rules/a.md', 'src/views/.claude/rules/a.md'],
+      ['src/views/.claude/CLAUDE.md', 'src/views/CLAUDE.md'],
+    ]) {
+      const { before, ...more } = moved(2, { move: [[from, to]] })
+      const [place] = /^src\/\w+\//.exec(from)
+      const old = baseline({ [place]: 2, 'src/a/': 1 })
+      const files = {
+        [from]: 'one\ntwo\nthree\n',
+        'standards-baseline.json': old,
+      }
+      await passes({ before: { ...before, ...files }, ...more })
+    }
+    // A folder with an entry keeps it when a file of another folder comes in.
+    const both = baseline({ 'src/ui/': 1, 'src/views/': 2 })
+    await passes(
+      moved(2, {
+        before: {
+          'src/ui/CLAUDE.md': 'one\ntwo\nthree\n',
+          'standards-baseline.json': both,
+        },
+        move: [['src/ui/CLAUDE.md', 'src/views/CLAUDE.md']],
+        after: { 'standards-baseline.json': baseline({ 'src/views/': 2 }) },
+      }),
     )
+    // Another file that moves takes no entry with it.
+    for (const move of [
+      ['src/ui/b.ts', 'src/views/b.ts'],
+      ['src/ui/AGENTS.md', 'src/views/more/AGENTS.md'],
+    ])
+      await blocks(
+        moved(2, { move: [move] }),
+        'standards/old: src/views/, 2 more',
+      )
   })
 
   test('a rule taken out of the file is a loosening, since it is seeded anew', () =>
@@ -301,6 +332,19 @@ describe('adopting a release', () => {
       )
     for (const file of ['src/ui/b.ts', 'src/ui/more/AGENTS.md', 'AGENTS.md'])
       await passes({ after: after(file) })
+    // The app's own folder is `./`, also for an app below a src/ of the repository.
+    const inApp = (files) =>
+      Object.fromEntries(
+        Object.entries(files).map(([path, content]) => [
+          `src/web/${path}`,
+          content,
+        ]),
+      )
+    const own = adoption({ 'standards/fresh': { './': 4 } })
+    await blocks(
+      { before: inApp(BASE), after: inApp({ ...own, 'AGENTS.md': 'new\n' }) },
+      /standards\/fresh: \.\/, 4 more \(a new rule/,
+    )
   })
 
   test('an old rule that finds more is always a loosening', () =>

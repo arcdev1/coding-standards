@@ -183,11 +183,23 @@ function withoutBlocks(text) {
   const lines = text.split('\n')
   const kept = []
   let inHtml = false
+  let afterBlank = true
+  // Where the text of the last list item starts, or 0 outside a list.
+  let itemAt = 0
   for (let at = 0; at < lines.length; at += 1) {
     const [lead] = LEAD.exec(lines[at])
     const start = lines[at].slice(lead.length)
     const [fence] = /^`{3,}(?=[^`]*$)|^~{3,}/.exec(start) ?? []
-    if (lines[at].trim() === '') inHtml = false
+    // Four spaces further is no fence, but a code span of the item.
+    const width = lead.replace(/\t/g, '    ').length
+    const isTooFar = itemAt > 0 && !afterBlank && width >= itemAt + 4
+    if (/[^\s>]/.test(lead) || (afterBlank && start && width < itemAt))
+      itemAt = lead.length
+    afterBlank = lines[at].trim() === ''
+    if (afterBlank) inHtml = false
+    // One of these goes on over blank lines.
+    if (/^<(?:pre|script|style|textarea)\b/i.test(start))
+      return [...kept, ...lines.slice(at)]
     if (!fence && !start.startsWith('<!--')) {
       inHtml ||= /^<[a-z/!?]/i.test(start)
       kept.push(lines[at])
@@ -212,8 +224,10 @@ function withoutBlocks(text) {
       ? last.startsWith(inside + fence)
       : close.test(last) && (end === at || last.startsWith(inside))
     // From here on nobody can say which fence opens and which one closes.
-    if (inHtml || !isClosed) return [...kept, ...lines.slice(at)]
-    kept.push(fence ? '' : last.replace(/^.*?-->/, ''))
+    if (!isClosed || (fence && (inHtml || isTooFar)))
+      return [...kept, ...lines.slice(at)]
+    // A dot stays in its place, because it was no blank line.
+    kept.push(`${lead}. ${fence ? '' : last.replace(/^.*?-->/, '')}`)
     at = end
   }
   return kept

@@ -40,10 +40,11 @@ export function rulesIn(dir, seen = new Set()) {
 // It ends at the first three dashes, also in the middle of a line.
 const FRONT_MATTER = /^\uFEFF?---\s*\n([\s\S]*?)---/
 const FIELD = /^(["']?)([\w.-]+)\1:(?:[ \t]+(.*))?$/
-const COMMENT = /(^|[ \t])#.*$/
-// A value in quotes, or one that YAML reads as text without them.
-const TEXT =
-  /^(?:"(?:[^"\\]|\\["\\])*"|'(?:[^']|'')*'|[^\s"'*&!|>%@`{}[\],#?-](?:(?!:(?:[ \t]|$)).)*)$/
+const COMMENT = /^\s*#/
+const QUOTED = /^(?:"(?:[^"\\]|\\["\\])*"|'(?:[^']|'')*')/
+// What YAML reads as text without quotes, and the same inside a list in brackets.
+const PLAIN = /^[^\s"'*&!|>%@`{}[\],#?-](?:(?!:(?:[ \t]|$)|[ \t]#).)*$/
+const PLAIN_IN_BRACKETS = /^[^{}[\]]*$/
 const NOT_TEXT = /^(?:null|~|true|false|[\d.]+)$/i
 
 /** The fields of the front matter, each with the lines below it. None where it has none. */
@@ -51,45 +52,69 @@ function fieldsOf(text) {
   const [, head = ''] = FRONT_MATTER.exec(text) ?? []
   const fields = []
   for (const line of head.split('\n')) {
-    if (/^\s*(#.*)?$/.test(line)) continue
     const [, quote, name, value = ''] = FIELD.exec(line) ?? []
-    if (name) fields.push({ quote, name, value, below: [] })
-    else if (fields.length > 0 && /^[ \t\]-]/.test(line))
-      fields[fields.length - 1].below.push(line)
+    const last = fields[fields.length - 1]
+    if (line.trim() === '' || (COMMENT.test(line) && !last)) continue
+    if (name) fields.push({ quote, name, value: value.trim(), below: [] })
+    else if (last && /^[ \t\]#-]/.test(line)) last.below.push(line)
     else return []
   }
+  // A comment at the end belongs to no field.
+  for (const { below } of fields)
+    while (COMMENT.test(below[below.length - 1] ?? '')) below.pop()
   return fields
 }
 
-function allText(values) {
+/** `value` without the comment behind it. */
+function withoutComment(value) {
+  const text = value.trim()
+  const [quoted = ''] = QUOTED.exec(text) ?? []
+  // A space stands before it, unless it is all there is.
+  if (text.startsWith('#')) return ''
+  return quoted + text.slice(quoted.length).replace(/[ \t]#.*$/, '')
+}
+
+/** `values` as texts, or null when one of them is in doubt. */
+function allText(values, plain = PLAIN) {
+  const isText = (text) =>
+    text === '' ||
+    QUOTED.exec(text)?.[0] === text ||
+    (PLAIN.test(text) && plain.test(text))
   const texts = values.map((value) => value.trim())
-  return texts.every((text) => text === '' || TEXT.test(text)) ? texts : null
+  return texts.every(isText) ? texts : null
 }
 
 /** The text or the list of texts that a field holds, or null where that is in doubt. */
 function textsOf({ value, below }) {
-  const own = value.replace(COMMENT, '').trim()
-  const lines = below.map((line) => line.replace(COMMENT, ''))
-  const list = /^\[(.*?),?[ \t]*\]$/.exec([own, ...lines].join(' ').trim())
+  const own = withoutComment(value)
+  const lines = below.filter((line) => !COMMENT.test(line))
+  const list = /^\[(.*?),?[ \t]*\]$/.exec(
+    [own, ...lines.map(withoutComment)].join(' ').trim(),
+  )
   // At each comma outside quotes.
-  if (list) return allText(list[1].split(/,(?=(?:[^"']|"[^"]*"|'[^']*')*$)/))
+  if (list) {
+    const items = list[1].split(/,(?=(?:[^"']|"[^"]*"|'[^']*')*$)/)
+    if (items.length === 1 && items[0].trim() === '') return []
+    if (items.some((item) => item.trim() === '')) return null
+    return allText(items, PLAIN_IN_BRACKETS)
+  }
   if (lines.length === 0) return allText([own])
   const items = lines.map((line) => /^( *)- +(.*)$/.exec(line))
   if (own || items.some((item) => !item || item[1] !== items[0][1])) return null
-  return allText(items.map(([, , item]) => item))
+  return allText(items.map(([, , item]) => withoutComment(item)))
 }
 
 /** True for a field that is surely valid YAML, with a text or fields of its own below it. */
 function isValid({ value, below }) {
   if (textsOf({ value, below })) return true
-  if (!below.every((line) => line.startsWith(' '))) return false
-  if (/^[|>][+-]?$/.test(value)) return true
-  if (value) return below.length > 0 && allText([value, ...below]) !== null
+  if (below.length === 0) return false
   const [indent] = /^ */.exec(below[0])
+  if (!indent || !below.every((line) => line.startsWith(indent))) return false
+  if (/^[|>][+-]?$/.test(value)) return true
+  if (value) return !QUOTED.test(value) && allText([value, ...below]) !== null
   return below.every((line) => {
-    const field =
-      line.startsWith(indent) && FIELD.exec(line.slice(indent.length))
-    return field && allText([field[3] ?? '']) !== null
+    const field = FIELD.exec(line.slice(indent.length))
+    return field && allText([withoutComment(field[3] ?? '')]) !== null
   })
 }
 
@@ -106,11 +131,11 @@ function pathsOf(text) {
   const isRepaired =
     invalid.every(
       ({ quote, value, below }) =>
-        !quote && below.length === 0 && !/^["']/.test(value),
+        !quote && below.length === 0 && !/^(?:["']|\[.*[^\]]$|\[$)/.test(value),
     ) && fields.every(({ value, below }) => !value || below.length === 0)
   if (invalid.length > 0 && !isRepaired) return []
   if (invalid.includes(paths))
-    return /^[*{](?!.*:[ \t])/.test(paths.value) ? [paths.value] : []
+    return /^[*{[](?!.*:[ \t])/.test(paths.value) ? [paths.value] : []
   return textsOf(paths) ?? []
 }
 

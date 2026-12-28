@@ -162,6 +162,7 @@ describe('an import', () => {
       // Claude Code reads what is in a code span of a list item.
       '- run `x @docs/a.md y`',
       '- a\n  goes on `x @docs/a.md y`',
+      '- <!-- a -->\ngoes on `x @docs/a.md y`',
       '1. a\n>\n`x @docs/a.md y`',
       // These hide nothing, because a fence, a comment or a span ends before it.
       '```\nls\n ```\n@docs/a.md\n\n```\nls\n```',
@@ -171,6 +172,10 @@ describe('an import', () => {
       '<!-- a --> @docs/a.md',
       '```not a fence``` here\n@docs/a.md\n```\nls\n```',
       '<div>\n```\n</div>\n\n@docs/a.md\n\n```\nls\n```',
+      '<pre>\n\n```\n</pre>\n\n@docs/a.md\n\n```\nls\n```',
+      // Too far to the right for a fence, so it is a code span in a list item.
+      '- Run:\n      ```sh\n      x @docs/a.md y\n      ```',
+      '- a\n  - b\n        ```sh\n        x @docs/a.md y\n        ```',
       'C:\\\\`ls` then @docs/a.md and `ls`',
       '\\`a b`\n(`@docs/a.md`)\n`c`',
     ])
@@ -188,6 +193,7 @@ describe('an import', () => {
       'a <!-- @docs/a.md --> b',
       'a `b\nc @docs/a.md d` e',
       '<div>\n@docs/a.md\n</div>',
+      '- a\n  ```\n  ls\n  ```\ngoes on `x @docs/a.md y`',
       '<div>\n```\n@docs/a.md\n```\n</div>',
       '```\n@docs/a.md',
       '<!-- a\n\n@docs/a.md',
@@ -222,6 +228,10 @@ describe('an import', () => {
       '> ```\n> ls\n>\n> @docs/a.md\n> ```',
       '```sh\ncurl -d @docs/a.md x\n   # `\n~~~\n```',
       '<details>\n\n```\n@docs/a.md\n```\n\n</details>',
+      '<details>\n<!-- a -->\n</details>\n\n```\n@docs/a.md\n```',
+      '- a\n  - b\n    ```sh\n    x @docs/a.md y\n    ```',
+      '- a\n\n      ```sh\n      x @docs/a.md y\n      ```',
+      '- a\n\ntext\n      ```sh\n      x @docs/a.md y\n      ```',
       'Run `curl -d @docs/a.md x` or `ls`\non `x`',
       '# Title `x @docs/a.md y`',
       '> a `x @docs/a.md y`',
@@ -348,7 +358,13 @@ describe('a file in .claude/rules/', () => {
       rule('paths: "**,src/**"'),
       rule('paths: "src/{a,b}/**"'),
       rule('paths: ["src/**/*.{ts,tsx}", \'lib/{a,b}/**\']'),
+      rule('paths: [src/**/*.{ts,tsx}]'),
+      rule('paths: [\n  "src/**/*.{ts,tsx}",\n  \'lib/{a,b}/**\'\n]'),
+      rule('# note\npaths: # the source\n  - "src/**"'),
+      rule('description: "Forms, see #12"\npaths: "src/ #a/**" # b'),
+      rule('description: a\ndescription: b\npaths: "src/**"'),
       // Other fields may go on over more lines.
+      rule('description: >\n  a\n  # b\n# note\npaths: "src/**"'),
       rule('description: >\n  long\n  more: x\npaths: "src/**"'),
       rule('description: |-\n  one\n\n  - two\npaths: "src/**"'),
       rule('description: long\n  goes on\npaths: "src/**"'),
@@ -398,9 +414,15 @@ describe('a file in .claude/rules/', () => {
       rule('paths:\n    - "src/**"\n  - "lib/**"'),
       rule('paths: "src/**"\n  - "lib/**"'),
       rule('paths: [\n  **/*.ts,\n]'),
+      rule('paths: [\n  src/*.{ts,tsx},\n]'),
+      rule('paths: [\n  "src/**",,\n]'),
+      rule('paths:\n  - "src/**"#x'),
       rule('paths: !src'),
       rule('paths: "src/**"\ndescription: long\n  goes: on'),
       rule('paths: "src/**"\ndescription: "long'),
+      rule('paths: "src/**"\ndescription: a\n  # note\n  b'),
+      rule('paths: "src/**"\ndescription: "a"\n  b'),
+      rule('paths: "src/**"\ndescription: |\n    a\n  b'),
       // Claude Code puts quotes round `**/*.ts`, and with it round the start of the text.
       rule('paths: **/*.ts\ndescription: >\n  long'),
       rule('"paths": **/*.ts'),
@@ -422,6 +444,9 @@ describe('a file in .claude/rules/', () => {
       '----\npaths: "src/**"\n----\ntext\n',
     ])
       assert.equal(loadsRule(text), text.length, text)
+    // This one does with the line endings of Windows.
+    const open = rule('paths:\n  - "src/**"\ntags: [a')
+    assert.equal(loadsRule(open.replaceAll('\n', '\r\n')), open.length)
   })
 
   test('counts once, by its real file, behind any number of links', () => {

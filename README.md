@@ -496,14 +496,15 @@ host reads. `standards:check` prints the list and fails nothing for it. The job 
 **A change to a profile is on the list too,** because a profile decides which rules of the vendored text
 say `waiting`. These get a line, which says what changed:
 
-- a local profile that lists other checks in its front matter
+- a local profile that lists other checks or references in its front matter
 - a profile that covers another folder, or that is dropped
-- a local profile that is added with a `scope` or with checks
+- a local profile that is added with a `scope`, checks or references
 - a profile of the standard that is added, when a label of the text changes. Only the job can tell, so
   `standards:check` prints a note.
 
 The sentences of a local profile get a note and no line. So does one that moves to another file with the
-same checks and folder.
+same checks, references and folder. A reference that `.standards.json` adds gets a note too, because it
+only brings a file and changes no label. One that it drops gets a line.
 
 In CI the list needs the history: give the checkout of that step `fetch-depth: 0`.
 

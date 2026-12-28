@@ -38,7 +38,7 @@ Fixed:
 ## 6.4.0 — 2026-12-28
 
 The approval check accepts the labels that the sync writes for an app. A change to what a profile covers
-or checks now needs the owner's approval, and no hand edit of a generated header passes any more.
+or lists now needs the owner's approval, and no hand edit of a generated header passes any more.
 
 **What an app does:** copy the new `scripts/standards-sync.mjs` into the app, then sync, in one pull
 request. The new check needs the new runner. No code of the app's own has to change, and an app whose
@@ -52,18 +52,20 @@ longer puts them on the list.
 
 Rule whose meaning changes:
 
-- Core §12, "Only the owner approves a loosened guard": a change to the checks that a profile lists, or to
-  the folder that it covers, needs the owner too. It decides which rules say `waiting` and are reviewed by
-  hand. Before, such a change could take `waiting` off a label or add it, with a note at most.
+- Core §12, "Only the owner approves a loosened guard": a change to the checks or references that a
+  profile lists, or to the folder that it covers, needs the owner too. It decides which rules say
+  `waiting` and are reviewed by hand. Before, such a change could take `waiting` off a label or add it,
+  with a note at most.
   `loosening` holds this. It gives a line for:
-  - a local profile that lists other checks, covers another folder, or is dropped
-  - a local profile that is added with a `scope` or with checks
+  - a local profile that lists other checks or references, covers another folder, or is dropped
+  - a local profile that is added with a `scope`, checks or references
   - a profile of the standard that is added, when that changes a label of the text. One that is dropped
     or covers another folder had a line before.
 
   Each line says what changed, such as `it covered "jobs/" and now covers "web/"`. The sentences of a
   local profile still get a note only. So does a local profile that moves to another file with the same
-  checks and folder, which had a line before.
+  checks, references and folder, which had a line before. `references` in `.standards.json` stays as it
+  was: an entry there changes no label, one that is added gets a note, and one that is dropped a line.
 
 Fixed:
 
@@ -79,6 +81,10 @@ Fixed:
   - A sync writes the header again. Before, it said "already up to date".
 
   The header has no part that may differ. Each runner since 4.4.0 writes the same one.
+- **A name in another case.** On a disk that ignores case, git writes `Coding_Standards.md` into the same
+  file as `CODING_STANDARDS.md`. Nothing said that such a file came. `loosening` now lists it when a
+  change adds or edits it, and does the same for the references, the runner, the files below
+  `standards/`, `.standards.json`, `.standards-version` and `standards-baseline.json`.
 
 Changed:
 

@@ -8,6 +8,7 @@
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
+import { unprovedEndpoints } from './endpoint-proof.mjs'
 import { ROUTE_TREE, read, sourceFiles } from './files.mjs'
 import { pageReader } from './pages.mjs'
 
@@ -88,6 +89,9 @@ export function run({ app, settings }) {
     ...unreadEntries({ ts, files, entries, parse }),
     ...closer.pages().map((page) => ({ ...page, rule: PAGE })),
   ]
+  findings.push(
+    ...unprovedEndpoints({ ts, app, edges: closer.edges, texts, fileOf }),
+  )
   const note = silence
     ? ` Git did not say which files it ignores, so a build counts as source here: ${silence}`
     : ''
@@ -162,7 +166,8 @@ function definesNitroHandler({ ts, source: { node: file, imports, own } }) {
 }
 
 const explain = (names) => (finding) => {
-  const { rule, at, path, line } = finding
+  const { rule, at, path, line, say } = finding
+  if (say) return `${path}:${line} ${say}.`
   const { problem, fix } =
     rule === PAGE
       ? aboutPage(finding)

@@ -18,6 +18,7 @@ const SIGNED_IN = 'standards/edge-permission'
 const SOURCE = 'standards/guard-source'
 const HIDDEN = 'standards/hidden-edge'
 const TEST_ENDPOINT = 'standards/test-endpoint'
+const TEST_ENDPOINT_PROOF = 'standards/test-endpoint-proof'
 const PAGE = 'standards/page-guard'
 
 const middleware = `import { createMiddleware } from '@tanstack/react-start'
@@ -470,7 +471,7 @@ test('every rule the check reports is in its manifest', () => {
   )
   assert.deepEqual(
     rules.map(({ id }) => id),
-    [OPEN, SIGNED_IN, SOURCE, HIDDEN, TEST_ENDPOINT, PAGE],
+    [OPEN, SIGNED_IN, SOURCE, HIDDEN, TEST_ENDPOINT, TEST_ENDPOINT_PROOF, PAGE],
   )
 })
 
@@ -556,6 +557,7 @@ test('a guard of a package and a constant of the build are named without a file'
         '{ handlers: { GET: () => { if (!__TEST_BUILD__) return absent(); reset() } } }',
       ).replace('/api/a', '/api/test/a'),
     'src/routeTree.gen.ts': '',
+    'src/closed.test.ts': `assert.equal((await fetch('/api/test/a')).status, 404)\n`,
     'src/a.ts': `${FNS}import { requireRole } from '@acme/auth'\n${fn('.middleware([requireRole(request)])')}`,
   }
   assert.deepEqual(listed(judge(files, own)), [])
@@ -730,6 +732,8 @@ test('a test endpoint is behind the guard for tests, and no other will do', () =
           IMPORTS +
           route(server).replace('/api/a', '/api/test/reset') +
           `import { testOnlyMiddleware } from '#/test-only/switch'\n`,
+        'src/closed.test.ts': `for (const a of ['/api/test/reset', '/api/test/old/a', '/api/test/other'])
+  assert.equal((await fetch(a)).status, 404)\n`,
       }),
     )
   const place = 'src/routes/api/test/reset.ts#POST'

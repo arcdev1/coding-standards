@@ -80,6 +80,7 @@ Deleted:
   has to be told.
 
 548 labels now say `waiting`, two fewer.
+
 ## 6.4.0 — 2026-12-28
 
 The approval check accepts the labels that the sync writes for an app. A change to what a profile covers

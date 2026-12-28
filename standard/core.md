@@ -135,7 +135,7 @@ in the primitive reaches every caller.
     built-in date and number formatters, and fixed-point rounding for display.
   - Why: the wrapper sets the locale and the time zone once, so a server render and a
     client render print the same text. Replacing the library changes one file.
-- **Never edit generated code by hand.** [waiting] A file that a generator writes changes only
+- **Never edit generated code by hand.** [check: route-tree-current; waiting] A file that a generator writes changes only
   when the generator runs again. Examples are the UI primitives a component generator
   adds, a route tree, and an API client. To change how a generated component looks or
   behaves, wrap it or compose it in a module of your own, outside the generator's

@@ -893,6 +893,7 @@ for (const [profile, names] of Object.entries({
     'import-loops',
     'dead-code',
     'copied-code',
+    'generated-code',
     'ci-workflows',
     'migrations',
     'permission-census',

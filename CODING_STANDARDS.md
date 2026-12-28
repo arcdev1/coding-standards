@@ -165,7 +165,7 @@ in the primitive reaches every caller.
     built-in date and number formatters, and fixed-point rounding for display.
   - Why: the wrapper sets the locale and the time zone once, so a server render and a
     client render print the same text. Replacing the library changes one file.
-- **Never edit generated code by hand.** [waiting] A file that a generator writes changes only
+- **Never edit generated code by hand.** [check: route-tree-current; waiting] A file that a generator writes changes only
   when the generator runs again. Examples are the UI primitives a component generator
   adds, a route tree, and an API client. To change how a generated component looks or
   behaves, wrap it or compose it in a module of your own, outside the generator's
@@ -307,6 +307,8 @@ The sync copies these checks into `standards/`, beside this file: [note]
   files of the app's tools, so one that needs a variable gets a value under `env` in `.standards.json`.
   `entry` there names, with the reason, a file that a tool finds by its name and knip does not know,
   and the owner approves each one.
+- **`generated-code`** writes the route tree again, in memory, with the app's own router
+  generator, and refuses a committed one that differs.
 - **`copied-code`** runs jscpd, and refuses a new copy of a piece of code in `src/`.
 - **`ci-workflows`** reads the GitHub and Gitea workflow files.
 - **`migrations`** compares the Drizzle migrations with their journal, their snapshots, the schema,

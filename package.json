@@ -10,6 +10,7 @@
     "test": "node --test test/*.test.mjs"
   },
   "devDependencies": {
+    "@tanstack/router-generator": "1.169.3",
     "@typescript-eslint/parser": "8.72.0",
     "dependency-cruiser": "18.9.1",
     "drizzle-kit": "0.31.10",

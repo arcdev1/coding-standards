@@ -137,6 +137,7 @@ export const PROFILE_CHECKS = {
     'import-loops',
     'dead-code',
     'copied-code',
+    'generated-code',
     'ci-workflows',
     'migrations',
     'permission-census',

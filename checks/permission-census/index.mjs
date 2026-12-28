@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { browserGuards } from './browser-guard.mjs'
 import { findEdges, guardHomes, readApp } from './edges.mjs'
 import { read } from './files.mjs'
+import { untestedGuards } from './guard-test.mjs'
 import { pageReader } from './pages.mjs'
 
 const OPEN = 'standards/edge-guard'
@@ -19,6 +20,7 @@ const HIDDEN = 'standards/hidden-edge'
 const TEST_ENDPOINT = 'standards/test-endpoint'
 const PAGE = 'standards/page-guard'
 const BROWSER = 'standards/browser-guard'
+const GUARD_TEST = 'standards/guard-test'
 const BASELINE = 'standards-baseline.json'
 /** What makes a request handler in Nitro and in h3, on which Nitro is built. */
 const NITRO_HANDLER =
@@ -71,6 +73,14 @@ export function run({ app, settings }) {
     ...browserGuards({ ts, files, parse, tree, reader, pages }).map(
       (guard) => ({ ...guard, rule: BROWSER }),
     ),
+    ...untestedGuards({
+      ts,
+      app,
+      names,
+      homes,
+      edges: closer.edges,
+      parse,
+    }).map((guard) => ({ ...guard, rule: GUARD_TEST })),
   ]
   const note = silence
     ? ` Git did not say which files it ignores, so a build counts as source here: ${silence}`
@@ -152,9 +162,11 @@ const explain = (names) => (finding) => {
       ? aboutPage(finding)
       : rule === BROWSER
         ? aboutBrowser(finding)
-        : finding.isEntry
-          ? ABOUT_ENTRY
-          : aboutEdge(finding, names)
+        : rule === GUARD_TEST
+          ? aboutGuardTest(finding)
+          : finding.isEntry
+            ? ABOUT_ENTRY
+            : aboutEdge(finding, names)
   const section = rule === TEST_ENDPOINT ? '11.1' : '8.1'
   return `${path}:${line} ${problem.replace('RULE', `(${rule}, §${section})`)}. ${fix}, add { "rule": "${rule}", "at": "${at}", "reason": "accepted: …" } to "exempt" in ${BASELINE}.`
 }
@@ -171,6 +183,13 @@ function aboutPage({ why }) {
   return {
     problem: `this page has no guard, on itself or on a parent route RULE${because(why)}`,
     fix: 'Give it or a parent route a beforeLoad that throws a redirect or notFound(). If everyone may open it',
+  }
+}
+
+function aboutGuardTest({ name, wanted }) {
+  return {
+    problem: `no test shows that ${name} refuses anybody RULE`,
+    fix: `Write a test that calls ${name}, or an edge that has it, as somebody who may not pass, and expect ${wanted}. If it needs none`,
   }
 }
 
@@ -269,6 +288,7 @@ function refuseEmptyReasons(app) {
         TEST_ENDPOINT,
         PAGE,
         BROWSER,
+        GUARD_TEST,
       ].includes(rule) &&
       (/^\W*(todo|tbd|fixme)\b/i.test(wordsOf(reason)) ||
         (wordsOf(reason).match(/[\p{L}\p{N}]+/gu) ?? []).length < 3),

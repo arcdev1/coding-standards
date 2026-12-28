@@ -109,6 +109,10 @@ test('a failure that is no refusal proves nothing', async () => {
     asked(() => ({ ok: false, error: { code: 'VALIDATION' } })),
     /is no refusal/,
   )
+  await assert.rejects(
+    asked(() => new Response(null, { status: 500 })),
+    /is no refusal/,
+  )
 })
 
 test('the same call has to answer the owner', async () => {
@@ -221,6 +225,7 @@ test('a server function that takes the id of a record needs a test', () => {
       fn('z.object({ lines: z.array(z.object({ productId: z.string() })) })'),
       fn('z.object({ order: z.uuid() })'),
       fn('z.object({ order: z.string().uuid() })'),
+      fn('z.object({ members: z.array(z.uuid()) })'),
       fn(`z.object({ 'orderId': z.string() }).strict().refine((v) => v)`),
       fn('z.object({ note: z.string() }).extend({ orderId: z.string() })'),
       fn('z.object({ note: z.string() }).merge(z.object({ id: z.string() }))'),
@@ -239,10 +244,12 @@ test('a server function that takes the id of a record needs a test', () => {
       `const base = { id: z.string() }\n${fn('z.object(base)')}`,
       `type Input = { orderId: string }\n${fn('(data: Input) => data')}`,
       `interface Input { orderId: string }\n${fn('(data: Input) => data')}`,
+      `interface Base { orderId: string }\ninterface Input extends Base { note: string }\n${fn('(data: Input) => data')}`,
       `function check(data: { orderId: string }) { return data }\n${fn('check')}`,
       fn('z.instanceof(FormData)'),
       fn('z.coerce.number()'),
       fn('z.optional(z.object({ orderId: z.string() }))'),
+      fn('z.object({ order: z.lazy(() => z.object({ id: z.string() })) })'),
       `const withId = (rest) => z.object({ id: z.string(), ...rest })\n${fn('withId({})')}`,
       `const only = (order) => z.object({ order })\n${fn('only(z.uuid())')}`,
       fn('z.object({ id: z.string() })').replace(
@@ -295,6 +302,13 @@ test('a server function that takes no id needs none', () => {
       fn(`z.enum(['paid', 'open'])`),
       fn('z.object({})'),
       fn('(data: { note: string }) => data'),
+      fn('(data: FormData) => ({ note: data.get("note") })'),
+      fn('(data: unknown) => z.object({ note: z.string() }).parse(data)'),
+      `const defaults = { note: '' }\n${fn('(data: typeof defaults) => data')}`,
+      `const line = z.object({ note: z.string() })\n${fn('z.object({ ...line.shape, more: z.array(line).element })')}`,
+      // One that holds itself.
+      `const line = z.object({ note: z.string(), inner: z.lazy(() => line) })\n${fn('line')}`,
+      `interface Line { note: string; inner: Line[] }\n${fn('(data: Line) => data')}`,
       `const order = z.object({ id: z.string(), note: z.string() })\n${fn('z.object({ note: order.shape.note })')}`,
       // What a schema says about a value is no input.
       `const text = (message: string) => z.string().refine((v) => v.trim(), message)\n${fn(`z.object({ note: text('Write a note') })`)}`,
@@ -486,6 +500,10 @@ test('the message says what the entry takes, and what to write', () => {
   assert.match(
     said({ 'src/a.ts': `${IMPORTS}${fn('(data) => check(data)')}` }),
     /cannot follow/,
+  )
+  assert.match(
+    said({ 'src/a.ts': `${IMPORTS}${fn('(order: string) => order')}` }),
+    /takes `order`/,
   )
 })
 

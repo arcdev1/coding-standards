@@ -6,17 +6,20 @@
 // import brings in. Imports follow the rules of Claude Code
 // (https://code.claude.com/docs/en/memory#import-additional-files).
 //
-// Each character over the limit is one finding, at the first file of the folder. So the
-// baseline holds how far the files were over the limit when the app adopted the check, and
-// they cannot grow while they wait.
+// Each character over the limit is one finding, at the folder. So the baseline holds how far
+// the files were over the limit when the app adopted the check, and they cannot grow while
+// they wait. The place is the folder, "./" for the app's own, because one file can take over
+// from the other: an AGENTS.md that is new beside a CLAUDE.md that links to it.
 //
 // What it leaves out:
 // - A file that git does not list: an ignored one, one in the home folder, one in another
 //   repository. It is there on one machine and not on another.
 // - The rules in .claude/rules/, and the files that other agents have under other names.
 //
-// It counts a little more than Claude Code loads, never less: a comment, and an import in an
-// indented code block, in an HTML block, or of a text file with an unknown ending.
+// It finds imports by patterns and not with a Markdown parser. Where those are in doubt, it
+// counts the import, so it can count more than Claude Code loads: a comment, and an import in
+// an indented code block, in an HTML block, in a fence that nothing closes, in a code span
+// over two lines, or of a text file with an unknown ending.
 
 import { execFileSync } from 'node:child_process'
 import { readFileSync, realpathSync, statSync } from 'node:fs'
@@ -26,7 +29,7 @@ import { gitEnv } from './git-ignored.mjs'
 
 const RULE = 'standards/agent-file-size'
 const LIMIT = 5000
-/** The files of one folder that load together. The first one there gives the place. */
+/** The files of one folder that load together. */
 const NAMES = [
   'AGENTS.md',
   'CLAUDE.md',
@@ -35,9 +38,10 @@ const NAMES = [
 ]
 const MAX_HOPS = 4
 const AGENT_FILE = /(^|\/)(AGENTS|CLAUDE)\.md$/
-// What a package brings, and what a test run or a build leaves outside src/.
-const NOT_OURS =
-  /^(?:.*\/)?node_modules\/|^(?!(?:.*\/)?src\/)(?:.*\/)?(?:playwright-report|test-results|blob-report|storybook-static|dist|dist-[^/]*|coverage|coverage-[^/]*)\//
+const PACKAGE = /(^|\/)node_modules\//
+// What a test run or a build leaves outside src/, when git does not ignore it.
+const LEFTOVER =
+  /^(?!(?:.*\/)?src\/)(?:.*\/)?(?:playwright-report|test-results|blob-report|storybook-static|dist|dist-[^/]*|coverage|coverage-[^/]*)\//
 
 export function run({ app, settings }) {
   const [unknown] = Object.keys(settings)
@@ -49,7 +53,7 @@ export function run({ app, settings }) {
   const starts = agentFiles({ root, app, listed }).map(({ folder, files }) => {
     const loaded = load({ root, app, listed, files })
     const size = loaded.reduce((total, { length }) => total + length, 0)
-    return { at: files[0], folder, loaded, size }
+    return { at: `${folder}/`, folder, loaded, size }
   })
   return {
     findings: starts.flatMap(({ at, size }) =>
@@ -65,7 +69,7 @@ export function run({ app, settings }) {
   }
 }
 
-/** The root of the repository, and every file in it that git does not ignore. */
+/** The root of the repository, and each file in it that is tracked or could be. */
 function repository(app) {
   const git = (...args) =>
     execFileSync('git', args, {
@@ -77,11 +81,16 @@ function repository(app) {
     })
   try {
     const root = git('rev-parse', '--show-toplevel').replace(/\r?\n$/, '')
-    const files = git(
-      ...['-C', root, 'ls-files', '-z'],
-      ...['--cached', '--others', '--exclude-standard'],
-    )
-    return { root, listed: new Set(files.split('\0')) }
+    const list = (...which) =>
+      git('-C', root, 'ls-files', '-z', ...which).split('\0')
+    const untracked = list('--others', '--exclude-standard')
+    return {
+      root,
+      listed: new Set([
+        ...list('--cached'),
+        ...untracked.filter((path) => !LEFTOVER.test(path)),
+      ]),
+    }
   } catch (err) {
     const [reason] = (err.stderr || err.message).trim().split('\n')
     throw new Error(
@@ -107,27 +116,26 @@ function isFile(path) {
 function agentFiles({ root, app, listed }) {
   const above = pathFrom(root, realpathSync(app))
   const prefix = above && `${above}/`
-  const own = new Set(
-    [...listed]
-      .filter((path) => path.startsWith(prefix))
-      .map((path) => path.slice(prefix.length)),
-  )
-  const skills = [...own]
+  const own = [...listed]
+    .filter((path) => path.startsWith(prefix))
+    .map((path) => path.slice(prefix.length))
+    .filter((path) => !PACKAGE.test(path))
+  const skills = own
     .filter((path) => path.endsWith('/SKILL.md'))
     .map((path) => `${posix.dirname(path)}/`)
-  const counts = (path) =>
-    own.has(path) &&
-    !NOT_OURS.test(path) &&
-    !skills.some((skill) => path.startsWith(skill)) &&
-    isFile(join(app, path))
-  const folders = [...own]
+  const folders = own
     .filter((path) => AGENT_FILE.test(path))
+    .filter((path) => !skills.some((skill) => path.startsWith(skill)))
     .map((path) => posix.dirname(path).replace(/(^|\/)\.claude$/, '') || '.')
-  return [...new Set(folders)]
+  // By what is on the disk: git does not list a file behind a folder that is a link. The
+  // app's own folder is always asked, because .claude can be such a link.
+  return [...new Set(['.', ...folders])]
     .sort()
     .map((folder) => ({
       folder,
-      files: NAMES.map((name) => posix.join(folder, name)).filter(counts),
+      files: NAMES.map((name) => posix.join(folder, name)).filter((path) =>
+        isFile(join(app, path)),
+      ),
     }))
     .filter(({ files }) => files.length > 0)
 }
@@ -155,24 +163,39 @@ function load({ root, app, listed, files }) {
   return [...loaded.values()]
 }
 
-// Where an agent reads no import: a comment, a fenced block, and a code span, which ends
-// with its paragraph.
-const NOT_READ = new RegExp(
-  [
-    /<!--[\s\S]*?-->/,
-    /^(?:[ \t>]|[-*+] |\d+[.)] )*(?<fence>`{3,}(?=[^`\n]*$)|~{3,}).*(?:\n(?![ \t>]*\k<fence>[`~]*[ \t]*$).*)*(?:\n.*)?/,
-    /(?<!`)(?<ticks>`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\k<ticks>(?!`)/,
-  ]
-    .map(({ source }) => source)
-    .join('|'),
-  'gm',
+// Where an agent reads no import: a comment, a closed fence, and a code span. A fence closes
+// at its own indent. A comment in the middle of a line, and a span, end with the paragraph.
+const COMMENT = /^[ \t>]*<!--[\s\S]*?-->|<!--(?:(?!\n[ \t>]*\n)[\s\S])*?-->/
+const FENCE =
+  /^(?<lead>[ \t>]*)(?<fence>`{3,}(?=[^`\n]*$)|~{3,}).*(?:\n(?!\k<lead>\k<fence>[`~]*[ \t]*$).*)*\n\k<lead>\k<fence>[`~]*[ \t]*$/
+const SPAN =
+  /(?<![`\\])(?<ticks>`+)(?!`)(?:(?!\n[ \t>]*\n)[\s\S])*?(?<!`)\k<ticks>(?!`)/
+const SPAN_IN_LINE = /(?<![`\\])(?<ticks>`+)(?!`).*?(?<!`)\k<ticks>(?!`)/
+// A session sees no span over two lines in a list item, and sees one in a paragraph. So an
+// import counts when either reading finds it.
+const READINGS = [SPAN, SPAN_IN_LINE].map(
+  (span) =>
+    new RegExp(
+      [COMMENT, FENCE, span].map(({ source }) => source).join('|'),
+      'gm',
+    ),
 )
+
+/** `text` with each list item as a paragraph of its own, and spaces for its marker. */
+const itemsApart = (text) =>
+  text.replace(
+    /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)+/gm,
+    (marker) => `\n${marker.replace(/[^ \t>]/g, ' ')}`,
+  )
+
 // At the start of a word, with a backslash before each space of the path.
 const IMPORT = /(?<![^\s*_[])@((?:\\ |[^\s\\])+)/g
 
 /** The paths that `text` names as imports. Most lead nowhere, such as `@types/node`. */
 const importsIn = (text) =>
-  [...text.replace(NOT_READ, ' ').matchAll(IMPORT)].map(([, path]) =>
+  READINGS.flatMap((unread) => [
+    ...itemsApart(text).replace(unread, ' ').matchAll(IMPORT),
+  ]).map(([, path]) =>
     path
       .replace(/\\ /g, ' ')
       // The section of a page, the address of a link, and the end of the sentence.
@@ -180,20 +203,19 @@ const importsIn = (text) =>
       .replace(/[*_.,;:!?)\]]+$/, ''),
   )
 
-const inWords = (number) => number.toLocaleString('en-US')
+const withCommas = (number) => number.toLocaleString('en-US')
 
-function explain({ at, folder, loaded, size }) {
+function explain({ folder, loaded, size }) {
   const when =
     folder === '.'
       ? 'at the start of every session'
       : `when it starts to work in ${folder}/`
   const files = loaded.map(
     ({ path, length, imported }) =>
-      `${path} (${inWords(length)}${imported ? ', imported' : ''})`,
+      `${path} (${withCommas(length)}${imported ? ', imported' : ''})`,
   )
   return [
-    `${at}: an agent loads ${inWords(size)} characters ${when}, and the limit is ${inWords(LIMIT)} (${RULE}, §5.4).`,
-    ...(files.length > 1 ? [`They are in ${files.join(', ')}.`] : []),
+    `An agent loads ${withCommas(size)} characters ${when}, and the limit is ${withCommas(LIMIT)} (${RULE}, §5.4): ${files.join(', ')}.`,
     'Keep what every task needs, and a table that says which page to read for which work. Move the rest to those pages.',
     ...(loaded.some(({ imported }) => imported)
       ? ['Name such a page without the @, because an import loads at once.']

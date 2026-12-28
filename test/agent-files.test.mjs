@@ -1,7 +1,7 @@
 // What an agent loads before it starts to work holds at most 5,000 characters.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { cpSync, mkdirSync, symlinkSync } from 'node:fs'
+import { cpSync, mkdirSync, renameSync, symlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 
@@ -48,14 +48,8 @@ function over(files, app = '.') {
 
 /** How many characters a session loads from `files`, seen through the limit. */
 function loads(files) {
-  const [first] = ['AGENTS.md', 'CLAUDE.md'].filter(
-    (name) => name in files || name in (files.links ?? {}),
-  )
   // The filler takes the whole limit, so everything else is over it.
-  const { [first]: found = 0 } = over({
-    ...files,
-    '.claude/CLAUDE.md': chars(LIMIT),
-  })
+  const { './': found } = over({ ...files, '.claude/CLAUDE.md': chars(LIMIT) })
   return found
 }
 
@@ -71,12 +65,8 @@ describe('the limit', () => {
   })
 
   test('each character over the limit is one finding', () => {
-    assert.deepEqual(over({ 'AGENTS.md': chars(LIMIT + 1) }), {
-      'AGENTS.md': 1,
-    })
-    assert.deepEqual(over({ 'CLAUDE.md': chars(LIMIT + 70) }), {
-      'CLAUDE.md': 70,
-    })
+    assert.deepEqual(over({ 'AGENTS.md': chars(LIMIT + 1) }), { './': 1 })
+    assert.deepEqual(over({ 'CLAUDE.md': chars(LIMIT + 70) }), { './': 70 })
   })
 
   test('it counts characters, and not bytes or the line endings of Windows', () => {
@@ -88,7 +78,7 @@ describe('the root files count together', () => {
   test('two files are added up', () => {
     assert.deepEqual(
       over({ 'AGENTS.md': chars(3000), 'CLAUDE.md': chars(2001) }),
-      { 'AGENTS.md': 1 },
+      { './': 1 },
     )
   })
 
@@ -96,23 +86,31 @@ describe('the root files count together', () => {
     const text = chars(LIMIT + 3)
     assert.deepEqual(
       over({ 'AGENTS.md': text, links: { 'CLAUDE.md': 'AGENTS.md' } }),
-      { 'AGENTS.md': 3 },
+      { './': 3 },
     )
     assert.deepEqual(
       over({ 'CLAUDE.md': text, links: { 'AGENTS.md': 'CLAUDE.md' } }),
-      { 'AGENTS.md': 3 },
+      { './': 3 },
     )
   })
 
   test('the ones in .claude/ load with them', () => {
     assert.deepEqual(
       over({ 'CLAUDE.md': chars(LIMIT), '.claude/CLAUDE.md': chars(2) }),
-      { 'CLAUDE.md': 2 },
+      { './': 2 },
     )
+    const linked = {
+      'AGENTS.md': chars(4000),
+      '.agents/CLAUDE.md': chars(4000),
+    }
+    assert.deepEqual(over({ ...linked, links: { '.claude': '.agents' } }), {
+      './': 3000,
+    })
+    assert.deepEqual(over(linked), {})
     // And not once more as a folder of their own.
     const long = { '.claude/CLAUDE.md': chars(LIMIT + 1) }
-    assert.deepEqual(over(long), { '.claude/CLAUDE.md': 1 })
-    assert.deepEqual(over({ ...long, 'CLAUDE.md': 'x' }), { 'CLAUDE.md': 2 })
+    assert.deepEqual(over(long), { './': 1 })
+    assert.deepEqual(over({ ...long, 'CLAUDE.md': 'x' }), { './': 2 })
   })
 })
 
@@ -139,6 +137,20 @@ describe('an import', () => {
       '@./docs/a.md',
       '```sh\nls\n```\n@docs/a.md',
       'one ` alone\n\n@docs/a.md\n\nand ` another',
+      '- a ` b\n- @docs/a.md\n- c ` d',
+      '1. a ` b\n2. @docs/a.md\n3. c ` d',
+      '# a ` b\n@docs/a.md\nc ` d',
+      '> a ` b\n>\n> @docs/a.md\n>\n> c ` d',
+      '| a ` |\n| @docs/a.md |\n| b ` |',
+      'Press \\` then @docs/a.md and \\`',
+      '`two\nlines` then @docs/a.md and `one`',
+      '- `two\n  @docs/a.md lines` in an item',
+      '- a ` b\n- `two\n  lines` @docs/a.md `one`',
+      '> a ` b\n>\n> `two\n> lines` @docs/a.md `one`',
+      '- ```\n  ls\n\n@docs/a.md\n\n```\nls\n```',
+      'text\n\n    ```\n    ls\n\n@docs/a.md\n\n```\nls\n```',
+      '  ```\nls\n  ```\n\n@docs/a.md',
+      'text <!-- a\n\n@docs/a.md\n\n-->',
       '```not a fence``` here\n@docs/a.md',
       '- ```\n  ls\n\n  pwd\n  ```\n\n@docs/a.md',
     ])
@@ -153,14 +165,17 @@ describe('an import', () => {
     for (const text of [
       '`@docs/a.md`',
       '``a ` @docs/a.md``',
-      '`two\n@docs/a.md lines`',
+      '- see `@docs/a.md`',
+      '| `@docs/a.md` | the database |',
       '```\n@docs/a.md\n```',
       '~~~md\n```\n@docs/a.md\n~~~',
       '````\n```\n@docs/a.md\n````',
       '- item\n\n  ```\n  @docs/a.md\n  ```',
-      '```\n@docs/a.md',
+      '1. do\n\n   ```sh\n   @docs/a.md\n   ```',
+      '- ```\n  @docs/a.md\n  ```',
+      '> ```\n> @docs/a.md\n> ```',
       '<!-- @docs/a.md -->',
-      '<!--\n@docs/a.md\n-->',
+      '<!--\n\n@docs/a.md\n\n-->',
       'me@docs/a.md',
       '(@docs/a.md)',
       '"@docs/a.md"',
@@ -252,7 +267,7 @@ describe('another folder', () => {
         'apps/api/.claude/CLAUDE.md': '@../docs/a.md',
         links: { 'apps/api/CLAUDE.md': 'AGENTS.md' },
       }),
-      { 'src/ui/CLAUDE.md': 2, 'apps/api/AGENTS.md': 3 + 13 + 4 },
+      { 'src/ui/': 2, 'apps/api/': 3 + 13 + 4 },
     )
   })
 
@@ -282,6 +297,15 @@ describe('another folder', () => {
     assert.deepEqual(run({ app, settings: {} }).findings, [])
   })
 
+  test('counts under any name once git tracks it', () => {
+    // A feature can have the name of a folder that a test run leaves.
+    const app = repo({ 'app/coverage/AGENTS.md': chars(LIMIT + 1) })
+    const places = () => run({ app, settings: {} }).findings.map(({ at }) => at)
+    assert.deepEqual(places(), [])
+    commitAll(app)
+    assert.deepEqual(places(), ['app/coverage/'])
+  })
+
   test('counts beside a skill, and in the folder that holds the skills', () => {
     const text = chars(LIMIT + 1)
     assert.deepEqual(
@@ -291,7 +315,7 @@ describe('another folder', () => {
         '.claude/skills/AGENTS.md': text,
         '.claude/skills/tables/SKILL.md': '# Tables\n',
       }),
-      { 'AGENTS.md': 1, '.claude/skills/AGENTS.md': 1 },
+      { './': 1, '.claude/skills/': 1 },
     )
   })
 })
@@ -306,8 +330,8 @@ test('an app in a folder of its repository answers for its own files', () => {
     'apps/api/AGENTS.md': chars(9000),
   }
   assert.deepEqual(over(files, 'apps/web'), {
-    'CLAUDE.md': 22 + 10,
-    'src/AGENTS.md': 1,
+    './': 22 + 10,
+    'src/': 1,
   })
 })
 
@@ -326,7 +350,7 @@ describe('what it says', () => {
     assert.deepEqual(more, [])
     assert.equal(
       message,
-      'AGENTS.md: an agent loads 7,522 characters at the start of every session, and the limit is 5,000 (standards/agent-file-size, §5.4). They are in AGENTS.md (6,000), CLAUDE.md (22), docs/a.md (1,500, imported). Keep what every task needs, and a table that says which page to read for which work. Move the rest to those pages. Name such a page without the @, because an import loads at once. A file that standards-baseline.json already allows over the limit may shrink, and never grow.',
+      'An agent loads 7,522 characters at the start of every session, and the limit is 5,000 (standards/agent-file-size, §5.4): AGENTS.md (6,000), CLAUDE.md (22), docs/a.md (1,500, imported). Keep what every task needs, and a table that says which page to read for which work. Move the rest to those pages. Name such a page without the @, because an import loads at once. A file that standards-baseline.json already allows over the limit may shrink, and never grow.',
     )
   })
 
@@ -334,7 +358,7 @@ describe('what it says', () => {
     const [message] = said({ 'src/db/AGENTS.md': chars(5001) })
     assert.match(
       message,
-      /^src\/db\/AGENTS\.md: an agent loads 5,001 characters when it starts to work in src\/db\//,
+      /^An agent loads 5,001 characters when it starts to work in src\/db\/, .*: src\/db\/AGENTS\.md \(5,001\)\. /,
     )
     assert.doesNotMatch(message, /@/)
   })
@@ -374,23 +398,28 @@ describe('a file that is over the limit when the app adopts the check', () => {
       runner(app, ['--baseline']).out,
       /agent-file-size: adopted with 125000/,
     )
-    assert.deepEqual(seeded(), { 'AGENTS.md': 125_000 })
+    assert.deepEqual(seeded(), { './': 125_000 })
     check(app)
 
     write(app, { 'AGENTS.md': chars(130_001) })
-    check(app, /AGENTS\.md: an agent loads 130,001 characters/)
+    check(app, /An agent loads 130,001 characters/)
     // Another run of --baseline takes no growth in.
     runner(app, ['--baseline'])
-    assert.deepEqual(seeded(), { 'AGENTS.md': 125_000 })
-    check(app, /AGENTS\.md: an agent loads 130,001 characters/)
+    assert.deepEqual(seeded(), { './': 125_000 })
+    check(app, /An agent loads 130,001 characters/)
 
     write(app, { 'AGENTS.md': chars(6000) })
     check(app, /allows more of standards\/agent-file-size than there is/)
     runner(app, ['--baseline'])
-    assert.deepEqual(seeded(), { 'AGENTS.md': 1000 })
+    assert.deepEqual(seeded(), { './': 1000 })
+    check(app)
+    // The other name, and a link from the first one, change nothing.
+    renameSync(join(app, 'AGENTS.md'), join(app, 'CLAUDE.md'))
+    check(app)
+    symlinkSync('CLAUDE.md', join(app, 'AGENTS.md'))
     check(app)
     write(app, { 'AGENTS.md': chars(6001) })
-    check(app, /AGENTS\.md: an agent loads 6,001 characters/)
+    check(app, /An agent loads 6,001 characters/)
   })
 
   test('gets more room, or loses the check, only as a loosening', async () => {
@@ -403,7 +432,7 @@ describe('a file that is over the limit when the app adopts the check', () => {
       '.standards.json': { profiles: ['rust-cli'], checks: {} },
       'standards-baseline.json': {
         adopted: { [RULE]: 900 },
-        seeded: { [RULE]: { 'AGENTS.md': 400 } },
+        seeded: { [RULE]: { './': 400 } },
         exempt: [],
       },
     }
@@ -425,19 +454,19 @@ describe('a file that is over the limit when the app adopts the check', () => {
         {
           'standards-baseline.json': {
             ...baseline,
-            seeded: { [RULE]: { 'AGENTS.md': 450 } },
+            seeded: { [RULE]: { './': 450 } },
           },
         },
-        `${RULE}: AGENTS.md, 50 more`,
+        `${RULE}: ./, 50 more`,
       ],
       [
         {
           'standards-baseline.json': {
             ...baseline,
-            exempt: [{ rule: RULE, at: 'AGENTS.md', count: 50, reason }],
+            exempt: [{ rule: RULE, at: './', count: 50, reason }],
           },
         },
-        `${RULE}: AGENTS.md, new exemption for 50. Reason given: "why not"`,
+        `${RULE}: ./, new exemption for 50. Reason given: "why not"`,
       ],
       [
         {

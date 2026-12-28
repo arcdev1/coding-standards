@@ -222,7 +222,7 @@ violation fails lint or the schema test, and so does an entry whose code was fix
 - `seeded` holds what is left of them, by file for a lint rule and by table, column or
   key for the schema, by import (`src/a.ts -> src/b.ts`) for a loop, and by file and name
   (`src/order/order-fns.ts#placeOrderFn`) for most of the others. For `agent-files` it is the
-  number of characters over the limit.
+  number of characters over the limit, by folder, with `./` for the app's own.
 - `exempt` is written by hand, for a violation that has to stay:
   `{ "rule": "standards/named-export", "at": "src/plugin.ts", "count": 1, "reason": "…" }`.
   An entry with no reason fails `standards:check`.
@@ -388,15 +388,16 @@ that takes settings:
   - **It counts what a session loads.** A file behind a symlink counts once. A file that an `@path`
     import brings in counts too, by
     [the rules of Claude Code](https://code.claude.com/docs/en/memory#import-additional-files): from
-    the folder of the file that holds it, for four hops, and not in backticks. The two files in
-    `.claude/` count with the folder that holds it.
+    the folder of the file that holds it, for four hops, and not in backticks. Where the Markdown is in
+    doubt, such as a fence that nothing closes, the import counts. The two files in `.claude/` count with
+    the folder that holds it.
   - **It leaves out** a folder with a `SKILL.md`, `node_modules`, what git ignores, and another
     repository inside the app. In an app that is not at the root of its repository, it also leaves out
     the files above the app, unless the app's own files import them.
   - **A file over the limit may wait in the baseline.** It may shrink there, and never grow. Run
-    `--baseline` again after each change that makes it smaller. An `exempt` entry needs the number of
-    characters as its `count`. In an app that has `loosening`, the owner approves that entry and every
-    higher count.
+    `--baseline` again after each change that makes it smaller. An `exempt` entry has the folder as its
+    `at`, such as `./`, and the number of characters as its `count`. In an app that has `loosening`, the
+    owner approves that entry and every higher count.
 
 **In a workspace, `import-loops` needs the list of package folders,** because each package has its
 own aliases. Without `packages` it reads the app as one package.

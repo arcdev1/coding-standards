@@ -281,11 +281,12 @@ function byProfile(list, keyOf) {
   return found
 }
 
-const listed = (checks) => `the checks ${checks.join(', ')}`
+const listed = (kind, names) =>
+  names.length > 0 ? `the ${kind} ${names.join(', ')}` : `no ${kind}`
 
 /**
- * A profile decides where a label says `waiting`: by the checks that it lists, and by the
- * part of the app that it covers.
+ * A profile decides where a label says `waiting`: by the checks and the references that it
+ * lists, and by the part of the app that it covers.
  */
 async function standardProfileChanges({
   before,
@@ -332,19 +333,20 @@ async function standardProfileChanges({
     else if (change.labels.length > 0) {
       const { checks, labels } = change
       const [from, to] = labels[0]
-      const brings =
-        checks.length > 0 ? `brings ${listed(checks)}` : 'brings no checks'
       const count = `${labels.length} label${labels.length > 1 ? 's' : ''}`
       lines.push(
-        `${start}, and ${brings}. That changes ${count} of the standard, such as ${from} to ${to}`,
+        `${start}, and brings ${listed('checks', checks)}. That changes ${count} of the standard, such as ${from} to ${to}`,
       )
     }
   }
   return { lines, notes }
 }
 
+/** What a local profile lists in its front matter. */
+const LISTS = ['checks', 'references']
+
 /**
- * The app's own profiles on one side, by their path in the repository. `checks` is null when
+ * The app's own profiles on one side, by their path in the repository. `lists` is null when
  * nobody can say them: with a `problem` in the profile, or without `parseProfile`, which a
  * runner from before 6.4 does not give.
  */
@@ -352,13 +354,16 @@ function ownProfiles({ tree, config, folder, parseProfile }) {
   const entries = asList(config.local).map((entry) =>
     typeof entry === 'string' ? { path: entry } : entry,
   )
-  const checksOf = (text) => {
-    if (text === null) return { checks: [] }
-    if (!parseProfile) return { checks: null }
+  const listsOf = (text) => {
+    if (text !== null && !parseProfile) return { lists: null }
     try {
-      return { checks: [...new Set(parseProfile({ text }).checks)].sort() }
+      const profile = text === null ? {} : parseProfile({ text })
+      const sorted = (kind) => [...new Set(profile[kind])].sort()
+      return {
+        lists: Object.fromEntries(LISTS.map((kind) => [kind, sorted(kind)])),
+      }
     } catch (err) {
-      return { checks: null, problem: err.message }
+      return { lists: null, problem: err.message }
     }
   }
   const profiles = new Map()
@@ -370,7 +375,7 @@ function ownProfiles({ tree, config, folder, parseProfile }) {
       text,
       cover: coverOf(same),
       isPart: same.some(({ scope }) => scope),
-      ...checksOf(text),
+      ...listsOf(text),
     })
   }
   return profiles
@@ -399,18 +404,25 @@ function ownProfileChanges(input) {
     left.delete(from)
     return from
   }
+  /** What stands in the lists of `a` and not in those of `b`, in words: '' for nothing. */
+  const extra = (a, b) =>
+    LISTS.flatMap((kind) => {
+      const names = a[kind].filter((name) => !b[kind].includes(name))
+      return names.length > 0 ? listed(kind, names) : []
+    }).join(' and ')
   const unread = 'and this program does not judge its text'
-  for (const [path, { text, cover, isPart, checks, problem }] of is) {
+  for (const [path, { text, cover, isPart, lists, problem }] of is) {
     const name = `local profile ${path}`
     const from = pathBefore(path)
     if (from === undefined) {
       notes.push(`${name}: added, ${unread}`)
       const what = problem
-        ? `, and nobody can say which checks it lists: ${problem} (${contentOf(text)})`
-        : checks
-          ? `, and lists ${checks.length > 0 ? listed(checks) : 'no checks'}`
+        ? `, and nobody can say which checks and references it lists: ${problem} (${contentOf(text)})`
+        : lists
+          ? `, and lists ${LISTS.map((kind) => listed(kind, lists[kind])).join(' and ')}`
           : ''
-      if (isPart || problem || checks?.length > 0)
+      const isEmpty = LISTS.every((kind) => !lists?.[kind].length)
+      if (isPart || problem || !isEmpty)
         lines.push(`${name}: added. It covers ${cover}${what}`)
       continue
     }
@@ -423,14 +435,14 @@ function ownProfileChanges(input) {
     const why = problem ?? old.problem
     if (why && lf(old.text) !== lf(text))
       lines.push(
-        `${name}: for ${cover}, nobody can say whether it lists other checks: ${why} (${contentOf(text ?? '')})`,
+        `${name}: for ${cover}, nobody can say whether it lists other checks or references: ${why} (${contentOf(text ?? '')})`,
       )
-    if (!checks || !old.checks) continue
-    const more = checks.filter((check) => !old.checks.includes(check))
-    const less = old.checks.filter((check) => !checks.includes(check))
+    if (!lists || !old.lists) continue
+    const more = extra(lists, old.lists)
+    const less = extra(old.lists, lists)
     const what = [
-      ...(more.length > 0 ? [`now lists ${listed(more)}`] : []),
-      ...(less.length > 0 ? [`no longer lists ${listed(less)}`] : []),
+      ...(more ? [`now lists ${more}`] : []),
+      ...(less ? [`no longer lists ${less}`] : []),
     ]
     if (what.length > 0)
       lines.push(`${name}: for ${cover}, it ${what.join(', and ')}`)

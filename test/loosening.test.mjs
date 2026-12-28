@@ -902,7 +902,8 @@ describe("the standard's own files", () => {
         )
     })
 
-    // Which checks a profile lists, and what it covers, decide where a label says `waiting`.
+    // Which checks and references a profile lists, and what it covers, decide where a label
+    // says `waiting`.
     describe('the profiles', () => {
       const OWN = 'docs/own.md'
       const own = (front = '', rule = 'So.') =>
@@ -955,14 +956,95 @@ describe("the standard's own files", () => {
         )
       })
 
-      test('a local profile that is added with a folder or with checks is one', async () => {
+      test('a local profile that lists other references is one', async () => {
+        const app = (front) => synced(jobs, { [OWN]: own(front) })
+        const [none, postgres] = [app(''), app('references: postgres\n')]
+        // Its folder has none of the checks that the labels of that reference name.
+        assert.equal(labelsThatDiffer(none, postgres), 3)
+        assert.match(none[POSTGRES], /\[check: schema-fk-index\]/)
+        assert.match(postgres[POSTGRES], /\[check: schema-fk-index; waiting\]/)
+        const start = 'local profile docs/own.md: for "jobs/", it'
+        await blocks(
+          change(none, postgres),
+          `${start} now lists the references postgres`,
+        )
+        await blocks(
+          change(postgres, none),
+          `${start} no longer lists the references postgres`,
+        )
+        await blocks(
+          change(
+            app('references: postgres, ci\nchecks: ci-workflows\n'),
+            app('references: ci, drizzle\nchecks: migrations, host-rules\n'),
+          ),
+          `${start} now lists the checks host-rules, migrations and the references drizzle, and no longer lists the checks ci-workflows and the references postgres`,
+        )
+        // In another order it is the same list.
+        await blocks(
+          change(
+            app('references: postgres, ci\n'),
+            app('references: ci, postgres\n'),
+          ),
+        )
+      })
+
+      test('so is one whose references change no label', async () => {
+        const app = (front) => synced(jobs, { [OWN]: own(front) })
+        const [before, after] = [app(all), app(`${all}references: postgres\n`)]
+        assert.equal(labelsThatDiffer(before, after), 0)
+        await blocks(
+          change(before, after),
+          'local profile docs/own.md: for "jobs/", it now lists the references postgres',
+        )
+        // Nor does one for the whole app, which only brings the file.
+        const whole = (front) =>
+          synced(
+            { ...allOn, profiles: ['rust-cli'], local: OWN },
+            { [OWN]: own(front) },
+          )
+        const [without, brings] = [whole(''), whole('references: postgres\n')]
+        assert.ok(!(POSTGRES in without) && POSTGRES in brings)
+        await blocks(
+          change(brings, without),
+          'local profile docs/own.md: for the whole app, it no longer lists the references postgres',
+        )
+      })
+
+      // An entry there brings a file, and no profile reads another text for it.
+      test('a reference that .standards.json adds changes no label, and is none', async () => {
+        for (const [name, profiles] of [
+          ['postgres', ['kotlin-spring', cli]],
+          ['drizzle', ['python-fastapi', cli]],
+          // The profile brings it already.
+          ['postgres', ['tanstack-start', cli]],
+        ]) {
+          const app = (more) =>
+            synced(
+              { ...jobs, profiles, ...more },
+              { [OWN]: own('references: ci\n') },
+            )
+          const [before, after] = [app({}), app({ references: [name] })]
+          assert.equal(labelsThatDiffer(before, after), 0)
+          const { blocked, notes } = await listOf(change(before, after))
+          assert.deepEqual(blocked, [])
+          assert.deepEqual(notes, [
+            `references in .standards.json: added "${name}"`,
+          ])
+          await blocks(
+            change(after, before),
+            `references in .standards.json: dropped "${name}"`,
+          )
+        }
+      })
+
+      test('a local profile that is added with a folder, checks or references is one', async () => {
         const app = synced(allOn)
         const front = { [OWN]: '---\nname: own\n---\n' }
         const added = synced(jobs, front)
         assert.notEqual(labels(app), labels(added))
         await blocks(
           change(app, added),
-          'local profile docs/own.md: added. It covers "jobs/", and lists no checks',
+          'local profile docs/own.md: added. It covers "jobs/", and lists no checks and no references',
         )
         await blocks(
           change(
@@ -972,7 +1054,17 @@ describe("the standard's own files", () => {
               { [OWN]: own('checks: migrations\n') },
             ),
           ),
-          'local profile docs/own.md: added. It covers the whole app, and lists the checks migrations',
+          'local profile docs/own.md: added. It covers the whole app, and lists the checks migrations and no references',
+        )
+        await blocks(
+          change(
+            app,
+            synced(
+              { ...allOn, local: OWN },
+              { [OWN]: own('references: postgres\n') },
+            ),
+          ),
+          'local profile docs/own.md: added. It covers the whole app, and lists no checks and the references postgres',
         )
         // Rules for the whole app, and nothing else, are its own sentences.
         const { blocked, notes } = await listOf(
@@ -1026,7 +1118,7 @@ describe("the standard's own files", () => {
         })
         // The repair has a line, which the owner can approve, and each content its own.
         const line =
-          /^local profile docs\/own\.md: for "jobs\/", nobody can say whether it lists other checks: profile own fills slot "12" twice \(content [0-9a-f]{16}\)$/
+          /^local profile docs\/own\.md: for "jobs\/", nobody can say whether it lists other checks or references: profile own fills slot "12" twice \(content [0-9a-f]{16}\)$/
         const repairs = ['ci-workflows', 'migrations'].map((name) => ({
           before: twice,
           after: files(own(`checks: ${name}\n`)),
@@ -1036,12 +1128,12 @@ describe("the standard's own files", () => {
         assert.notDeepEqual(one.blocked, other.blocked)
         await blocks(
           { after: twice },
-          /^local profile docs\/own\.md: added\. It covers "jobs\/", and nobody can say which checks it lists: profile own fills slot "12" twice \(content [0-9a-f]{16}\)$/,
+          /^local profile docs\/own\.md: added\. It covers "jobs\/", and nobody can say which checks and references it lists: profile own fills slot "12" twice \(content [0-9a-f]{16}\)$/,
         )
       })
 
-      test('its own sentences, and a move with the same checks and folder, are none', async () => {
-        const front = 'checks: ci-workflows\n'
+      test('its own sentences, and a move with the same lists and folder, are none', async () => {
+        const front = 'references: ci\nchecks: ci-workflows\n'
         const app = synced(jobs, { [OWN]: own(front) })
         const notesOf = async (after, before = app) => {
           const { blocked, notes } = await listOf(change(before, after))
@@ -1068,13 +1160,13 @@ describe("the standard's own files", () => {
         )
         await blocks(
           change(app, synced(at(moved), { [moved]: own() })),
-          'local profile docs/rules/jobs.md: for "jobs/", it no longer lists the checks ci-workflows',
+          'local profile docs/rules/jobs.md: for "jobs/", it no longer lists the checks ci-workflows and the references ci',
         )
         // Another text at another place takes no profile's place.
         await blocks(
           change(app, synced(at(moved), { [moved]: `---\n${front}---\n` })),
           'local profile docs/own.md: dropped, with its rules and checks',
-          'local profile docs/rules/jobs.md: added. It covers "jobs/", and lists the checks ci-workflows',
+          'local profile docs/rules/jobs.md: added. It covers "jobs/", and lists the checks ci-workflows and the references ci',
         )
       })
 
@@ -1192,7 +1284,9 @@ describe("the standard's own files", () => {
           profiles: [web, cli],
           local: jobs.local,
         }
-        const text = { [OWN]: own('checks: ci-workflows\n') }
+        const text = {
+          [OWN]: own('references: postgres\nchecks: ci-workflows\n'),
+        }
         const [before, after] = [source, std].map((from) =>
           synced(config, text, from),
         )
@@ -2434,7 +2528,11 @@ describe('on a developer machine', () => {
     git(dir, 'update-ref', 'refs/remotes/origin/main', 'main')
     const start = 'local profile docs/own.md: added. It covers "jobs/"'
     const read = await printed(dir, { parseProfile })
-    assert.ok(read.includes(`${start}, and lists the checks ci-workflows\n`))
+    assert.ok(
+      read.includes(
+        `${start}, and lists the checks ci-workflows and no references\n`,
+      ),
+    )
     // A runner from before 6.4 gives none.
     assert.ok((await printed(dir)).includes(`${start}\n`))
   })

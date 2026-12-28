@@ -1,7 +1,13 @@
 {
   "name": "permission-census",
   "title": "Census of the permission each server edge names",
-  "files": ["index.mjs", "files.mjs", "pages.mjs", "git-ignored.mjs"],
+  "files": [
+    "edges.mjs",
+    "files.mjs",
+    "git-ignored.mjs",
+    "index.mjs",
+    "pages.mjs"
+  ],
   "packages": ["typescript"],
   "wiring": { "kind": "run" },
   "settings": [

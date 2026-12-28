@@ -5,7 +5,7 @@ import { APPROVAL_FILE, compare } from './compare.mjs'
 import {
   ask,
   changesBetween,
-  commitOf,
+  tipOf,
   treeOf,
   tryGit,
   withWorkingTree,
@@ -24,12 +24,16 @@ function rootOf(app) {
 
 export async function run({ app, parseProfile, print = console.log }) {
   const root = rootOf(app)
-  const head = tryGit(root, ['symbolic-ref', '-q', 'refs/remotes/origin/HEAD'])
-  const trunk = head?.replace('refs/remotes/', '') ?? 'origin/main'
+  // The name in full: a tag may be called origin/main, and git takes the tag first.
+  const ref =
+    tryGit(root, ['symbolic-ref', '-q', 'refs/remotes/origin/HEAD']) ??
+    'refs/remotes/origin/main'
+  const trunk = ref.replace('refs/remotes/', '')
   // Only a branch that is not here, or shares no commit with this one, is nothing to compare
   // with. A git that fails here stops the check.
-  const base =
-    commitOf(root, trunk) && tryGit(root, ['merge-base', trunk, 'HEAD'])
+  const main = tipOf(root, ref)
+  const head = tipOf(root, 'HEAD')
+  const base = main && head && tryGit(root, ['merge-base', main, head])
   if (base === null) {
     print(
       `loosening: compared nothing, because ${trunk} or its history is not here. Fetch it (in CI: fetch-depth: 0) to see what this change loosens.`,
@@ -45,10 +49,9 @@ export async function run({ app, parseProfile, print = console.log }) {
       parseProfile,
     })
     if (blocked.length > 0) {
-      const hasJob = treeOf({
-        dir: root,
-        commit: ask(root, ['rev-parse', trunk]),
-      }).files.some((file) => APPROVAL_FILE.test(file))
+      const hasJob = treeOf({ dir: root, commit: main }).files.some((file) =>
+        APPROVAL_FILE.test(file),
+      )
       print(
         `loosening: compared with ${trunk}, this change loosens the coding standard's guards. Only the owner approves that.`,
       )

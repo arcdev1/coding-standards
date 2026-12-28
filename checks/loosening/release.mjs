@@ -154,7 +154,7 @@ export async function withStandard(use, url = STANDARD) {
     return await use(({ version, sha }) => {
       if (!cloned) git(temp, ['clone', '-q', '--bare', url, dir])
       cloned = true
-      return readRelease({ dir, main: 'main', version, sha })
+      return readRelease({ dir, main: 'refs/heads/main', version, sha })
     })
   } finally {
     rmSync(temp, { recursive: true, force: true })

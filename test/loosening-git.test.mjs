@@ -114,9 +114,30 @@ for (const [how, act] of Object.entries(FAULTS)) {
   })
 }
 
+for (const [what, text] of Object.entries({
+  'is damaged': 'no commit\n',
+  'is empty after a crash': '',
+  'names a commit that is gone': `${'1'.repeat(40)}\n`,
+}))
+  test(`a main branch that ${what} stops the check`, async () => {
+    const app = appOnMain()
+    write(app, { ...allowing(450), '.git/refs/remotes/origin/main': text })
+    await assert.rejects(printed(app), /git/)
+  })
+
+test('a tag with the name of the main branch hides nothing', async () => {
+  const app = appOnMain()
+  write(app, allowing(450))
+  commitAll(app)
+  git(app, 'tag', 'origin/main')
+  assert.ok((await printed(app)).includes(MORE))
+})
+
 test('a history that shares no commit with main is no fault of git', async () => {
   const app = appOnMain()
   git(app, 'checkout', '-q', '--orphan', 'other')
+  // The branch has no commit yet.
+  assert.match((await printed(app)).join(), /compared nothing/)
   commitAll(app)
   assert.match((await printed(app)).join(), /compared nothing/)
 })

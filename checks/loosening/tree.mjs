@@ -50,6 +50,17 @@ export function tryGit(dir, args) {
 export const commitOf = (dir, name) =>
   tryGit(dir, ['rev-parse', '-q', '--verify', `${name}^{commit}`])
 
+/**
+ * The last commit of the branch `ref`, a name in full, or null when that branch is not here.
+ * `symbolic-ref` fails on a damaged branch, where `rev-parse` says only that it is not here.
+ */
+export function tipOf(dir, ref) {
+  const branch = tryGit(dir, ['symbolic-ref', '-q', ref])
+  return branch === null
+    ? tryGit(dir, ['rev-parse', '-q', '--verify', ref])
+    : tipOf(dir, branch)
+}
+
 /** The files of `commit` in the repository at `dir`: { files, read }. */
 export function treeOf({ dir, commit, env }) {
   const names = git(dir, ['ls-tree', '-r', '-z', '--name-only', commit], env)

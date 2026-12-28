@@ -193,7 +193,8 @@ async function main() {
   const reviews = await host.all(`${path}/reviews`)
 
   const dir = process.cwd()
-  const trunk = `origin/${pull.base.repo.default_branch}`
+  // The name in full: a tag may be called origin/main, and git takes the tag first.
+  const trunk = `refs/remotes/origin/${pull.base.repo.default_branch}`
   git(dir, ['fetch', '-q', 'origin', `refs/pull/${number}/head`])
   await withStandard(async (standard) => {
     const listOf = async (commit) => {

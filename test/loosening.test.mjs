@@ -2622,6 +2622,7 @@ describe('the job from end to end', () => {
     author = 7,
     reviews = [],
     path,
+    tag,
   }) => {
     const origin = repository({ before, after })
     const head = git(origin, 'rev-parse', 'change')
@@ -2637,6 +2638,11 @@ describe('the job from end to end', () => {
       origin,
       clone,
     ])
+    if (tag) {
+      git(origin, 'tag', tag, head)
+      // The checkout of the workflow takes each tag along.
+      git(clone, 'fetch', '-q', '--tags', 'origin')
+    }
     const pull = {
       number: 5,
       head: { sha: head },
@@ -2744,6 +2750,11 @@ describe('the job from end to end', () => {
         assert.match(out, /could not judge this: .*git/, word)
       }
     })
+  test('a tag with the name of the default branch hides nothing', async () => {
+    const { code, out } = await host({ after, tag: 'origin/main' })
+    assert.equal(code, 1, out)
+    assert.match(out, /1 \[[0-9a-f]{12}\] loops: off\./)
+  })
   test("it is green after the owner's review, also on the second page", async () => {
     const { code, out } = await host({
       after,

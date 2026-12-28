@@ -47,6 +47,10 @@ export function tempDir(name) {
   return dir
 }
 
+// Most of a test's time is a new process that compiles TypeScript or ESLint once more.
+// Node keeps what it compiled in this folder, for each process that a test file starts.
+process.env.NODE_COMPILE_CACHE ??= tempDir('compile-cache')
+
 export function write(dir, files) {
   for (const [file, text] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, file)), { recursive: true })

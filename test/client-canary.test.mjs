@@ -349,7 +349,7 @@ const workflow = (jobs, on = 'pull_request') =>
 const step = (command, more = '') => `run: ${command}${more}`
 const CI = '.github/workflows/ci.yml'
 
-function judge(files, app = '') {
+function judge(files, app = '', settings = { deploy: [] }) {
   const root = tempDir('canary-ci')
   mkdirSync(join(root, '.git'))
   write(root, {
@@ -362,7 +362,7 @@ function judge(files, app = '') {
   const printed = []
   console.log = (line) => printed.push(line)
   try {
-    const { findings, explain } = run({ app: join(root, app) })
+    const { findings, explain } = run({ app: join(root, app), settings })
     return {
       at: findings.map((f) => `${f.rule.replace('standards/', '')} ${f.at}`),
       text: explain(findings).join('\n'),
@@ -566,4 +566,43 @@ test('a deploy that takes nothing from the marked build is fine', () => {
       gate: job([step(BUILD), step('aws s3 sync --dryrun .output s3://x')]),
     }),
   })
+})
+
+test('the app names a deploy step that the check does not know', () => {
+  const at = (files, settings) => judge(files, '', settings).at
+  const ci = (...steps) => ({ [CI]: workflow({ gate: job(steps) }) })
+  const ask = ['client-canary-deploy-step ci']
+  assert.deepEqual(at(ci(step(BUILD), step('pnpm ship')), {}), ask)
+  assert.deepEqual(at(ci(step(BUILD)), undefined), [])
+  // Named, it is a deploy like any other.
+  const named = { deploy: ['pnpm ship'] }
+  assert.deepEqual(at(ci(step(BUILD), step('pnpm ship')), named), [
+    `client-canary-deploy ${CI}#gate`,
+  ])
+  const apart = {
+    [CI]: workflow({
+      gate: job([step(BUILD)]),
+      ship: job([step('pnpm ship')]),
+    }),
+  }
+  assert.deepEqual(at(apart, named), [])
+  assert.deepEqual(at(apart, { deploy: 'pnpm ship' }), [])
+  // A name that no step runs.
+  assert.deepEqual(at(ci(step(BUILD), step('pnpm ship:dry')), named), [
+    'client-canary-deploy-step pnpm ship',
+  ])
+  // A deploy that the check knows needs no name.
+  assert.deepEqual(
+    at(
+      {
+        [CI]: workflow({
+          gate: job([step(BUILD)]),
+          ship: job([step('fly deploy')]),
+        }),
+      },
+      {},
+    ),
+    [],
+  )
+  assert.throws(() => at(ci(step(BUILD)), { deploy: [1] }), /list of commands/)
 })

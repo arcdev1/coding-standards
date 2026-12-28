@@ -3,6 +3,7 @@
   "title": "Server values in the client build",
   "files": [
     "index.mjs",
+    "deploy-step.mjs",
     "build.mjs",
     "marks.mjs",
     "watch.mjs",
@@ -13,10 +14,12 @@
   "wiring": { "kind": "run" },
   "settings": [
     "keep: the variables that get no marker, each with the reason, as {\"APP_STAGE\": \"vite.config.ts picks the pages by it\"}. A * stands for any part of a name. List one only when the build needs its real value, or when the browser may have it.",
-    "dir: the folder of the client files; .output/public or dist/client when left out."
+    "dir: the folder of the client files; .output/public or dist/client when left out.",
+    "deploy: the commands that deploy in CI, as [\"pnpm ship\"], for a deploy that the check does not know. [] says that no CI step deploys."
   ],
   "rules": [
     { "id": "standards/client-canary", "section": "6" },
-    { "id": "standards/client-canary-deploy", "section": "6" }
+    { "id": "standards/client-canary-deploy", "section": "6" },
+    { "id": "standards/client-canary-deploy-step", "section": "6" }
   ]
 }

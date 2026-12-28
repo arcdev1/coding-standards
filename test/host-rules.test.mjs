@@ -353,6 +353,8 @@ const github = ({
   '/repos/o/r': { default_branch: 'main' },
   '/repos/o/r/branches/main': { name: 'main' },
   '/repos/o/r/branches/prod': { name: 'prod' },
+  '/repos/o/r/actions/secrets': { total_count: 0, secrets: [] },
+  '/repos/o/r/actions/organization-secrets': { total_count: 0, secrets: [] },
   '/repos/o/r/rules/branches/main': main,
   '/repos/o/r/rules/branches/prod': prod,
   '/repos/o/r/rulesets/1':

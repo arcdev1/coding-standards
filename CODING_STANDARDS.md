@@ -322,6 +322,8 @@ The sync copies these checks into `standards/`, beside this file: [note]
   text is empty, and every legal text is listed in `.standards.json`.
 - **`statement-counts`** ships a counter that a test calls, and refuses a listed request that no test
   counts.
+- **`other-owner`** refuses a server function or route handler that takes an id, when no test shows
+  that it refuses the record or the account of somebody else. It ships the assertion.
 - **`bdd-coverage`** refuses a page that no scenario that runs, and no step, names.
 - **`host-rules`** makes a scheduled workflow ask the Git host for its branch rules, and fails when one
   is gone.
@@ -1190,7 +1192,7 @@ the data-access layer. [note] It owns the rules that neither of them can.
     ([§5.3](#53-comments)). One without a reason is refused.
   - An input type looks the same with that check and without it. The reviewer finds the
     check for each account id that an input type holds, and looks that each such reason is
-    true.
+    true. A test with the account of somebody else shows it ([§11](#11-testing)).
 - **`input` is what the client sent. `context` is what the server supplies.** [check: owner-from-request; waiting] The
   service validates `input` and never trusts it for identity or scope. Middleware at the
   edge fills `context` with two kinds of thing:
@@ -1659,6 +1661,19 @@ The mechanics of both checks are in
 - **Never mock the database or substitute an in-memory shim** (such as PGLite or
   SQLite). [check: db-mock; waiting] Run against the same engine you ship on (PostgreSQL), so tests exercise real
   constraints, types, and transactions.
+- **Each entry that takes the id of a record, an account or a person has a test with
+  somebody else's.** [check: other-record, other-account; judgment] The test signs in as one person, sends the id of a record of another,
+  and expects a refusal or "not found". Where the entry also takes an account, a second
+  test sends the account of another. Both run on the test database. Why: a query without
+  the owner's scope answers the right person correctly, so no other test fails.
+  - The record exists, and the owner gets an answer to the same call. A test with an id
+    that nobody has proves nothing about the scope.
+  - A test of the service counts, where the entry only passes the input on to it.
+  - Public data, data that all users share, an entry for the operator, and a token from an
+    email need no such test. The app names each such entry with its reason, and the owner
+    approves it ([§5.3](#53-comments)).
+  - The reviewer looks whether the record in the test belongs to somebody else, and whether
+    the test calls the entry that it names.
 - **A run that skips a test tier says so.** [waiting] When a tier skips because its database or
   service is not configured, the run's summary prints the tier and the missing setting.
   A green run that skipped the database tests then never looks like a full pass. CI

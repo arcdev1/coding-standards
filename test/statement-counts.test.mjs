@@ -350,11 +350,11 @@ test('a call whose failure is thrown away does not count, and the message says w
     ],
     ...['test.fails', 'it.concurrent.fails', "it['fails']"].map((as) => [
       testFile(`${as}('reads', async () => { ${counts} })`),
-      /passes when the count is wrong/,
+      /passes when it throws/,
     ]),
     [
       testFile(`it('reads', { fails: true }, async () => { ${counts} })`),
-      /passes when the count is wrong/,
+      /passes when it throws/,
     ],
     [testFile(`it.skip('reads', async () => { ${counts} })`), /skipped/],
     [
@@ -365,11 +365,11 @@ test('a call whose failure is thrown away does not count, and the message says w
     ],
     ...['vi.mock', 'vi.doMock'].map((mock) => [
       `${inTest(readFn)}${mock}('../../standards/statement-counts/count.mjs', () => ({}))\n`,
-      /replaces the counter/,
+      /replaces assertStatementCount/,
     ]),
     [
       `${inTest(readFn)}vi.mock(import('../../standards/statement-counts/count.mjs'), () => ({}))\n`,
-      /replaces the counter/,
+      /replaces assertStatementCount/,
     ],
   ]) {
     const app = makeApp({ 'src/order/order.test.ts': text })

@@ -320,6 +320,9 @@ that takes settings:
     "statement-counts": {
       "requests": ["src/order/order-fns.ts#getOrderFn", "src/order/order-fns.ts#placeOrderFn"]
     },
+    "other-owner": {
+      "accounts": ["companyId"]
+    },
     "bdd-coverage": {
       "tagged": true,
       "surfaces": { "rule": "node scripts/bdd/enum-rules.mjs" }
@@ -370,6 +373,8 @@ that takes settings:
   feature. Each needs a test that calls `assertStatementCount` as a line of the test itself, with
   `await` or a direct `return`. A call in a helper, a `try` or an `if` does not count. An app with no
   list yet has one finding, which the baseline takes.
+- **`other-owner`** needs no setting in most apps. `accounts` names what else your entries call the id of
+  an account or a person. See [a test with somebody else's record](#a-test-with-somebody-elses-record).
 - **`bdd-coverage`** needs no setting in an app whose only tags with a kind are `@route:` tags. A page
   counts as covered by the tag `@route:/clips/$id` on a scenario that runs, or by an address that a
   scenario or a step names. A page that a scenario reaches through a link needs the tag. `tagged` asks
@@ -513,6 +518,44 @@ For example: `"postgres-schema": { "off": "DynamoDB, no PostgreSQL" }`.
 baseline. It may never switch the check off, and the sync refuses an `off` for it. The same is true of
 `dead-code`, `loosening` and `agent-files`. A file that has to stay over the limit of `agent-files`, or
 unused code that has to stay, gets an `exempt` entry in the baseline, and the owner approves it.
+
+### A test with somebody else's record
+
+`other-owner` reads each server function and route handler, and finds those that take an id. Each one needs a
+test that calls `assertOthersRefused` with the name of the entry:
+
+```ts
+import { assertOthersRefused } from '../../standards/other-owner/refusal.mjs'
+
+it('refuses the order of another account', async () => {
+  const [ada, bob] = await twoMembersOfDifferentAccounts()
+  const order = await placeOrder({ context: ada, input: ORDER })
+  await assertOthersRefused({
+    entry: 'src/order/order-fns.ts#getOrderFn',
+    owner: ada,
+    other: bob,
+    run: (context) => getOrder({ context, input: { id: order.id } }),
+  })
+})
+```
+
+- **It runs the call twice,** first as the other person and then as the owner. The other has to be refused: an
+  error `FORBIDDEN` or `NOT_FOUND`, the status 403 or 404, TanStack's `notFound()`, or nothing found. The
+  owner has to get an answer. So a test with an id that nobody has fails, and so does one on a mocked
+  database that is always empty.
+- **`run` calls the entry,** or the service that the entry only passes its input to. An existing test keeps
+  its setup, and only its last lines change.
+- **An entry that takes an account needs a second one,** with `sends: 'account'`. There the other person sends
+  the account of the owner.
+- **`entry` and `sends` are plain text,** because `standards:check` reads the tests and does not run them. A
+  test that is skipped, or a call that nobody awaits, does not count.
+- **An entry that everyone may ask** gets an `exempt` entry: public data, data that all users share, an entry
+  for the operator, or a token from an email. The owner approves it ([exceptions](#exceptions)).
+
+The first `--baseline` records the entries that have no such test yet. Each new entry needs one.
+
+**What it does not see:** whether the record in the test belongs to somebody else, whether `run` calls the
+entry that `entry` names, and an id that has another name, such as a slug.
 
 ### The approval job
 

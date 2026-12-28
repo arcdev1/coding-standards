@@ -145,6 +145,7 @@ export const PROFILE_CHECKS = {
     'text-entries',
     'bdd-coverage',
     'statement-counts',
+    'other-owner',
     'host-rules',
     'client-canary',
     'agent-files',

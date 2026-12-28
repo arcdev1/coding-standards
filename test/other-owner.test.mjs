@@ -791,3 +791,116 @@ export const Route = createFileRoute('/api/auth/$')({ server: { handlers: { POST
     [`${RECORD} src/routes/api/auth/$.ts#POST`],
   )
 })
+
+// Until 6.7.0, `other-record` stood for whatever a route read from its request.
+const accountRoute = (body, path = '/api/reports') =>
+  route(path, `async ({ request, params }) => { ${body} }`)
+const takesAccount = accountRoute(
+  'const { organizationId } = await request.json(); return save(organizationId)',
+)
+const routeAt = 'src/a.ts#GET'
+const baselined = (rules, key = 'seeded') => ({
+  'standards-baseline.json':
+    key === 'seeded'
+      ? {
+          seeded: Object.fromEntries(
+            rules.map((rule) => [rule, { [routeAt]: 1 }]),
+          ),
+        }
+      : { exempt: rules.map((rule) => ({ rule, at: routeAt })) },
+})
+
+test('an account that a route reads keeps the rule that the baseline has for it', () => {
+  for (const key of ['seeded', 'exempt']) {
+    const { findings, explain } = judge({
+      'src/a.ts': IMPORTS + takesAccount,
+      ...baselined([RECORD], key),
+    })
+    assert.deepEqual(listed({ findings }), [`${RECORD} ${routeAt}`], key)
+    assert.match(explain(findings)[0], /`organizationId`.*sends: 'account'/)
+  }
+  // Two ids at one place are one entry of the baseline.
+  assert.deepEqual(
+    found(
+      accountRoute(
+        'const { orgId, orderId } = await request.json(); return save(orgId, orderId)',
+      ),
+      baselined([RECORD]),
+    ),
+    [`${RECORD} ${routeAt}`],
+  )
+})
+
+test('an account that the baseline does not hold is found under its own rule', () => {
+  const own = [`${ACCOUNT} ${routeAt}`]
+  assert.deepEqual(found(takesAccount), own)
+  assert.deepEqual(found(takesAccount, baselined([ACCOUNT])), own)
+  // The entry of another place.
+  assert.deepEqual(
+    found(takesAccount, {
+      'standards-baseline.json': {
+        seeded: { [RECORD]: { 'src/b.ts#GET': 1 } },
+      },
+    }),
+    own,
+  )
+  // An address and a schema of a server function were read before.
+  assert.deepEqual(
+    found(route('/api/$orgId/reports', '() => 1'), baselined([RECORD])),
+    own,
+  )
+  assert.deepEqual(
+    found(fn('z.object({ id: z.string(), userId: z.string() })'), {
+      'standards-baseline.json': {
+        seeded: { [RECORD]: { 'src/a.ts#saveFn': 1 } },
+      },
+    }),
+    [...record, ...account],
+  )
+})
+
+test('a proof from before counts for an account that a route reads, and for no other', () => {
+  const proof = { 'src/a.test.ts': inTest(routeAt).replaceAll('../..', '..') }
+  assert.deepEqual(found(takesAccount, proof), [])
+  assert.deepEqual(found(route('/api/$orgId/reports', '() => 1'), proof), [
+    `${ACCOUNT} ${routeAt}`,
+  ])
+  // The proof is of the record, and says nothing of the account beside it.
+  assert.deepEqual(
+    found(
+      accountRoute(
+        'const { orgId, orderId } = await request.json(); return save(orgId, orderId)',
+      ),
+      proof,
+    ),
+    [`${ACCOUNT} ${routeAt}`],
+  )
+})
+
+test('a sync leaves the entry that an older version wrote in the baseline', () => {
+  const app = makeSyncedApp({
+    files: {
+      '.standards.json': { checks: only({ 'other-owner': {} }) },
+      ...Object.fromEntries(
+        ['zod', '@tanstack/react-start', '@tanstack/react-router'].map(
+          (name) => [`node_modules/${name}/index.js`, ''],
+        ),
+      ),
+      'src/a.ts': IMPORTS + accountRoute('return save(await request.json())'),
+    },
+  })
+  const ok = (args) => {
+    const { code, out } = runner(app, args)
+    assert.equal(code, 0, out)
+  }
+  ok(['--source', makeSource()])
+  ok(['--baseline'])
+  // The older version said the same of this route.
+  write(app, { 'src/a.ts': IMPORTS + takesAccount })
+  ok(['--check'])
+  ok(['--baseline'])
+  const { seeded } = readJson(app, 'standards-baseline.json')
+  assert.deepEqual(seeded[RECORD], { [routeAt]: 1 })
+  assert.equal(seeded[ACCOUNT], undefined)
+  ok(['--check'])
+})

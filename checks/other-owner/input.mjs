@@ -675,7 +675,11 @@ export function inputReader({ ts, parse, fileOf, reader, accounts }) {
       isId: true,
     }))
     if (!handler) return [...parameters, { why }]
-    return [...parameters, ...requestKeys(handler)]
+    // `read` marks what 6.6.0 could not follow, and reported as a record.
+    return [
+      ...parameters,
+      ...requestKeys(handler).map((key) => ({ ...key, read: true })),
+    ]
   }
 
   /**

@@ -33,12 +33,54 @@ jobs:
         env: { GITHUB_TOKEN: "\${{ github.token }}" }
 `
 
+const AGENT = '.claude/settings.json'
+const DENY = [
+  'Bash(gh pr review *)',
+  'Bash(gh api *APPROVE*)',
+  'Bash(git push *--force*)',
+  'Bash(git push -f *)',
+  'Bash(git push * -f)',
+  'Bash(git push * -f *)',
+  'Bash(git commit *--no-verify*)',
+  'Bash(git commit -n *)',
+  'Bash(git push *--no-verify*)',
+]
+
 function repo(files) {
   const dir = tempDir('host')
   mkdirSync(join(dir, '.git'))
-  write(dir, files)
+  write(dir, { [AGENT]: { permissions: { deny: DENY } }, ...files })
   return dir
 }
+
+// ---- what Claude Code refuses ----
+
+test('Claude Code refuses what only the owner may do', () => {
+  const good = { [CI]: CI_YML, [NIGHTLY_YML]: NIGHTLY }
+  const missing = (deny, files) =>
+    things({
+      files: { ...good, [AGENT]: { permissions: { deny } }, ...files },
+    }).map((at) => at.replace(`${AGENT}#`, ''))
+  assert.deepEqual(missing(DENY), [])
+  assert.deepEqual(missing([]), ['approve', 'force-push', 'no-verify'])
+  // A broader rule, and the older form of one that ends in anything.
+  assert.deepEqual(missing(['Bash(git *)', 'Bash(gh:*)']), [])
+  assert.deepEqual(missing(['Bash']), [])
+  // One spelling of a command is not enough, and another tool's rule stops nothing.
+  assert.deepEqual(
+    missing(DENY.map((rule) => rule.replace('git push * -f', 'git x'))),
+    ['force-push'],
+  )
+  assert.deepEqual(missing(['Read(git *)', 'Bash(gh *)']), [
+    'force-push',
+    'no-verify',
+  ])
+  // Only an app that has shadcn's primitives can lose them.
+  const app = { 'components.json': {} }
+  assert.deepEqual(missing(DENY, app), ['shadcn init'])
+  assert.deepEqual(missing([...DENY, 'Bash(*shadcn* init*)'], app), [])
+  assert.throws(() => missing(DENY, { [AGENT]: '{' }), /is not valid JSON/)
+})
 
 // ---- the half without a network ----
 
@@ -588,7 +630,8 @@ const RULE = {
   merge_whitelist_teams: [],
 }
 
-const gitea = ({ about = {}, rule = {} } = {}) => ({
+const gitea = ({ about = {}, rule = {}, version = '29.0.0' } = {}) => ({
+  '/version': typeof version === 'number' ? version : { version },
   '/repos/o/r': { default_branch: 'main' },
   '/users/boss': { id: OWNER },
   '/users/other': { id: 8 },
@@ -607,6 +650,23 @@ const gitea = ({ about = {}, rule = {} } = {}) => ({
 })
 
 const both = (rule) => [`main: ${rule}`, `prod: ${rule}`]
+
+test('a Gitea where the approval job can be passed is a gap', async () => {
+  const askVersion = (version, accepted) =>
+    ask({ answers: gitea({ version }), config: accepted, api: '/api/v1' })
+  for (const version of ['1.26.1', '28.4.0+dev-3-gabc'])
+    assert.deepEqual((await askVersion(version, config())).errors, [
+      'main: host-version',
+    ])
+  for (const version of ['29.0.0', 'v30.1.2'])
+    assert.deepEqual((await askVersion(version, config())).errors, [])
+  // Another program that answers for Gitea, and a host that shows no version.
+  for (const version of ['13.0.2+gitea-1.22.0', 403]) {
+    const { code, notes } = await askVersion(version, config())
+    assert.equal(code, 0)
+    assert.match(notes.join('\n'), /cannot tell whether a pull request can/)
+  }
+})
 
 test('Gitea’s branch protection is read in the same way', async () => {
   for (const [parts, ...expected] of [

@@ -3,6 +3,7 @@
 // rules of each branch. That half needs a token, so `standards:check` never runs it.
 import { relative } from 'node:path'
 
+import { agentRules } from './agent-rules.mjs'
 import { COMMAND, scheduledStep } from './schedule.mjs'
 import { GITEA, GITHUB, gitRoot, readWorkflows } from './workflows.mjs'
 
@@ -52,7 +53,7 @@ export function run({ app, settings = {} }) {
     throw new Error(
       `no workflow file in ${GITHUB} or ${GITEA} at ${root}. If the repository is on another host, switch this check off with that reason in .standards.json`,
     )
-  const findings = []
+  const findings = agentRules({ app, root })
   if (production === null)
     findings.push({
       rule: RULE,

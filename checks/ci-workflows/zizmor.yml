@@ -1,0 +1,11 @@
+# The audits that zizmor.mjs leaves out. The rules of ci-workflows hold these, or the standard
+# does not ask for them: unpinned-images wants a digest, where §12.1 wants a version.
+rules:
+  anonymous-definition: { disable: true }
+  undocumented-permissions: { disable: true }
+  unpinned-images: { disable: true }
+  self-repository: { disable: true }
+  unpinned-uses: { disable: true }
+  excessive-permissions: { disable: true }
+  dangerous-triggers: { disable: true }
+  concurrency-limits: { disable: true }

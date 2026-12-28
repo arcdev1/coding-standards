@@ -3,8 +3,9 @@
   "title": "Branch rules on the Git host",
   "files": [
     "index.mjs",
-    "host.mjs",
     "secrets.mjs",
+    "agent-rules.mjs",
+    "host.mjs",
     "schedule.mjs",
     "workflows.mjs"
   ],
@@ -14,5 +15,9 @@
     "production: the branches whose every push deploys production, as [\"prod\"], or { \"none\": \"why\" } for an app that deploys nowhere.",
     "accepted: a gap on the host that has to stay, as [{ \"branch\": \"main\", \"rule\": \"required-check\", \"reason\": \"why\" }]. A secret that has to stay in CI is { \"branch\": \"*\", \"rule\": \"secret NAME\" }. The scheduled step prints the names."
   ],
-  "rules": [{ "id": "standards/host-rules-run", "section": "12" }]
+  "rules": [
+    { "id": "standards/host-rules-run", "section": "12" },
+    { "id": "standards/agent-deny", "section": "12" },
+    { "id": "standards/agent-deny-shadcn", "section": "0" }
+  ]
 }

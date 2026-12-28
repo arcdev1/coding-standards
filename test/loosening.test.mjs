@@ -23,6 +23,7 @@ import { changesBetween, treeOf } from '../checks/loosening/tree.mjs'
 import {
   commitAll,
   describe,
+  HEADER_EDITS,
   makeSource,
   ROOT,
   runner,
@@ -680,7 +681,7 @@ describe("the standard's own files", () => {
   const RUNNER = 'scripts/standards-sync.mjs'
   const LOOPS = 'standards/import-loops/index.mjs'
   const read = (file) => readFileSync(join(ROOT, file), 'utf8')
-  const texts = standard({ version, sha }).textsOf({
+  const files = standard({ version, sha }).filesOf({
     config: {},
     readApp: () => null,
   })
@@ -688,8 +689,8 @@ describe("the standard's own files", () => {
     '.standards-version': { version, sha, checks: { census: {}, loops: {} } },
     [RUNNER]: read(RUNNER),
     [LOOPS]: read('checks/import-loops/index.mjs'),
-    'CODING_STANDARDS.md': `<!--\n  GENERATED — DO NOT EDIT.\n-->\n\n${texts['CODING_STANDARDS.md']}`,
-    'CODING_STANDARDS.postgres.md': `<!--\n  GENERATED — DO NOT EDIT.\n-->\n\n${texts['CODING_STANDARDS.postgres.md']}`,
+    'CODING_STANDARDS.md': files['CODING_STANDARDS.md'],
+    'CODING_STANDARDS.postgres.md': files['CODING_STANDARDS.postgres.md'],
     [APPROVAL]: shipped,
   }
 
@@ -860,6 +861,66 @@ describe("the standard's own files", () => {
           differs(file),
         )
     })
+
+    test('a text that the settings do not bring is one', async () => {
+      const app = synced(allOn)
+      const extra = 'CODING_STANDARDS.extra.md'
+      await blocks(
+        change(app, { ...app, [extra]: 'Do as you like.\n' }),
+        differs(extra),
+      )
+      // A profile or a reference that the release does not have.
+      for (const more of [
+        { profiles: ['tanstack-start', 'made-up'] },
+        { references: ['made-up'] },
+      ])
+        await blocks(
+          change(app, {
+            ...edited(app, MAIN, 'the', 'no'),
+            '.standards.json': { ...allOn, ...more },
+          }),
+          differs(MAIN),
+        )
+    })
+
+    describe('the generated header', () => {
+      const app = synced(noSchema)
+      const texts = { [MAIN]: 'standard/ (core + tanstack-start)' }
+      texts[POSTGRES] = 'standard/references/postgres.md'
+
+      // Every runner since 4.4.0 writes this. An app's old check lists each text once when
+      // it changes, so the changelog has to say so.
+      test('is the one that each runner writes', () => {
+        for (const [file, from] of Object.entries(texts))
+          assert.equal(
+            app[file].slice(0, app[file].indexOf('\n# ') + 1),
+            `<!--
+  GENERATED — DO NOT EDIT.
+  Source: arcdev1/coding-standards · ${from}
+  Version: ${version} · commit: ${sha.slice(0, 7)}
+  Edit upstream (arcdev1/coding-standards)${file === MAIN ? ", or this repo's local profile," : ''} and re-run
+  \`pnpm standards:sync\`. Local edits here are overwritten on the next sync.
+-->
+
+`,
+          )
+      })
+
+      for (const [what, tamper] of Object.entries(HEADER_EDITS))
+        test(`${what} is one`, async () => {
+          for (const file of Object.keys(texts)) {
+            const hand = { ...app, [file]: tamper(app[file]) }
+            assert.notEqual(hand[file], app[file])
+            await blocks(change(app, hand), differs(file))
+            await blocks(change(older(app), hand), differs(file))
+          }
+        })
+
+      test('with the line ends of Windows is none', () =>
+        blocks(
+          change(app, { ...app, [MAIN]: app[MAIN].replaceAll('\n', '\r\n') }),
+        ))
+    })
   })
 
   test('a job or a runner that is gone, and a lower version', async () => {
@@ -912,7 +973,7 @@ describe("the standard's own files", () => {
           read(`checks/loosening/${name}.mjs`),
         ]),
       ),
-      [RUNNER]: read(RUNNER).replace('export function textsFor', 'function no'),
+      [RUNNER]: read(RUNNER).replace('export function filesFor', 'function no'),
     })
     const { readRelease: older } = await import(
       pathToFileURL(join(dir, 'standards/loosening/release.mjs')).href
@@ -957,7 +1018,7 @@ describe('ways round the list', () => {
   const ownFile = (text) => ({ 'scripts/standards-sync.mjs': text })
   const release = (files) => async () => ({
     read: (file) => files[file] ?? null,
-    textsOf: () => null,
+    filesOf: () => null,
   })
   const linesOf = async (change) => (await listOf(change)).blocked
   /** Asserts that two changes give no line in common, so a yes to one covers no other. */
@@ -1885,7 +1946,7 @@ describe('a file that takes over from another one', () => {
       {
         standard: async () => ({
           read: () => null,
-          textsOf: () => null,
+          filesOf: () => null,
         }),
         before: { 'docs/example.txt': 'export const x = 1\n' },
         move: [['docs/example.txt', 'standards/loops/more.mjs']],

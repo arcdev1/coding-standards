@@ -121,9 +121,9 @@ and you can run it again to see what is left.
   `.standards-version`. The sync takes the newest `main` and not a tag, so the commit it
   records can differ from the one that the version's tag names.
 - **`standards:check`** (network-free, for CI) recomputes the hash of the vendored
-  body, of each reference and check file, and of each local profile, and fails if a
-  vendored file was hand-edited or is missing, or a local profile changed without a
-  re-sync. It also fails if a check is not wired in, a lint rule is turned off, the
+  body, of each reference and check file, and of each local profile, and compares the
+  generated header of each text. It fails if a vendored file was hand-edited or is
+  missing, or a local profile changed without a re-sync. It also fails if a check is not wired in, a lint rule is turned off, the
   schema test is skipped, or the baseline breaks its rules. It reads your ESLint config
   through your own ESLint, so run it after the package install.
 

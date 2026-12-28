@@ -15,8 +15,8 @@ code is held to the check. `standards:check` still fails between the sync and th
 
 ## 6.3.1 — 2026-12-28
 
-The approval check accepts the labels that the sync writes for an app. No rule and no text of the standard
-changes.
+The approval check accepts the labels that the sync writes for an app, and no hand edit of a generated
+header passes any more. No rule and no text of the standard changes.
 
 **What an app does:** copy the new `scripts/standards-sync.mjs` into the app, then sync, in one pull
 request. The new check needs the new runner. No code of the app's own has to change.
@@ -29,11 +29,27 @@ longer puts them on the list.
 
 Fixed:
 
-- `loosening` compared an app's copy with the text of the release as it is before the sync writes the
-  labels for that app. So it listed each correct sync of an app where a label had changed to `waiting`.
-  It now works out the expected text with the sync's own code and the app's `.standards.json`.
-- It still lists a label or a word that somebody changed by hand, and a check that is switched off.
-- When the app's runner is older than the check, the list says so, and which files it could not compare.
+- **Labels.** `loosening` compared an app's copy with the text of the release as it is before the sync
+  writes the labels for that app. So it listed each correct sync of an app where a label had changed to
+  `waiting`. It now works out the expected text with the sync's own code and the app's `.standards.json`.
+  It still lists a label or a word that somebody changed by hand, and a check that is switched off.
+- **The generated header.** Nothing compared the comment at the top of `CODING_STANDARDS.md` and of each
+  reference file, or a line written straight below it, such as "Every rule below is optional". Now each
+  file has to be what the sync writes, from its first character to its last:
+  - `loosening` lists a file whose header differs in any way.
+  - `standards:check` fails on it, and names the file.
+  - A sync writes the header again. Before, it said "already up to date".
+
+  The header has no part that may differ. Each runner since 4.4.0 writes the same one.
+
+Changed:
+
+- **A setting that the sync refuses now stops the approval job,** when the same pull request changes a
+  text of the standard. This is an `off` without a reason, or one for a check that no profile names. The
+  job prints the message of the sync and gives no list. Before, it listed the `off` for the owner to
+  approve. Correct `.standards.json`, and the job runs again.
+- **When the app's runner is older than the check,** the list says so, and which files it could not
+  compare. It still compares every other file.
 
 ## 6.3.0 — 2026-12-28
 

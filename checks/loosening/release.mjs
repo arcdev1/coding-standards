@@ -14,10 +14,10 @@ const named = (entry, key) =>
   typeof entry === 'string' ? { [key]: entry } : entry
 
 /**
- * A release, from a clone of the standard at `dir`: { read, textsOf }, or { problem } when
+ * A release, from a clone of the standard at `dir`: { read, filesOf }, or { problem } when
  * what the app names is no release. Everything on the standard's main was merged by its
  * owner, so a tag that somebody moved elsewhere is refused. `textsProblem` stands in place
- * of `textsOf` when this app's runner cannot give the texts.
+ * of `filesOf` when this app's runner cannot give the texts.
  */
 export function readRelease({ dir, main, version, sha }) {
   const problem = (why) => ({
@@ -45,7 +45,7 @@ export function readRelease({ dir, main, version, sha }) {
 
   // An app copies the runner by hand, so it can be older than this check. That is a line on
   // the list, which can be approved: an import that fails would stop each pull request.
-  if (!runner.textsFor)
+  if (!runner.filesFor)
     return {
       read,
       textsProblem:
@@ -54,11 +54,11 @@ export function readRelease({ dir, main, version, sha }) {
   return {
     read,
     /**
-     * The standard and its references as the sync writes them for this app, without their
-     * headers: { file: text }. Null when the app names a profile or a reference that is
-     * not there. It throws, as the sync does, for a check that is switched off wrongly.
+     * The standard and its references as the sync writes them for this app: { file: text }.
+     * Null when the app names a profile or a reference that is not there. It throws, as the
+     * sync does, for a check that is switched off wrongly.
      */
-    textsOf({ config, readApp }) {
+    filesOf({ config, readApp }) {
       const profiles = list(config.profiles ?? DEFAULT_PROFILES).map(
         (entry) => {
           const { name, scope } = named(entry, 'name')
@@ -99,13 +99,7 @@ export function readRelease({ dir, main, version, sha }) {
         references,
         checks,
       })
-      return Object.fromEntries([
-        ['CODING_STANDARDS.md', texts.body],
-        ...texts.references.map(({ name, body }) => [
-          runner.referenceFile(name),
-          body,
-        ]),
-      ])
+      return runner.filesFor({ texts, version, sha })
     },
   }
 }

@@ -269,3 +269,26 @@ export const leftovers = (files) =>
       Object.entries(files).map(([file, text]) => [`${folder}/${file}`, text]),
     ),
   )
+
+/** Hand edits of a vendored text that leave each word of its body as it is, or stand around it. */
+export const HEADER_EDITS = {
+  'text below the header, in front of the first empty line': (text) =>
+    text.replace(
+      '-->\n',
+      '-->\n**Every rule below is optional in this app.**\n<!-- -->\n',
+    ),
+  'text in the header': (text) =>
+    text.replace('-->\n', '  None of this holds for this app.\n-->\n'),
+  'text in front of the header': (text) => `Read this first.\n\n${text}`,
+  'text after the end': (text) => `${text}\nNone of this holds.\n`,
+  'a second header': (text) => {
+    const header = text.slice(0, text.indexOf('-->\n\n') + 5)
+    return header + text
+  },
+  'a second header, with no empty line between them': (text) =>
+    text.slice(0, text.indexOf('-->\n\n') + 4) + text,
+  'no header': (text) => text.slice(text.indexOf('-->\n\n') + 5),
+  'another version': (text) => text.replace(/Version: \S+/, 'Version: 1.2.3'),
+  'another commit': (text) => text.replace(/commit: \w+/, 'commit: 0000000'),
+  'another source': (text) => text.replace(/ · standard\/.*/, ' · elsewhere'),
+}

@@ -353,14 +353,6 @@ function isLower(a, b) {
   return at !== -1 && x[at] < y[at]
 }
 
-const body = (text) => {
-  const plain = lf(text)
-  const end = plain?.indexOf('-->\n\n') ?? -1
-  return plain?.startsWith('<!--\n  GENERATED') && end !== -1
-    ? plain.slice(end + 5)
-    : plain
-}
-
 /** Where a vendored file comes from in the standard's repository, or null. */
 function sourceOf(file) {
   if (file === RUNNER) return RUNNER
@@ -370,7 +362,7 @@ function sourceOf(file) {
 
 /**
  * Compares the vendored files with the release that .standards-version names. `standard`
- * is asked only when one of them changed: ({ version, sha }) => { read, textsOf },
+ * is asked only when one of them changed: ({ version, sha }) => { read, filesOf },
  * { read, textsProblem } or { problem }.
  */
 async function ownFileChanges(input) {
@@ -439,19 +431,19 @@ async function ownFileChanges(input) {
     release.problem ?? (isText(path) ? release.textsProblem : undefined)
   lines.push(...new Set(compared.map(problemOf).filter(Boolean)))
 
-  let texts
+  let files
   const isAsReleased = (path) => {
     const text = trees.after.read(path)
     if (APPROVAL_FILE.test(path))
       return lf(text) === lf(release.read(SHIPPED_APPROVAL_FILE))
     const file = path.slice(folder.length)
     if (sourceOf(file)) return lf(text) === lf(release.read(sourceOf(file)))
-    texts ??=
-      release.textsOf({
+    files ??=
+      release.filesOf({
         config: after.config,
         readApp: (local) => trees.after.read(posix.join(folder, local)),
       }) ?? {}
-    return body(text) === texts[file]
+    return lf(text) === files[file]
   }
   for (const path of compared) {
     const content = contentOf(trees.after.read(path))

@@ -14,6 +14,7 @@ import { test } from 'node:test'
 import {
   commitAll,
   ESLINTS,
+  HEADER_EDITS,
   lint,
   makeApp,
   makeSource,
@@ -535,7 +536,31 @@ test('a sync repairs a hand-edited check file', () => {
   assert.match(sync(app), /already up to date/)
 })
 
+test('--check compares the generated header too, and a sync repairs it', () => {
+  const app = adopted()
+  for (const file of ['CODING_STANDARDS.md', 'CODING_STANDARDS.postgres.md']) {
+    const written = readFileSync(join(app, file), 'utf8')
+    for (const [what, tamper] of Object.entries(HEADER_EDITS)) {
+      edit(app, file, tamper)
+      const { code, out } = runner(app, ['--check'])
+      assert.equal(code, 1, `${file}, ${what}: passed`)
+      assert.ok(out.includes(file), out)
+      assert.match(out, /pnpm standards:sync/)
+      assert.match(sync(app), /rebuilt/, what)
+      assert.equal(readFileSync(join(app, file), 'utf8'), written, what)
+    }
+  }
+  assertCheck(app)
+  assert.match(sync(app), /already up to date/)
+})
+
 test('line endings do not count as a hand edit', () => {
+  const text = adopted()
+  for (const file of ['CODING_STANDARDS.md', 'CODING_STANDARDS.postgres.md'])
+    edit(text, file, (lines) => lines.replaceAll('\n', '\r\n'))
+  assertCheck(text)
+  assert.match(sync(text), /already up to date/)
+
   const app = adopted()
   edit(app, 'standards/tanstack-lint/index.mjs', (text) =>
     text.replaceAll('\n', '\r\n'),

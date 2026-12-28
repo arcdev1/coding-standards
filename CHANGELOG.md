@@ -30,22 +30,25 @@ Added:
     acting, as in `if (!can(context.org.role, …)) throw` or `await requirePermission(context, …)`, or hands
     the id to another function, as in `assertMember({ … })`. An administrator who picks another account
     passes in this way, and so does an id that the server looked up. The check cannot tell whether that
-    decision is right. A sign-in, a log line and a rate limit are no such decision.
+    decision is right. A sign-in, a log line, a rate limit and a check of the id's form are no such decision.
   - **An account in `query` passes too,** as in `query: { ownerId: input.accountId }` beside a scope that
     comes from the session.
   - **It reads one function.** Where only the middleware of the server function asks for the right, it
     reports the service: a service checks for itself, whoever calls it.
-  - **In the `context` of a service** it looks at a user, an organization and the like, by the name of the
-    key. A locale or a page passes. A repository's `context` holds only the transaction and the scope, so
+  - **In the `context` of a service** it looks at a user, an organization, a role and the like, by the name of
+    the key. A locale or a page passes. A repository's `context` holds only the transaction and the scope, so
     there it looks at every value.
-  - **It does not see** an owner in an item of a list that the client sent, nor one that went through a
-    function whose name does not say that it converts, as `normalize` does.
+  - **It does not see** an owner in an item of a list that the client sent, one in a `let` that is taken
+    apart from the input, or one that went through a function whose name does not say that it converts, as
+    `normalize` does. Nor does it see a service that takes only a `context` and no `input`.
 - `optional-scope` (core §7.2): a field of a repository's `context` limits the rows, and a caller can leave
   it out. The type says so with `scope?`, `| undefined`, `Partial<…>`, or a `context?` around it. It reads
-  types that are in the same file, and no condition that is written as raw `sql`.
+  types that are in the same file. It does not see a condition that is written as raw `sql`, or one that is
+  a selected column too.
 - `session-setting` (core §7.5, `drizzle` §7, `postgres` §3): `set_config(…, false)`, or a `SET` without
   `LOCAL`, on a pooled connection. A fixed setting in `pool.on('connect', …)` passes, and so do a
-  `new Client()` of your own and a migration that lifts a limit and resets it in the same function.
+  `new Client()` of your own and a migration that lifts a limit and resets it later in the same function,
+  on the same client.
 
 Rules whose meaning changes:
 

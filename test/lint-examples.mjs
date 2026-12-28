@@ -1725,6 +1725,65 @@ export const work = queue.work('digest', ({ data }) =>
 export const seed = ({ input }) => insertOrder({ context: { owner: input.ownerId } })
 `,
       ],
+      // A right whose name ends as a sign-in does.
+      [
+        'src/owner/la.ts',
+        `import { insertOrder } from './order-repo'
+export async function place({ context, input }) {
+  await requireAdminUser(context)
+  return insertOrder({ context: { owner: input.ownerId } })
+}
+`,
+      ],
+      [
+        'src/owner/lb.ts',
+        `import { insertOrder } from './order-repo'
+export function place({ context, input }) {
+  if (!canImpersonateUser(context)) throw new AppError('FORBIDDEN')
+  return insertOrder({ context: { owner: input.ownerId } })
+}
+`,
+      ],
+      // A name of TypeScript's own has no module.
+      [
+        'src/owner/lc.ts',
+        `import Orders = Shop.Orders
+export const place = ({ context, input }) => Orders.place({ context, input })
+`,
+      ],
+      // What the server gives to its own callback leaves the function when it throws.
+      [
+        'src/owner/ld.ts',
+        `import { insertOrder } from './order-repo'
+export function place({ context, input }) {
+  context.memberships.forEach((m) => {
+    if (m.role !== 'admin') throw new AppError('FORBIDDEN')
+  })
+  return insertOrder({ context: { owner: input.ownerId } })
+}
+`,
+      ],
+      // Only an administrator keeps the account from the input.
+      [
+        'src/owner/le.ts',
+        `import { insertOrder } from './order-repo'
+export function place({ context, input }) {
+  let ownerId = input.ownerId
+  if (context.org.role !== 'admin') ownerId = context.user.id
+  return insertOrder({ context: { owner: ownerId } })
+}
+`,
+      ],
+      // The role chooses, before the call.
+      [
+        'src/owner/lf.ts',
+        `import { insertOrder } from './order-repo'
+export function place({ context, input }) {
+  const ownerId = context.org.role === 'admin' ? input.ownerId : context.user.id
+  return insertOrder({ context: { owner: ownerId } })
+}
+`,
+      ],
     ],
     fail: [
       [
@@ -1954,6 +2013,103 @@ export const placeFn = createServerFn({ method: 'POST' }).handler(handlePlace)
         'src/owner/t-middleware.ts',
         'export const m = createMiddleware().server(({ data, next }) => next({ context: { organizationId: data.organizationId } }))\n',
       ],
+      // An assertion without a value tells nothing.
+      [
+        'src/owner/ta.ts',
+        `import { insertOrder } from './order-repo'
+export function place({ context, input }) {
+  assert()
+  return insertOrder({ context: { owner: input.ownerId } })
+}
+`,
+      ],
+      [
+        'src/owner/tb-fns.ts',
+        `export const placeFn = createServerFn({ method: 'POST' }).handler(({ data, context }) =>
+  place({ context: { ...context, user: { ...context.user, ...data } }, input: data }))
+`,
+      ],
+      [
+        'src/owner/tc-fns.ts',
+        `export const placeFn = createServerFn({ method: 'POST' }).handler(({ data, context }) => {
+  const user = { id: data.id }
+  return place({ context: { ...context, user }, input: data })
+})
+`,
+      ],
+      [
+        'src/owner/td-fns.ts',
+        `export const placeFn = createServerFn({ method: 'POST' })
+  .handler(({ data }) => place({ context: data, input: data }))
+`,
+      ],
+      [
+        'src/owner/te-fns.ts',
+        `export const placeFn = createServerFn({ method: 'POST' })
+  .handler(({ data, context }) => place({ context: { ...context, role: data.role }, input: data }))
+`,
+      ],
+      [
+        'src/owner/tf.ts',
+        `import { insertOrder } from './order-repo'
+export const place = ({ input }) => insertOrder({ context: { owner: input.ownerId.trim() } })
+`,
+      ],
+      // Signed in, under another name.
+      [
+        'src/owner/tg.ts',
+        `import { insertOrder } from './order-repo'
+export async function place({ input }) {
+  const viewer = await getCurrentUser()
+  if (!viewer) throw new AppError('UNAUTHORIZED')
+  return insertOrder({ context: { owner: input.ownerId } })
+}
+`,
+      ],
+      // The form of an id gives no right to it, and neither does a size.
+      [
+        'src/owner/th.ts',
+        `import { insertOrder } from './order-repo'
+export function place({ input }) {
+  if (!isUuid(input.ownerId)) throw new AppError('VALIDATION')
+  return insertOrder({ context: { owner: input.ownerId } })
+}
+`,
+      ],
+      [
+        'src/owner/ti.ts',
+        `import { insertOrder } from './order-repo'
+export function place({ input }) {
+  if (input.lines.length > maxLines()) throw new AppError('VALIDATION')
+  return insertOrder({ context: { owner: input.ownerId } })
+}
+`,
+      ],
+      // This `return` leaves the callback only.
+      [
+        'src/owner/tj.ts',
+        `import { insertOrder } from './order-repo'
+export function place({ context, input }) {
+  const lines = input.lines.filter((line) => {
+    if (line.price > context.org.maxPrice) return false
+    return true
+  })
+  return insertOrder({ context: { owner: input.ownerId }, query: { lines } })
+}
+`,
+      ],
+      // Another variable gets the value of the session.
+      [
+        'src/owner/tk.ts',
+        `import { insertOrder } from './order-repo'
+export function place({ context, input }) {
+  let ownerId = input.ownerId
+  let by
+  if (context.org.role !== 'admin') by = context.user.id
+  return insertOrder({ context: { owner: ownerId }, query: { by } })
+}
+`,
+      ],
     ],
   },
   'optional-scope': {
@@ -2159,6 +2315,13 @@ export const list = ({ context }: { context: Partial<ScopedContext> }) =>
   conn(context).select().from(order).where(scopeClause(context.scope))
 `,
       ],
+      [
+        'src/scope/z-repo.ts',
+        `type MaybeScope = Scope | undefined
+export const list = ({ context }: { context: { scope: MaybeScope } }) =>
+  conn(context).select().from(order).where(scopeClause(context.scope))
+`,
+      ],
     ],
   },
   'session-setting': {
@@ -2228,6 +2391,25 @@ function setUp(client) {
       [
         'src/setting/k.ts',
         'export const help = "set_config(\'app.tenant_id\', id, false) outlives the transaction"\n',
+      ],
+      [
+        'src/db/setting-hc.ts',
+        `export async function migrateAll() {
+  const client = await pool.connect()
+  await client.query("select set_config('statement_timeout', '0', false)")
+  await migrate(drizzle(client), { migrationsFolder })
+  await client.query('RESET statement_timeout')
+  client.release()
+}
+`,
+      ],
+      [
+        'src/db/setting-hd.ts',
+        `pool.on('connect', (client) => {
+  const values = ['UTC']
+  return client.query("select set_config('timezone', $1, false)", values)
+})
+`,
       ],
     ],
     fail: [
@@ -2316,6 +2498,61 @@ export const stop = (client) => client.query('RESET ROLE')
       [
         'src/db/setting-r.ts',
         "pool.on('connect', (client) => client.query(`SET app.tenant_id = '${current()}'`))\n",
+      ],
+      // Each call to a pool can take another connection.
+      [
+        'src/db/setting-ra.ts',
+        `export async function clean() {
+  await pool.query('SET statement_timeout = 0')
+  await pool.query('RESET statement_timeout')
+}
+`,
+      ],
+      [
+        'src/db/setting-rb.ts',
+        `export async function clean(one, other) {
+  await one.query('SET statement_timeout = 0')
+  await other.query('RESET statement_timeout')
+}
+`,
+      ],
+      [
+        'src/db/setting-rc.ts',
+        `export async function clean(client) {
+  await client.query('RESET ROLE')
+  await client.query('SET ROLE tenant')
+}
+`,
+      ],
+      [
+        'src/db/setting-rd.ts',
+        `pool.on('connect', (client) => {
+  const values = [current()]
+  return client.query("select set_config('app.tenant_id', $1, false)", values)
+})
+`,
+      ],
+      [
+        'src/db/setting-re.ts',
+        `export function enter(client, id) {
+  const statement = { text: "select set_config('app.tenant_id', $1, false)", values: [id] }
+  return client.query(statement)
+}
+`,
+      ],
+      [
+        'src/db/setting-rf.ts',
+        `export async function enter(client) {
+  await client.query("select set_config('app.region', 'eu', false)")
+  await client.query('RESET statement_timeout')
+}
+`,
+      ],
+      [
+        'src/db/setting-rg.ts',
+        `pool.on('connect', (client) =>
+  client.query("select set_config('app.tenant_id', $1, false)", currentValues()))
+`,
       ],
     ],
   },

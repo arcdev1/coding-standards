@@ -1,4 +1,8 @@
-// Reads the text of a config file as tokens, without running it.
+// Reads the text of a config file or of code as tokens, without running it.
+//
+// Vendored from arcdev1/coding-standards. Do not edit: `standards:check` fails on a
+// hand edit. The original is scripts/shared/code.mjs there, and `pnpm build` copies it
+// into the folder of each check that lists it in its check.json.
 
 const PIECE =
   /\s+|\/\/[^\n]*|\/\*[\s\S]*?\*\/|'(?:\\[\s\S]|[^'\\\n])*'|"(?:\\[\s\S]|[^"\\\n])*"|[\p{ID_Continue}$]+|=>|\.\.\.|&&|\|\||\?\?|[\s\S]/uy

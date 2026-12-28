@@ -24,14 +24,17 @@ import { dirname, join, posix, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gitIgnored } from './git-ignored.mjs'
 import { hooksIn } from './hooks.mjs'
+import { usersOf } from './imports.mjs'
 import {
   areRoutesNamed,
   entriesOf,
   isJudged,
+  NAMED,
   namedByPath,
   packagesOf,
   PLANTED,
 } from './knip.mjs'
+import { isLoadedByHooks, namedIn, treeIn } from './named.mjs'
 
 const CONFIG = join(dirname(fileURLToPath(import.meta.url)), 'knip.mjs')
 const FILE = 'standards/unused-file'
@@ -99,7 +102,7 @@ function checkEntry({ app, file }) {
 // ---- knip ----
 
 /** What knip says of the app in one mode: [{ type, file, name, line }]. */
-async function runKnip({ app, production }) {
+async function runKnip({ app, production, named }) {
   const home = join(app, 'node_modules/knip')
   const { bin } = JSON.parse(readFileSync(join(home, 'package.json'), 'utf8'))
   const dir = mkdtempSync(join(tmpdir(), 'standards-knip-'))
@@ -114,7 +117,8 @@ async function runKnip({ app, production }) {
     // A config file that knip loads can print, so the result goes to a file.
     ...['--reporter', 'json', '--output-file', `json=${file}`],
   ]
-  const options = { cwd: app, encoding: 'utf8', maxBuffer: 1024 ** 3 }
+  const env = { ...process.env, [NAMED]: JSON.stringify(named) }
+  const options = { cwd: app, encoding: 'utf8', env, maxBuffer: 1024 ** 3 }
   try {
     const { code, out } = await new Promise((done) =>
       execFile(process.execPath, args, options, (error, stdout, stderr) =>
@@ -134,6 +138,27 @@ async function runKnip({ app, production }) {
     )
   } finally {
     rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+/**
+ * What knip says when each file that another one names counts as used, with all that it
+ * imports. A file that is unused itself names nothing, so knip runs again after each find.
+ */
+async function judge({ app, production, tree }) {
+  const named = []
+  for (;;) {
+    const issues = await runKnip({ app, production, named })
+    const unused = issues
+      .filter(({ type, file }) => type === 'files' && !named.includes(file))
+      .map(({ file }) => file)
+    const more = namedIn({ tree, unused, production })
+    if (more.length === 0)
+      return {
+        issues: issues.filter(({ file }) => !named.includes(file)),
+        named,
+      }
+    named.push(...more)
   }
 }
 
@@ -176,13 +201,13 @@ const namedByConfigs = (dir) =>
     .map(([, path]) => `src/${path.replace(CODE, '')}`)
 
 /** Throws when `issues` does not hold the export planted in the files of a package. */
-function assertLooked({ app, issues }) {
+function assertLooked({ app, issues, named: byOthers }) {
   const seen = new Set(
     issues
       .filter(({ type, name }) => type === 'files' || name === PLANTED)
       .map(({ file }) => file),
   )
-  const entries = entriesOf(app)
+  const entries = [...entriesOf(app), ...byOthers]
   for (const folder of packagesOf(app)) {
     const src = join(app, folder, 'src')
     if (!existsSync(src)) continue
@@ -212,11 +237,9 @@ function assertLooked({ app, issues }) {
 // ---- the check ----
 
 /** Whether an export says why the tests need it. `loosening` lists each one that needs this. */
-const isHook = ({ app, type, file, name }) =>
+const isHook = ({ tree, type, file, name }) =>
   type === 'exports' &&
-  hooksIn(readFileSync(join(app, file), 'utf8')).some(
-    (hook) => hook.name === name,
-  )
+  hooksIn(tree.read(file)).some((hook) => hook.name === name)
 
 const placeOf = ({ type, file, name }) =>
   type === 'files' ? file : `${file}#${name}`
@@ -243,12 +266,16 @@ export async function run({ app, settings = {} }) {
   checkSettings({ app, settings })
   if (!packagesOf(app).some((folder) => existsSync(join(app, folder, 'src'))))
     throw new Error('the app has no src/ folder, so there is nothing to judge')
-  const [all, shipped] = await Promise.all(
-    [false, true].map((production) => runKnip({ app, production })),
+  const tree = treeIn(app)
+  const runs = await Promise.all(
+    [false, true].map((production) => judge({ app, production, tree })),
+  )
+  for (const found of runs) assertLooked({ app, ...found })
+  const [all, shipped] = runs.map(({ issues }) =>
+    issues.filter((issue) => !isLoadedByHooks({ tree, ...issue })),
   )
   const { ignores } = gitIgnored(app)
-  assertLooked({ app, issues: all })
-  assertLooked({ app, issues: shipped })
+  const { isTested } = usersOf({ tree })
   const inApp = isJudged(app)
   const unused = new Set(all.map((issue) => `${issue.type} ${placeOf(issue)}`))
   const findings = [
@@ -258,8 +285,12 @@ export async function run({ app, settings = {} }) {
       .filter(({ type }) => type === 'files' || type === 'exports')
       .filter(({ file }) => /(^|\/)src\//.test(file) && CODE.test(file))
       .filter((issue) => !unused.has(`${issue.type} ${placeOf(issue)}`))
-      .filter((issue) => !isHook({ app, ...issue }))
-      .map((issue) => ({ rule: TEST_ONLY, ...issue })),
+      .flatMap((issue) => {
+        if (!isHook({ tree, ...issue })) return [{ rule: TEST_ONLY, ...issue }]
+        // knip counts every export of a module that a test hands on as a whole. A hook that
+        // no test imports is dead code.
+        return isTested(issue) ? [] : [{ rule: EXPORT, ...issue }]
+      }),
   ]
     .filter(({ name, file }) => name !== PLANTED && inApp(file))
     .filter(({ file }) => !ignores(file))

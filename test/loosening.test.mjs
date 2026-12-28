@@ -169,6 +169,12 @@ describe('a hook for tests', () => {
       ...manifest('dead', []),
       rules: [{ id: RULE, section: '11', takesHooks: true }],
     },
+    // Without a test that imports it, a hook is dead code, and `dead-code` reports it.
+    'src/uses.test.ts': `import { drain, hold } from './queue'
+import { drain as a } from './other'
+import { drain as b } from './late/queue'
+import { drain as c } from './q'
+`,
   }
   const hook = (reason, name = 'drain') =>
     `/** @internal ${reason} */\nexport const ${name} = 1\n`
@@ -280,6 +286,54 @@ describe('a hook for tests', () => {
         ),
       ),
     ))
+
+  test('an alias of tsconfig.json leads production and a test to the hook', () => {
+    const aliased = {
+      'tsconfig.base.json': `{
+  // The compiler takes a comment, and a last comma.
+  "compilerOptions": { "paths": { "@/*": ["./src/*"], "~queue": ["./src/queue.ts"], }, },
+}`,
+      'tsconfig.json': { extends: './tsconfig.base.json' },
+      'src/uses.test.ts': `import { drain } from '@/queue'\n`,
+    }
+    const using = (text) => ({
+      before: { ...adopted, ...aliased },
+      after: { 'src/queue.ts': hook('Why.'), 'src/routes/run.ts': text },
+    })
+    return Promise.all([
+      passes(using(user('@/queue'))),
+      passes(using(user('~queue'))),
+      passes(using(`import * as queue from '@/queue'\nqueue.drain\n`)),
+      blocks(using(user('@/other')), line('Why.')),
+      blocks(using(`// ${user('@/queue')}const drain = 1\n`), line('Why.')),
+      blocks(
+        using(`import * as queue from '@/queue'\nqueue.hold\n`),
+        line('Why.'),
+      ),
+    ])
+  })
+
+  test('only one that a test imports is a hook, and gives a line', () => {
+    const tested = (text) => ({
+      before: { ...adopted, 'src/uses.test.ts': text },
+      after: { 'src/queue.ts': hook('Why.') },
+    })
+    return Promise.all([
+      ...[
+        user('./queue'),
+        `import * as queue from './queue'\nvi.spyOn(queue, 'drain')\n`,
+        `const { drain } = await import('./queue')\n`,
+        `const queue = await vi.importActual<typeof import('./queue')>('./queue')\nqueue.drain\n`,
+      ].map((text) => blocks(tested(text), line('Why.'))),
+      ...[
+        '1\n',
+        `// ${user('./queue')}`,
+        `const text = 'drain'\n`,
+        user('./other'),
+        `import * as queue from './queue'\nvi.spyOn(queue, 'hold')\n`,
+      ].map((text) => passes(tested(text))),
+    ])
+  })
 
   test('one that production no longer imports gives a line', () => {
     const before = {

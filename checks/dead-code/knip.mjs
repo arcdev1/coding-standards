@@ -17,6 +17,7 @@ import { createRequire } from 'node:module'
 import { dirname, join, posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gitIgnored } from './git-ignored.mjs'
+import { resolverOf } from './imports.mjs'
 
 const EXTENSIONS = ['js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'mts', 'cts']
 const CODE = `{${EXTENSIONS}}`
@@ -122,6 +123,9 @@ function programsOf({ app, folder }) {
     .filter((path) => SCRIPT.test(path) && existsSync(join(app, path)))
 }
 
+/** The variable in which index.mjs hands over the files that another file names. */
+export const NAMED = 'STANDARDS_DEAD_CODE_NAMED'
+
 /** The files and folders that start by their name, as the app's settings and scripts say. */
 export function entriesOf(app) {
   const checks = settingsOf(app)
@@ -130,6 +134,8 @@ export function entriesOf(app) {
   const commands = Object.values(checks['bdd-coverage']?.surfaces ?? {})
   const folders = [...new Set(['.', ...packagesOf(app)])]
   return [
+    // What another file names, as named.mjs found it in the run before.
+    ...JSON.parse(process.env[NAMED] ?? '[]'),
     ...named.flatMap(({ files }) => files),
     ...commands.flatMap((command) => startedBy({ app, command })),
     ...folders.flatMap((folder) => startedByScripts({ app, folder })),
@@ -184,7 +190,8 @@ function onlyHere({ app, folder }) {
 }
 
 const CONFIG = /\.config\.[cm]?[jt]sx?$/
-const PATH = String.raw`(['"\x60])(#\/|\.\/|\/?(?=src\/))([^'"\x60*$\n]+)\1`
+// It takes in no letter after the first quote, so the end of one text can start the next.
+const PATH = String.raw`(['"\x60])(?=([^'"\x60*$\n]+)\1)`
 const IMPORTED = new RegExp(String.raw`\b(?:from|import)\s*\(?\s*${PATH}`, 'g')
 const QUOTED = new RegExp(PATH, 'g')
 const LOADED_BY_VITE = new RegExp(
@@ -200,6 +207,18 @@ const LOADED_BY_VITE = new RegExp(
 export function namedByPath({ app, folder, production }) {
   const dir = join(app, folder)
   const { ignores } = gitIgnored(app)
+  const read = (path) =>
+    existsSync(join(app, path)) ? readFileSync(join(app, path), 'utf8') : null
+  const resolve = resolverOf({ read, folder: posix.join(folder, '/') })
+  /** Where a quoted path leads, from the package's folder: a path from there, or an alias. */
+  const leadsTo = ({ path, by }) => {
+    const [, plain] = /^(?:\.\/|\/?(?=src\/))(.+)$/.exec(path) ?? []
+    if (plain) return [plain]
+    if (path.startsWith('.')) return []
+    return resolve({ from: path, by: posix.join(folder, by) })
+      .map((to) => posix.relative(folder, to))
+      .filter((to) => !to.startsWith('..'))
+  }
   const top = readdirSync(dir).filter((name) => SCRIPT.test(name))
   const beside = foldersBeside(dir).flatMap((name) =>
     readdirSync(join(dir, name), { recursive: true })
@@ -227,11 +246,9 @@ export function namedByPath({ app, folder, production }) {
           : []),
         // An import, also one of a type in a comment, which knip sees in its default mode.
         ...(isConfig && production ? whole.matchAll(IMPORTED) : []),
-      ]
+      ].flatMap(([, , named]) => leadsTo({ path: named, by: path }))
     })
-    .map(([, , from, path]) =>
-      (from === '#/' ? `src/${path}` : path).replace(SCRIPT, ''),
-    )
+    .map((path) => path.replace(SCRIPT, ''))
 }
 
 /** What starts by its name in the package in `folder`. */
@@ -243,7 +260,7 @@ function startsIn({ app, folder, production }) {
     .map((path) =>
       statSync(join(dir, path)).isDirectory()
         ? `${path}/**/*.${CODE}!`
-        : `${path}!`,
+        : `${path.replace(/[^\w/.-]/g, '\\$&')}!`,
     )
   const byName = [
     `{,src/}{index,cli,main}.${CODE}!`,

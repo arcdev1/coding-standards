@@ -370,8 +370,8 @@ function sourceOf(file) {
 
 /**
  * Compares the vendored files with the release that .standards-version names. `standard`
- * is asked only when one of them changed: ({ version, sha }) => { read, reference,
- * assemble }, or { problem }.
+ * is asked only when one of them changed: ({ version, sha }) => { read, textsOf }, or
+ * { problem }.
  */
 async function ownFileChanges(input) {
   const { trees, before, after, folder, changes, standard } = input
@@ -436,20 +436,19 @@ async function ownFileChanges(input) {
     }
   if (release.problem) lines.push(release.problem)
 
+  let texts
   const isAsReleased = (path) => {
     const text = trees.after.read(path)
     if (APPROVAL_FILE.test(path))
       return lf(text) === lf(release.read(SHIPPED_APPROVAL_FILE))
     const file = path.slice(folder.length)
     if (sourceOf(file)) return lf(text) === lf(release.read(sourceOf(file)))
-    const [, name] = file.match(/^CODING_STANDARDS\.([\w-]+)\.md$/) ?? []
-    const wantedText = name
-      ? release.reference(name)
-      : release.assemble({
-          config: after.config,
-          readApp: (local) => trees.after.read(posix.join(folder, local)),
-        })
-    return body(text) === wantedText
+    texts ??=
+      release.textsOf({
+        config: after.config,
+        readApp: (local) => trees.after.read(posix.join(folder, local)),
+      }) ?? {}
+    return body(text) === texts[file]
   }
   for (const path of compared) {
     const content = contentOf(trees.after.read(path))

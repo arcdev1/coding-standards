@@ -3,12 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import {
-  assemble,
-  parseProfile,
-  parseReference,
-  referenceNames,
-} from '../../scripts/standards-sync.mjs'
+import * as runner from '../../scripts/standards-sync.mjs'
 import { git, treeOf, tryGit } from './tree.mjs'
 
 const STANDARD = 'https://github.com/arcdev1/coding-standards.git'
@@ -19,11 +14,18 @@ const named = (entry, key) =>
   typeof entry === 'string' ? { [key]: entry } : entry
 
 /**
- * A release, from a clone of the standard at `dir`: { read, assemble, reference }, or
- * { problem } when what the app names is no release. Everything on the standard's main
- * was merged by its owner, so a tag that somebody moved elsewhere is refused.
+ * A release, from a clone of the standard at `dir`: { read, textsOf }, or { problem } when
+ * what the app names is no release. Everything on the standard's main was merged by its
+ * owner, so a tag that somebody moved elsewhere is refused.
  */
 export function readRelease({ dir, main, version, sha }) {
+  // An app copies the runner by hand, so it can be older than this check. A line on the
+  // list can be approved, and an import that fails would stop each pull request.
+  if (!runner.textsFor)
+    return {
+      problem:
+        'scripts/standards-sync.mjs on the default branch is older than standards/loosening, and cannot say what a sync writes. Copy the current one from the standard',
+    }
   const problem = (why) => ({
     problem: `.standards-version names release ${version} at ${String(sha).slice(0, 7)}, and ${why}`,
   })
@@ -47,43 +49,61 @@ export function readRelease({ dir, main, version, sha }) {
       `the tag v${version} holds release ${read('VERSION')?.trim()}`,
     )
 
-  const reference = (name) => {
-    const text = read(`standard/references/${name}.md`)
-    return text === null ? null : parseReference({ text })
-  }
   return {
     read,
-    reference: (name) => reference(name)?.body ?? null,
-    /** CODING_STANDARDS.md as the sync writes it for this app, without its header. */
-    assemble({ config, readApp }) {
+    /**
+     * The standard and its references as the sync writes them for this app, without their
+     * headers: { file: text }. Null when the app names a profile or a reference that is
+     * not there. It throws, as the sync does, for a check that is switched off wrongly.
+     */
+    textsOf({ config, readApp }) {
       const profiles = list(config.profiles ?? DEFAULT_PROFILES).map(
         (entry) => {
           const { name, scope } = named(entry, 'name')
-          const text = read(`standard/profiles/${name}.md`)
-          return text === null ? null : parseProfile({ text, scope })
+          return { text: read(`standard/profiles/${name}.md`), scope }
         },
       )
       const locals = list(config.local).map((entry) => {
         const { path, scope } = named(entry, 'path')
-        const text = readApp(path)
-        return text === null ? null : parseProfile({ text, scope })
+        return { text: readApp(path), scope }
       })
-      const names = [...profiles, ...locals].includes(null)
-        ? null
-        : referenceNames({
-            profiles,
-            extra: [
-              ...list(config.references),
-              ...locals.flatMap((profile) => profile.references),
-            ],
-          })
-      const references = names?.map(reference)
-      if (!references || references.includes(null)) return null
-      return assemble({
+      if ([...profiles, ...locals].some(({ text }) => text === null))
+        return null
+      const stacks = profiles.map(runner.parseProfile)
+      const own = locals.map(runner.parseProfile)
+      const references = runner
+        .referenceNames({
+          profiles: stacks,
+          extra: [
+            ...list(config.references),
+            ...own.flatMap((profile) => profile.references),
+          ],
+        })
+        .map((name) => read(`standard/references/${name}.md`))
+      if (references.includes(null)) return null
+      const checks = runner
+        .checkNames({
+          profiles: [...stacks, ...own],
+          config: config.checks ?? {},
+        })
+        .map((name) => read(`checks/${name}/check.json`))
+        // No label of this release names a check that the release does not have.
+        .filter((manifest) => manifest !== null)
+        .map((manifest) => JSON.parse(manifest))
+      const texts = runner.textsFor({
         core: read('standard/core.md'),
-        profiles: [...profiles, ...locals],
+        profiles,
+        locals,
         references,
+        checks,
       })
+      return Object.fromEntries([
+        ['CODING_STANDARDS.md', texts.body],
+        ...texts.references.map(({ name, body }) => [
+          runner.referenceFile(name),
+          body,
+        ]),
+      ])
     },
   }
 }

@@ -13,6 +13,28 @@ app records what it already has with `--baseline`, so none of its existing code 
 code is held to the check. `standards:check` still fails between the sync and that first
 `--baseline`, so both go in one pull request.
 
+## 6.3.1 — 2026-12-28
+
+The approval check accepts the labels that the sync writes for an app. No rule and no text of the standard
+changes.
+
+**What an app does:** copy the new `scripts/standards-sync.mjs` into the app, then sync, in one pull
+request. The new check needs the new runner. No code of the app's own has to change.
+
+**The owner may have to approve these files once more.** The approval job runs from the app's default
+branch, so the old check still judges the pull request that brings this version. In an app that has
+switched a check off, or has several profiles, it lists `CODING_STANDARDS.md`, and often some of the
+reference files, as different from the release. After that pull request is merged, a correct sync no
+longer puts them on the list.
+
+Fixed:
+
+- `loosening` compared an app's copy with the text of the release as it is before the sync writes the
+  labels for that app. So it listed each correct sync of an app where a label had changed to `waiting`.
+  It now works out the expected text with the sync's own code and the app's `.standards.json`.
+- It still lists a label or a word that somebody changed by hand, and a check that is switched off.
+- When the app's runner is older than the check, the list says so, and which files it could not compare.
+
 ## 6.3.0 — 2026-12-28
 
 Every rule of the standard says what holds it, in a label: a check, a judgment with its reason, or

@@ -2,10 +2,11 @@
 // state before and a state after, and reads both as the approval job does.
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { readFileSync, rmSync } from 'node:fs'
+import { readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
+import { pathToFileURL } from 'node:url'
 
 import { parse } from 'yaml'
 
@@ -19,7 +20,14 @@ import {
 } from '../checks/loosening/job.mjs'
 import { readRelease } from '../checks/loosening/release.mjs'
 import { changesBetween, treeOf } from '../checks/loosening/tree.mjs'
-import { commitAll, makeSource, ROOT, tempDir, write } from './support.mjs'
+import {
+  commitAll,
+  makeSource,
+  ROOT,
+  runner,
+  tempDir,
+  write,
+} from './support.mjs'
 
 const git = (dir, ...args) =>
   execFileSync('git', ['-C', dir, ...args], {
@@ -671,12 +679,16 @@ describe("the standard's own files", () => {
   const RUNNER = 'scripts/standards-sync.mjs'
   const LOOPS = 'standards/import-loops/index.mjs'
   const read = (file) => readFileSync(join(ROOT, file), 'utf8')
+  const texts = standard({ version, sha }).textsOf({
+    config: {},
+    readApp: () => null,
+  })
   const app = {
     '.standards-version': { version, sha, checks: { census: {}, loops: {} } },
     [RUNNER]: read(RUNNER),
     [LOOPS]: read('checks/import-loops/index.mjs'),
-    'CODING_STANDARDS.md': `<!--\n  GENERATED — DO NOT EDIT.\n-->\n\n${standard({ version, sha }).assemble({ config: {}, readApp: () => null })}`,
-    'CODING_STANDARDS.postgres.md': `<!--\n  GENERATED — DO NOT EDIT.\n-->\n\n${standard({ version, sha }).reference('postgres')}`,
+    'CODING_STANDARDS.md': `<!--\n  GENERATED — DO NOT EDIT.\n-->\n\n${texts['CODING_STANDARDS.md']}`,
+    'CODING_STANDARDS.postgres.md': `<!--\n  GENERATED — DO NOT EDIT.\n-->\n\n${texts['CODING_STANDARDS.postgres.md']}`,
     [APPROVAL]: shipped,
   }
 
@@ -707,6 +719,148 @@ describe("the standard's own files", () => {
       /^standards\/loops\/check\.json differs from the standard's release/,
     )
   })
+
+  // The sync writes the labels of the text for each app: a check that the app switched off
+  // gives way to `waiting`.
+  describe('the labels of one app', () => {
+    const OFF = { off: 'a reason' }
+    const allOn = { owner: 100 }
+    // Named in the main text, and in two of the references.
+    const noCensus = { owner: 100, checks: { 'permission-census': OFF } }
+    const noSchema = { owner: 100, checks: { 'postgres-schema': OFF } }
+    const MAIN = 'CODING_STANDARDS.md'
+    const POSTGRES = 'CODING_STANDARDS.postgres.md'
+    const DRIZZLE = 'CODING_STANDARDS.drizzle.md'
+    const differs = (file) =>
+      new RegExp(
+        `^${file.replaceAll('.', '\\.')} differs from the standard's release`,
+      )
+
+    /** Every file that a sync of the release leaves in an app with this config. */
+    const synced = (config, more = {}) => {
+      const dir = tempDir('synced')
+      write(dir, { [RUNNER]: read(RUNNER), '.standards.json': config, ...more })
+      const { code, out } = runner(dir, ['--source', source])
+      assert.equal(code, 0, out)
+      return Object.fromEntries(
+        readdirSync(dir, { recursive: true })
+          .filter((file) => statSync(join(dir, file)).isFile())
+          .map((file) => [file, readFileSync(join(dir, file), 'utf8')]),
+      )
+    }
+    /** The change that takes an app from `before` to `after`, and removes what a sync does. */
+    const change = (before, after) => ({
+      standard,
+      before,
+      after,
+      remove: Object.keys(before).filter((file) => !(file in after)),
+    })
+    /** The same app, as an older release left it: each file of the standard is compared. */
+    const older = (files) => ({
+      ...files,
+      '.standards-version': {
+        ...JSON.parse(files['.standards-version']),
+        version: '1.0.0',
+        sha: SHA,
+      },
+      // The made-up checks of this test are in no release, and a sync removes them.
+      'standards/census/check.json': BASE['standards/census/check.json'],
+      'standards/loops/check.json': BASE['standards/loops/check.json'],
+    })
+    const update = (files) => change(older(files), files)
+    /** The file with one text in place of another that it has. */
+    const edited = (files, file, from, to) => {
+      const text = files[file].replace(from, to)
+      assert.notEqual(text, files[file], `${from} is not in ${file}`)
+      return { ...files, [file]: text }
+    }
+
+    test('a sync of an app that has a check off is none', async () => {
+      const full = synced(allOn)
+      for (const [config, files] of [
+        [noCensus, [MAIN]],
+        [noSchema, [MAIN, POSTGRES]],
+      ]) {
+        const app = synced(config)
+        for (const file of files)
+          assert.notEqual(app[file], full[file], `${file} names no such check`)
+        await blocks(update(app))
+      }
+    })
+
+    test('so is one of an app with scoped profiles, and with one of its own', async () => {
+      const own = (more) => ({
+        'docs/own.md': `---\nname: own\n${more}---\n\n<!-- slot: 12 -->\n- **Ours.** [check: our-own-test] So.\n<!-- /slot -->\n`,
+      })
+      const local = [{ path: 'docs/own.md', scope: 'jobs/' }]
+      const mixed = synced(
+        {
+          owner: 100,
+          profiles: [
+            { name: 'tanstack-start', scope: 'web/' },
+            { name: 'rust-cli', scope: 'cli/' },
+          ],
+          local,
+        },
+        own(''),
+      )
+      assert.match(mixed[MAIN], /\[check: schema-nulls-distinct; waiting\]/)
+      assert.match(mixed[MAIN], /\[check: our-own-test\]/)
+      await blocks(update(mixed))
+
+      // References and checks that the settings and the app's own profile add.
+      const added = synced(
+        {
+          owner: 100,
+          profiles: ['kotlin-spring'],
+          references: ['postgres'],
+          local,
+          checks: { 'postgres-schema': { notOwned: [] } },
+        },
+        own('references: drizzle\nchecks: statement-counts\n'),
+      )
+      assert.match(added[POSTGRES], /\[check: schema-nulls-distinct\]/)
+      assert.match(added[DRIZZLE], /\[check: statement-count-test\]/)
+      await blocks(update(added))
+    })
+
+    test('a check that is switched off has one line, and its labels have none', () =>
+      blocks(
+        change(synced(allOn), synced(noSchema)),
+        'postgres-schema: off. Reason given: "a reason"',
+      ))
+
+    test('a label that is changed by hand is one', async () => {
+      const app = synced(noSchema)
+      for (const [file, from, to] of [
+        // Another label than the one that the app's own checks give it, in each direction.
+        [MAIN, '[waiting]', '[judgment]'],
+        [MAIN, '[check: import-loops', '[waiting'],
+        [POSTGRES, '[waiting]', '[check: schema-nulls-distinct]'],
+      ]) {
+        const hand = edited(app, file, from, to)
+        await blocks(change(app, hand), differs(file))
+        await blocks(change(older(app), hand), differs(file))
+      }
+      // The labels of an app that has every check, in one that does not.
+      const { [MAIN]: main, [POSTGRES]: postgres } = synced(allOn)
+      await blocks(
+        change(app, { ...app, [MAIN]: main, [POSTGRES]: postgres }),
+        differs(MAIN),
+        differs(POSTGRES),
+      )
+    })
+
+    test('a word that is changed beside a right label is one', async () => {
+      const app = synced(noSchema)
+      for (const file of [MAIN, POSTGRES])
+        await blocks(
+          change(older(app), edited(app, file, / \[waiting\]/, ' not$&')),
+          differs(file),
+        )
+    })
+  })
+
   test('a job or a runner that is gone, and a lower version', async () => {
     await blocks(
       { standard, before: app, remove: [APPROVAL, RUNNER] },
@@ -748,6 +902,30 @@ describe("the standard's own files", () => {
       /no version and commit/,
     )
   })
+  test('a runner that is older than this check hides no file, and stops nothing', async () => {
+    const dir = tempDir('older-runner')
+    write(dir, {
+      ...Object.fromEntries(
+        ['release', 'tree'].map((name) => [
+          `standards/loosening/${name}.mjs`,
+          read(`checks/loosening/${name}.mjs`),
+        ]),
+      ),
+      [RUNNER]: read(RUNNER).replace('export function textsFor', 'function no'),
+    })
+    const { readRelease: older } = await import(
+      pathToFileURL(join(dir, 'standards/loosening/release.mjs')).href
+    )
+    await blocks(
+      {
+        standard: () => older({ dir: source, main: 'main', version, sha }),
+        before: app,
+        after: { 'CODING_STANDARDS.md': 'Do as you like.\n' },
+      },
+      /^scripts\/standards-sync\.mjs on the default branch is older than/,
+      /^CODING_STANDARDS\.md cannot be compared with a release \(content /,
+    )
+  })
   test('without a release to read, it says what it did not compare', async () => {
     const { blocked, notes } = await listOf({
       before: app,
@@ -762,8 +940,7 @@ describe('ways round the list', () => {
   const ownFile = (text) => ({ 'scripts/standards-sync.mjs': text })
   const release = (files) => async () => ({
     read: (file) => files[file] ?? null,
-    reference: () => null,
-    assemble: () => null,
+    textsOf: () => null,
   })
   const linesOf = async (change) => (await listOf(change)).blocked
   /** Asserts that two changes give no line in common, so a yes to one covers no other. */
@@ -1691,8 +1868,7 @@ describe('a file that takes over from another one', () => {
       {
         standard: async () => ({
           read: () => null,
-          reference: () => null,
-          assemble: () => null,
+          textsOf: () => null,
         }),
         before: { 'docs/example.txt': 'export const x = 1\n' },
         move: [['docs/example.txt', 'standards/loops/more.mjs']],

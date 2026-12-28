@@ -214,6 +214,52 @@ export function partialChecks({ profiles, checks }) {
   })
 }
 
+/**
+ * The text of the standard and of each reference as the sync writes them for one app,
+ * without their headers: { body, references, profiles }, the last two parsed. The check
+ * `loosening` compares an app's files with them. `profiles` and `locals` are
+ * { text, scope }, `references` are texts, and `checks` are the manifests of the checks
+ * that the app has.
+ */
+export function textsFor({ core, profiles, locals, references, checks }) {
+  const own = locals.map(parseProfile)
+  // A local profile without a scope adds rules to the whole app, and is no part of it.
+  const parts = [
+    ...profiles.map(parseProfile),
+    ...own.filter(({ scope }) => scope),
+  ]
+  /** `readers` are the profiles that the text is for. */
+  const labelled = (text, readers) =>
+    labelsFor({
+      text,
+      checks,
+      partial: partialChecks({ profiles: readers, checks }),
+    })
+  const parsedReferences = references.map((text) => {
+    const { name } = parseReference({ text })
+    const readers = parts.filter((p) => p.references.includes(name))
+    return parseReference({
+      text: labelled(text, readers.length > 0 ? readers : parts),
+    })
+  })
+  const parsedProfiles = [
+    ...profiles.map(({ text, scope }, i) =>
+      parseProfile({ text: labelled(text, [parts[i]]), scope }),
+    ),
+    // A local profile keeps its labels: the checks they name are the app's own.
+    ...own,
+  ]
+  return {
+    body: assemble({
+      core: labelled(core, parts),
+      profiles: parsedProfiles,
+      references: parsedReferences,
+    }),
+    references: parsedReferences,
+    profiles: parsedProfiles,
+  }
+}
+
 /** The file a reference is vendored to, beside the standard. */
 export function referenceFile(name) {
   return `CODING_STANDARDS.${name}.md`
@@ -1721,43 +1767,16 @@ async function runSync({ dest, source }) {
       ),
     ]),
   )
-  // A local profile keeps its labels: the checks they name are the app's own.
-  const manifests = checks.map(({ manifest }) => manifest)
-  // A local profile without a scope adds rules to the whole app, and is no part of it.
-  const parts = [
-    ...config.profiles.map((p, i) =>
-      parseProfile({ text: profileTexts[i], scope: p.scope }),
-    ),
-    ...localParsed
-      .map((p, i) => ({ ...p, scope: locals[i].entry.scope }))
-      .filter(({ scope }) => scope),
-  ]
-  /** `readers` are the profiles that the text is for. */
-  const labelled = (text, readers) =>
-    labelsFor({
-      text,
-      checks: manifests,
-      partial: partialChecks({ profiles: readers, checks: manifests }),
-    })
-  const references = referenceTexts.map((text) => {
-    const { name } = parseReference({ text })
-    const readers = parts.filter((p) => p.references.includes(name))
-    return parseReference({
-      text: labelled(text, readers.length > 0 ? readers : parts),
-    })
+  const { body, references, profiles } = textsFor({
+    core,
+    profiles: config.profiles.map(({ scope }, i) => ({
+      text: profileTexts[i],
+      scope,
+    })),
+    locals: locals.map(({ entry, text }) => ({ text, scope: entry.scope })),
+    references: referenceTexts,
+    checks: checks.map(({ manifest }) => manifest),
   })
-  const profiles = [
-    ...config.profiles.map((p, i) =>
-      parseProfile({
-        text: labelled(profileTexts[i], [parts[i]]),
-        scope: p.scope,
-      }),
-    ),
-    ...locals.map(({ entry, text }) =>
-      parseProfile({ text, scope: entry.scope }),
-    ),
-  ]
-  const body = assemble({ core: labelled(core, parts), profiles, references })
   const expectedBodyHash = `sha256:${sha256(body)}`
   const referenceHashes = Object.fromEntries(
     references.map((r) => [referenceFile(r.name), `sha256:${sha256(r.body)}`]),

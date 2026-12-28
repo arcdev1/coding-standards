@@ -605,7 +605,7 @@ function isCallback(node, context) {
 const sliceOf = (file) => file.match(/^src\/([^/]+)\//)?.[1]
 
 const SUPPRESSION_MESSAGE =
-  'Say why compliant code is not possible: `-- <reason>` after an eslint-disable, or text after @ts-expect-error.'
+  'Say why compliant code is not possible, or why the check is wrong: `-- accepted: <reason>` or `-- false alarm: <reason>` after an eslint-disable or @ts-expect-error. Only the owner approves it (§5.3).'
 
 /** Reports a suppression comment that gives no reason. */
 function checkSuppression({ comment, report }) {
@@ -1296,7 +1296,7 @@ const rules = {
     (node, context) => !isElapsedTime(node.arguments[0], context),
   ),
   'owner-from-request': rule(
-    'This comes from the request and goes into `context`, so a client can act for another owner. Take the owner from the session. Where the caller may pick another account, check that right, and disable this rule on this line with the reason: `// eslint-disable-next-line standards/owner-from-request -- <where the right is checked>`, which only the owner approves. A value that is no owner goes in `query` or `input` (§8).',
+    'This comes from the request and goes into `context`, so a client can act for another owner. Take the owner from the session. Where the caller may pick another account, check that right, and disable this rule on this line with the reason: `// eslint-disable-next-line standards/owner-from-request -- false alarm: <where the right is checked>`, which only the owner approves. A value that is no owner goes in `query` or `input` (§8).',
     requestOwners,
     { takesReason: true },
   ),

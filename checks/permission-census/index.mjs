@@ -170,7 +170,7 @@ const explain = (names) => (finding) => {
         ? ABOUT_ENTRY
         : aboutEdge(finding, names)
   const section = rule === TEST_ENDPOINT ? '11.1' : '8.1'
-  return `${path}:${line} ${problem.replace('RULE', `(${rule}, §${section})`)}. ${fix}, add { "rule": "${rule}", "at": "${at}", "reason": "…" } to "exempt" in ${BASELINE}.`
+  return `${path}:${line} ${problem.replace('RULE', `(${rule}, §${section})`)}. ${fix}, add { "rule": "${rule}", "at": "${at}", "reason": "accepted: …" } to "exempt" in ${BASELINE}.`
 }
 
 const because = (why) => (why ? `: ${why}` : '')
@@ -263,13 +263,16 @@ function readSettings(settings) {
 function refuseEmptyReasons(app) {
   if (!existsSync(join(app, BASELINE))) return
   const { exempt = [] } = JSON.parse(read(app, BASELINE))
+  // The kind that a reason starts with (§5.3) says nothing of the edge.
+  const wordsOf = (reason) =>
+    String(reason ?? '').replace(/^(false alarm|accepted):/i, '')
   const vague = exempt.filter(
     ({ rule, reason }) =>
       [OPEN, SIGNED_IN, GUARD_SOURCE, HIDDEN, TEST_ENDPOINT, PAGE].includes(
         rule,
       ) &&
-      (/^\W*(todo|tbd|fixme)\b/i.test(reason) ||
-        (String(reason ?? '').match(/[\p{L}\p{N}]+/gu) ?? []).length < 3),
+      (/^\W*(todo|tbd|fixme)\b/i.test(wordsOf(reason)) ||
+        (wordsOf(reason).match(/[\p{L}\p{N}]+/gu) ?? []).length < 3),
   )
   if (vague.length > 0)
     throw new Error(

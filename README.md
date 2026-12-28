@@ -211,14 +211,14 @@ checked. `standards:check` then accepts the line, and it does not count in the b
 await requirePermission(context, 'read-all-orders')
 return listOrders({
   context: {
-    // eslint-disable-next-line standards/owner-from-request -- requirePermission above
+    // eslint-disable-next-line standards/owner-from-request -- false alarm: requirePermission above
     scope: { kind: 'owner', ownerId: input.accountId },
   },
 })
 ```
 
 A comment without a reason, one that does not name the rule, and one for a whole file are refused. Only
-the owner approves such a comment. The approval job does not list it yet, so ask the owner before you merge.
+the owner approves such a comment, as [each other exception](#exceptions).
 
 **Adopt the checks in one pull request** that holds the sync, the wiring and the
 baseline. `standards:check` fails until all three are in place, so a pull request with
@@ -250,8 +250,8 @@ violation fails lint or the schema test, and so does an entry whose code was fix
   (`src/order/order-fns.ts#placeOrderFn`) for most of the others. For `agent-files` it is the
   number of characters over the limit, by folder, with `./` for the app's own.
 - `exempt` is written by hand, for a violation that has to stay:
-  `{ "rule": "standards/named-export", "at": "src/plugin.ts", "count": 1, "reason": "…" }`.
-  An entry with no reason fails `standards:check`.
+  `{ "rule": "standards/named-export", "at": "src/plugin.ts", "count": 1, "reason": "accepted: …" }`.
+  An entry with no reason fails `standards:check`. Only the owner approves one ([exceptions](#exceptions)).
 
 **Settings go in `.standards.json`.** Each `check.json` lists the settings of its check.
 `standards:check` names a setting that `permission-census` or `app-config` still needs. The settings
@@ -336,7 +336,7 @@ that takes settings:
 - **`permission-census`** needs `guards` or `signedIn`. Under `signedIn`, list only middleware that
   refuses a caller with no session. One that reads the session and refuses nobody would hide an open
   edge. An edge that needs no permission is an `exempt` entry in the baseline. So is a public page, as
-  `src/routes/terms.tsx#page`. When two files declare a guard's name, write
+  `src/routes/terms.tsx#page`, with a reason such as `accepted: a public page`. When two files declare a guard's name, write
   `"src/auth/middleware.ts#requirePermission"`. Every endpoint under `/api/test` needs a guard from
   `testGuards`.
 - **`postgres-schema`** reads the timeouts from the setting on the database. A test database that is
@@ -523,6 +523,8 @@ The sentences of a local profile get a note and no line. So does one that moves 
 same checks, references and folder. A reference that `.standards.json` adds gets a note too, because it
 only brings a file and changes no label. One that it drops gets a line.
 
+**Each exception is on it,** for every check and every tool. See [exceptions](#exceptions).
+
 In CI the list needs the history: give the checkout of that step `fetch-depth: 0`.
 
 **Turn it on in this order:**
@@ -554,8 +556,9 @@ In CI the list needs the history: give the checkout of that step `fetch-depth: 0
 - It compares what CI and the package scripts say, and does not see what a program does: a script that a
   gate calls, the code of an action, or an earlier step that changes files. It prints a new or changed
   step before a gate, and the reviewer reads the rest in the diff.
-- Some changes are only printed, under "Changed, not blocked" in the job's output, and need no approval.
-  The reviewer reads those notes, and the diff behind them:
+- Some changes are only printed, under "Changed, not blocked" in the job's output, because the job cannot
+  judge them. The reviewer reads those notes, and the diff behind them. When one lets a finding through,
+  the reviewer asks the owner:
   - a change inside an ESLint config that was there, or in another tool's file that the job does not
     judge, such as a `tsconfig` or a config of Prettier
   - the first test config of an app or a package. The job lists at most the settings that are looser than the tool's
@@ -568,6 +571,69 @@ In CI the list needs the history: give the checkout of that step `fetch-depth: 0
   agents' reach.
 - A pull request's own CI files can report a green result under the job's name. That does not open the
   merge while the real job is red. The job lists a new right to write a status as a loosening.
+
+### Exceptions
+
+Only the owner accepts an exception (core §5.3). The author gives the reason, and the reviewer checks that
+it is true. `loosening` gives a line, with the file, the code and the reason, for each new one:
+
+- **a comment that silences a tool:** `eslint-disable` in all its forms, a config such as
+  `/* eslint no-var: "off" */`, `oxlint-disable`, `stylelint-disable`, `biome-ignore`, `@ts-expect-error`,
+  `@ts-ignore`, `@ts-nocheck`, `prettier-ignore`, the `ignore` of `v8`, `c8`, `istanbul` and
+  `node:coverage`, `node:coverage disable`, and `gitleaks:allow`. In Python: `noqa`, `ruff: disable`,
+  `type: ignore`, `mypy:`, `fmt: off`, `fmt: skip`, `pragma: no cover`, and a `pyright:` that makes it less
+  strict
+- **an `exempt` entry** in `standards-baseline.json`
+- **an entry in the ignore file** of ESLint, oxlint, Prettier, Stylelint or gitleaks, in
+  `eslint-suppressions.json`, or in `a11y-exemptions.json`, and each change of `.gitleaks.toml`
+
+One that was there gives no line, and neither does one that goes. The files that the sync writes and
+`routeTree.gen.ts` are left out. The line of code that `gitleaks:allow` hides is not shown.
+
+**The reason of a comment or an `exempt` entry starts with its kind.** The owner cannot approve one without
+it:
+
+```ts
+// eslint-disable-next-line no-await-in-loop -- accepted: the host refuses two at a time
+// @ts-expect-error -- false alarm: the types of this package lag behind it
+```
+
+- `false alarm:` the code follows the rule, and the check is wrong.
+- `accepted:` the code breaks the rule, and the owner takes that.
+
+An older comment needs no change. To see how many there are of each rule and kind, run
+`node scripts/standards-sync.mjs --exceptions`. It prints JSON, with the file and the code of each one, and
+sends nothing anywhere. A false alarm is a fault of the check (core §5.4).
+
+**An approval stands.** The owner is not asked twice about the same rule, the same code and the same reason:
+
+- **In the same pull request,** also after a push, a rebase or a merge, when the code moves in its file, when
+  the file gets another name, or when only the layout changes.
+- **After the merge,** also when the function gets another name or the code goes to another file. A comment that moves so
+  gives a note, and the reviewer looks whether its reason still holds there.
+- **In another pull request that brings the same comment.** Add the line `Loosening approved in #12` to the
+  description. The job reads on the host what the owner approved there, so a false claim approves nothing.
+  When the author uses the owner's account, copy the line with the owner's words. Such a comment has the same
+  code in each pull request.
+
+**It ends** when the code or the reason changes. A comment that goes to other code, which had none, is a new
+one. In an open pull request, so is one in a function with another name. A yes to anything else holds for its
+own pull request only: a comment for several lines or a whole file, an entry in an ignore file, a check that
+is off, or a setting. So does one to an `exempt` entry, because the entry says nothing of the code that it
+excuses.
+
+**When the rule finds nothing there any more, delete the comment.** ESLint says so with
+`reportUnusedDisableDirectives: 'error'`, which `app-config` asks for. TypeScript does for
+`@ts-expect-error`, and `standards:check` does for an `exempt` entry. Prettier, the coverage and gitleaks
+say nothing, so the reviewer looks.
+
+**What the list does not see:**
+
+- a change elsewhere in the function, such as the check that a reason names
+- code that is added to a file below an old comment for all of it. A part with an end gives a line when it
+  holds more
+- the attributes of Rust and Kotlin, and a cast that silences the type checker
+- an ignore list inside the config of a tool, which gives a note only
 
 ### Take 6.1 in an app that has 6.0
 

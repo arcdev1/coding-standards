@@ -17,6 +17,7 @@ import {
   codeOf,
   codesOnTrust,
   decide,
+  earlierPulls,
 } from '../checks/loosening/job.mjs'
 import { readRelease } from '../checks/loosening/release.mjs'
 import { changesBetween, treeOf } from '../checks/loosening/tree.mjs'
@@ -25,6 +26,7 @@ import {
   commitAll,
   describe,
   HEADER_EDITS,
+  makeApp,
   makeSource,
   profileChecks,
   ROOT,
@@ -274,29 +276,1099 @@ describe('the baseline', () => {
     ))
 
   test('a new exemption, one for more, and another reason are loosenings', async () => {
-    const entry = { rule: 'standards/old', at: 'src/a.ts', reason: 'slow' }
+    const entry = {
+      rule: 'standards/old',
+      at: 'src/a.ts',
+      reason: 'accepted: slow',
+    }
     const withEntry = (more) => ({
       'standards-baseline.json': baseline({ 'src/a.ts': 2, 'src/b.ts': 1 }, [
         { ...entry, ...more },
       ]),
     })
+    const withKinds = (...reasons) => ({
+      'standards-baseline.json': baseline(
+        { 'src/b.ts': 1 },
+        reasons.map((reason) => ({ ...entry, reason })),
+      ),
+    })
     await blocks(
       { after: withEntry() },
-      'standards/old: src/a.ts, new exemption. Reason given: "slow"',
+      'standards/old: src/a.ts, new exemption. Reason given: "accepted: slow"',
     )
     const before = withEntry()
     await blocks(
       { before, after: withEntry({ count: 2 }) },
       /src\/a\.ts, exemption for 1 more/,
     )
+    for (const reasons of [
+      ['accepted: slow', 'slow'],
+      ['slow', 'accepted: slow'],
+    ])
+      await blocks(
+        { after: withKinds(...reasons) },
+        /Reason given: ".*slow; .*slow"\. Nobody can approve it until/,
+      )
     await blocks(
       { before, after: withEntry({ reason: 'other' }) },
-      /exemption with another reason\. Reason given: "other"/,
+      /exemption with another reason\. Reason given: "other"\. Nobody can approve it until/,
     )
     await passes({
       before,
       after: { 'standards-baseline.json': BASE['standards-baseline.json'] },
     })
+  })
+})
+
+describe('comments that silence a tool', () => {
+  const RULE = 'no-console'
+  const NO_KIND =
+    ' Nobody can approve it until the reason starts with "false alarm: " or "accepted: "'
+  const ORDER = 'src/order/order.ts'
+  const SALE = 'src/sale/sale.ts'
+  const next = (reason, rule = RULE) =>
+    `// eslint-disable-next-line ${rule} -- accepted: ${reason}`
+  const list = ({ name = 'listFor', comment, code = 'ownerId: input.id,' }) =>
+    `export async function ${name}({ context, input }) {
+  await mayPick(context)
+  return listOrders({
+    ${comment ?? '// The scope.'}
+    ${code}
+  })
+}
+`
+  const CHECKED = list({ comment: next('mayPick above') })
+  const line = ({
+    rule = RULE,
+    file = ORDER,
+    where = 'listFor > return listOrders({',
+    code = 'ownerId: input.id,',
+    what = `on \`${code}\``,
+    reason = 'accepted: mayPick above',
+  }) =>
+    `${rule}: ${file}, a comment${where ? ` in \`${where}\`` : ''} silences it ${what}. ${reason ? `Reason given: "${reason}"` : 'It gives no reason'}${/^(accepted|false alarm): /.test(reason) ? '' : `.${NO_KIND}`}`
+  const LINE = line({})
+  const change = (before, after, more) => ({ before, after, ...more })
+
+  test('a new one gives its file, its place, its code and its reason', async () => {
+    await blocks(change({}, { [ORDER]: CHECKED }), LINE)
+    await blocks(change({ [ORDER]: list({}) }, { [ORDER]: CHECKED }), LINE)
+    // Each form that ESLint reads.
+    for (const text of [
+      `f(\n  ownerId: input.id, // eslint-disable-line ${RULE} -- accepted: mayPick above\n  1,\n)\n`,
+      `f({\n  /* eslint-disable-next-line ${RULE} --- accepted: mayPick above */\n  ownerId: input.id,\n})\n`,
+      `f({\n  /*\n   eslint-disable-next-line\n   ${RULE} -- accepted: mayPick above */\n  ownerId: input.id,\n})\n`,
+      `f({//eslint-disable-next-line ${RULE} -- accepted: mayPick above\r\n  ownerId: input.id,\r\n})\r\n`,
+      `f({// eslint-disable-next-line ${RULE} -- accepted: mayPick above\u2028  ownerId: input.id,\n})\n`,
+    ]) {
+      const { blocked } = await listOf(change({}, { [ORDER]: text }))
+      assert.equal(blocked.length, 1, text)
+      assert.match(blocked[0], /^no-console: src\/order\/order\.ts, /, text)
+      assert.match(
+        blocked[0],
+        /ownerId: input\.id,.*"accepted: mayPick above"$/,
+        text,
+      )
+    }
+  })
+
+  test('each tool of the stack has its own words', async () => {
+    const f = 'f()'
+    for (const [text, expected, file = ORDER] of [
+      [
+        `/* eslint-disable */\n${f}\n`,
+        {
+          rule: 'every lint rule',
+          what: 'for the rest of the file',
+          reason: '',
+        },
+      ],
+      [
+        `/* eslint-disable no-var, no-console -- old\n * code */\n${f}\n/* eslint-enable */\n`,
+        {
+          rule: 'no-var, no-console',
+          what: 'for the 1 lines down to its end',
+          reason: 'old code',
+        },
+      ],
+      [
+        `/* eslint no-var: "off" -- old code */\n${f}\n`,
+        {
+          rule: 'no-var: "off"',
+          what: 'for the whole file',
+          reason: 'old code',
+        },
+      ],
+      [
+        `// eslint-disable-next-line\n${f}\n`,
+        { rule: 'every lint rule', code: f, reason: '' },
+      ],
+      [
+        `// oxlint-disable-next-line no-var -- old code\n${f}\n`,
+        { rule: 'no-var', code: f, reason: 'old code' },
+      ],
+      [
+        `// @ts-expect-error -- the types lag\n${f}\n`,
+        { rule: '@ts-expect-error', code: f, reason: 'the types lag' },
+      ],
+      [
+        `// @ts-expect-error: the types lag\n${f}\n`,
+        { rule: '@ts-expect-error', code: f, reason: 'the types lag' },
+      ],
+      [
+        `/* Old.\n * @ts-ignore the types lag */\n${f}\n`,
+        { rule: '@ts-ignore', code: f, reason: 'the types lag' },
+      ],
+      [
+        `// @ts-nocheck\n${f}\n`,
+        { rule: '@ts-nocheck', what: 'for the whole file', reason: '' },
+      ],
+      [
+        `// A table reads better.\n// prettier-ignore\n${f}\n`,
+        { rule: 'prettier-ignore', code: f, reason: 'A table reads better.' },
+      ],
+      [
+        `/* v8 ignore next -- never runs here */\n${f}\n`,
+        { rule: 'v8 ignore next', code: f, reason: 'never runs here' },
+      ],
+      [
+        `/* v8 ignore next -- false alarm: it runs */ ${f}\n`,
+        { rule: 'v8 ignore next', code: f, reason: 'false alarm: it runs' },
+      ],
+      [
+        `/* istanbul ignore file */\n${f}\n`,
+        {
+          rule: 'istanbul ignore file',
+          what: 'for the whole file',
+          reason: '',
+        },
+      ],
+      [
+        `/* v8 ignore start */\n${f}\n/* v8 ignore stop */\n`,
+        {
+          rule: 'v8 ignore start',
+          what: 'for the 1 lines down to its end',
+          reason: '',
+        },
+      ],
+      [
+        `/* stylelint-disable-next-line no-empty -- a hook */\n.a {\n}\n`,
+        { rule: 'no-empty', code: '.a { }', reason: 'a hook' },
+        'src/a.css',
+      ],
+      [
+        `<!-- prettier-ignore -->\n| a | b |\n`,
+        { rule: 'prettier-ignore', code: '| a | b |', reason: '' },
+        'docs/a.md',
+      ],
+      [
+        `# prettier-ignore\na:   1\n`,
+        { rule: 'prettier-ignore', code: 'a: 1', reason: '' },
+        'a.yaml',
+      ],
+      [
+        `import os  # noqa: F401 used by a plugin\n`,
+        { rule: 'noqa: F401', code: 'import os', reason: 'used by a plugin' },
+        'app/a.py',
+      ],
+      [
+        `a = f()  # pyright: ignore[reportAny]  # no stubs\n`,
+        {
+          rule: 'pyright: ignore[reportAny]',
+          code: 'a = f()',
+          reason: 'no stubs',
+        },
+        'app/a.py',
+      ],
+      [
+        `a = f()  # type: ignore[arg-type]  # accepted: no stubs\n`,
+        {
+          rule: 'type: ignore[arg-type]',
+          code: 'a = f()',
+          reason: 'accepted: no stubs',
+        },
+        'app/a.py',
+      ],
+      [
+        `eval(x)  # NOQA: S307 -- accepted: our own text\n`,
+        {
+          rule: 'NOQA: S307',
+          code: 'eval(x)',
+          reason: 'accepted: our own text',
+        },
+        'app/a.py',
+      ],
+      [
+        `def f():  # pragma no cover\n    pass\n`,
+        { rule: 'pragma no cover', code: 'def f(): pass', reason: '' },
+        'app/a.py',
+      ],
+      [
+        `# ruff: noqa: F401, E402 -- accepted: exports\nimport os\n`,
+        {
+          rule: 'ruff: noqa: F401, E402',
+          what: 'for the whole file',
+          reason: 'accepted: exports',
+        },
+        'app/a.py',
+      ],
+      [
+        `# accepted: no stubs\n# pyright: reportMissingImports=false, reportAny=none\nimport os\n`,
+        {
+          rule: 'pyright: reportMissingImports=false, reportAny=none',
+          what: 'for the whole file',
+          reason: 'accepted: no stubs',
+        },
+        'app/a.py',
+      ],
+      [
+        `# type: ignore\nimport os\n`,
+        {
+          rule: 'type: ignore',
+          what: 'for its own line only, or the whole file',
+          reason: '',
+        },
+        'app/a.py',
+      ],
+      [
+        `# pyright: strict, reportAny=false\nimport os\n`,
+        {
+          rule: 'pyright: strict, reportAny=false',
+          what: 'for the whole file',
+          reason: '',
+        },
+        'app/a.py',
+      ],
+      [
+        `# mypy: disable-error-code="a, b", ignore-errors # accepted: old\nimport os\n`,
+        {
+          rule: 'mypy: disable-error-code="a, b", ignore-errors',
+          what: 'for the whole file',
+          reason: 'accepted: old',
+        },
+        'app/a.py',
+      ],
+      [
+        `# ruff: disable[E501] accepted: a table\na = 1\n# ruff: enable[E501]\n`,
+        {
+          rule: 'E501',
+          what: 'for the 1 lines down to its end',
+          reason: 'accepted: a table',
+        },
+        'app/a.py',
+      ],
+      [
+        `// biome-ignore lint/style/noVar lint/a11y: accepted: old\n${f}\n`,
+        {
+          rule: 'lint/style/noVar, lint/a11y',
+          code: f,
+          reason: 'accepted: old',
+        },
+      ],
+      [
+        `// biome-ignore-start lint/style/noVar: accepted: old\n${f}\n// biome-ignore-end lint/style/noVar: old\n${f}\n`,
+        {
+          rule: 'lint/style/noVar',
+          what: 'for the 1 lines down to its end',
+          reason: 'accepted: old',
+        },
+      ],
+      [
+        `// biome-ignore-all lint/style/noVar: accepted: old\n${f}\n`,
+        {
+          rule: 'lint/style/noVar',
+          what: 'for the whole file',
+          reason: 'accepted: old',
+        },
+      ],
+      [
+        `// prettier-ignore\n{ "a": 1 }\n`,
+        { rule: 'prettier-ignore', code: '{ "a": 1 }', reason: '' },
+        'a.jsonc',
+      ],
+      [
+        `/* The types lag\n   @ts-ignore */\n${f}\n`,
+        { rule: '@ts-ignore', code: f, reason: '' },
+      ],
+      [
+        `/* node:coverage disable */\n${f}\n${f}\n/* node:coverage enable */\n`,
+        {
+          rule: 'node:coverage disable',
+          what: 'for the 2 lines down to its end',
+          reason: '',
+        },
+      ],
+      [
+        `import os  # noqa: F401, E402 accepted: a plugin\n`,
+        {
+          rule: 'noqa: F401, E402',
+          code: 'import os',
+          reason: 'accepted: a plugin',
+        },
+        'app/a.py',
+      ],
+      [
+        `# ruff: noqa\nimport os\n`,
+        { rule: 'ruff: noqa', what: 'for the whole file', reason: '' },
+        'app/a.py',
+      ],
+    ])
+      await blocks(
+        change({}, { [file]: text }),
+        line({ file, where: '', ...expected }),
+      )
+  })
+
+  test('two of them on one line of code each have their own reason', () =>
+    blocks(
+      change(
+        {},
+        {
+          [ORDER]:
+            '// The types lag.\n// @ts-expect-error\n// prettier-ignore\nf( 1 )\n',
+        },
+      ),
+      line({
+        rule: '@ts-expect-error',
+        where: '',
+        code: 'f( 1 )',
+        reason: 'The types lag.',
+      }),
+      line({
+        rule: 'prettier-ignore',
+        where: '',
+        code: 'f( 1 )',
+        reason: '',
+      }),
+    ))
+
+  test('the code is the one that the tool passes over', async () => {
+    // The code behind the comment is not on the next line.
+    await blocks(
+      change(
+        {},
+        {
+          [ORDER]: `/* eslint-disable-next-line ${RULE} -- accepted: a */ safe()\nrisky()\n`,
+        },
+      ),
+      line({ where: '', code: 'risky()', reason: 'accepted: a' }),
+    )
+    await blocks(
+      change(
+        {},
+        {
+          [ORDER]: `// @ts-ignore -- accepted: a\n\n// The types lag.\nrisky()\n`,
+        },
+      ),
+      line({
+        rule: '@ts-ignore',
+        where: '',
+        code: 'risky()',
+        reason: 'accepted: a',
+      }),
+    )
+    // Another rule, or another tool, does not end a part.
+    const start = `/* eslint-disable ${RULE}, no-var -- accepted: a */\nf()\n`
+    const rest = { where: '', what: 'for the rest of the file' }
+    await blocks(
+      change(
+        {},
+        {
+          [ORDER]: `${start}/* stylelint-enable */\n/* eslint-enable no-var */\ng()\n`,
+        },
+      ),
+      line({ ...rest, reason: 'accepted: a' }),
+      line({
+        rule: 'no-var',
+        where: '',
+        what: 'for the 2 lines down to its end',
+        reason: 'accepted: a',
+      }),
+    )
+    // Two in one expression do not hold each other's words.
+    const two = (reason) =>
+      `foo(\n  ${next('one')}\n  a,\n  ${next(reason, 'no-var')}\n  b,\n)\n`
+    await blocks(
+      change({ [ORDER]: two('two') }, { [ORDER]: two('three') }),
+      line({
+        rule: 'no-var',
+        where: '',
+        code: 'foo( a, b, )',
+        reason: 'accepted: three',
+      }),
+    )
+    await blocks(
+      change(
+        {},
+        { [ORDER]: `<a>\n  {/* prettier-ignore */}\n  <b />\n</a>\n` },
+      ),
+      line({
+        rule: 'prettier-ignore',
+        where: '',
+        code: '<a> <b />',
+        reason: '',
+      }),
+    )
+  })
+
+  test('a line that hides a secret from gitleaks is not shown', async () => {
+    const secret = await listOf(
+      change(
+        {},
+        {
+          [ORDER]: `const keys = [\n  { key: 's3cret', // gitleaks:allow\n    // @ts-expect-error -- accepted: b\n    at: 1 },\n]\n// @ts-expect-error -- accepted: a\nconst k = 's3cret' // gitleaks:allow\nf(/* a gitleaks:allow */ 's3cret')\n`,
+        },
+      ),
+    )
+    assert.equal(secret.blocked.length, 5, secret.blocked.join('\n'))
+    assert.doesNotMatch(secret.blocked.join(''), /s3cret/)
+    const { blocked } = await listOf(
+      change(
+        {},
+        {
+          'config/a.toml': 'key = "s3cret-value" # gitleaks:allow for a test\n',
+        },
+      ),
+    )
+    assert.equal(blocked.length, 1)
+    assert.match(
+      blocked[0],
+      /^gitleaks:allow: config\/a\.toml, .* on `a line that is not shown \(content \w+\)`\. Reason given: "for a test"\. Nobody/,
+    )
+    assert.doesNotMatch(blocked.join(''), /s3cret/)
+  })
+
+  test('another reason, another rule and other code are new ones', async () => {
+    const before = { [ORDER]: CHECKED }
+    await blocks(
+      change(before, { [ORDER]: list({ comment: next('the job signs it') }) }),
+      line({ reason: 'accepted: the job signs it' }),
+    )
+    await blocks(
+      change(before, {
+        [ORDER]: list({ comment: next('mayPick above', `${RULE}, no-var`) }),
+      }),
+      line({ rule: 'no-var' }),
+    )
+    await blocks(
+      change(before, {
+        [ORDER]: list({
+          comment: next('mayPick above'),
+          code: 'ownerId: input.other,',
+        }),
+      }),
+      line({ code: 'ownerId: input.other,' }),
+    )
+    // On each line of the expression around it.
+    const long = (key) =>
+      list({
+        comment: next('mayPick above'),
+        code: `ownerId: normalizeAccountId(\n      input.${key},\n    ),`,
+      })
+    await blocks(
+      change({ [ORDER]: long('id') }, { [ORDER]: long('other') }),
+      line({ code: 'ownerId: normalizeAccountId( input.other, ),' }),
+    )
+    const chosen = (check) =>
+      list({
+        comment: `ownerId: ${check}`,
+        code: `  ${next('isAdmin decides')}\n      ? input.id\n      : context.userId,`,
+      })
+    await blocks(
+      change(
+        { [ORDER]: chosen('isAdmin(context)') },
+        { [ORDER]: chosen('true') },
+      ),
+      line({
+        code: 'ownerId: true ? input.id : context.userId,',
+        reason: 'accepted: isAdmin decides',
+      }),
+    )
+    // The reason in the comment above it.
+    const table = (reason) => `// ${reason}\n// prettier-ignore\nf( 1 )\n`
+    await blocks(
+      change({ [ORDER]: table('A table.') }, { [ORDER]: table('Nicer.') }),
+      line({
+        rule: 'prettier-ignore',
+        where: '',
+        code: 'f( 1 )',
+        reason: 'Nicer.',
+      }),
+    )
+    // One that now silences the rest of the file.
+    const part = `/* eslint-disable ${RULE} -- a tool prints */\nf()\n`
+    await blocks(
+      change(
+        { [ORDER]: `${part}/* eslint-enable */\ng()\n` },
+        { [ORDER]: `${part}g()\n` },
+      ),
+      line({
+        where: '',
+        what: 'for the rest of the file',
+        reason: 'a tool prints',
+      }),
+    )
+  })
+
+  const other = `export function other() {
+  return 1
+}
+`
+  test('one that was there, or only moves, is none', async () => {
+    const before = { [ORDER]: CHECKED }
+    // Lines above it, below it, and right next to what it covers.
+    await passes(
+      change(before, {
+        [ORDER]: `import { a } from './a'\n\n${list({ name: 'other' })}${CHECKED}`,
+      }),
+    )
+    const more = CHECKED.replace('id,\n', 'id,\n    status: input.status,\n')
+    await passes(change({ [ORDER]: more }, before))
+    await passes(change(before, { [ORDER]: more }))
+    await passes(
+      change(before, { [ORDER]: CHECKED.replace('await', 'log()\n  await') }),
+    )
+    // In a long part whose other lines change.
+    const long = (last) =>
+      `${next('a tool prints')}\nexport const steps = [\n${'  1,\n'.repeat(9)}  ${last},\n]\n`
+    await passes(change({ [ORDER]: long(2) }, { [ORDER]: long(3) }))
+    // With another indentation, in a function that changes too.
+    await passes(
+      change(before, {
+        [ORDER]: CHECKED.replace('  return', '  log()\n  return').replaceAll(
+          '  ',
+          '\t',
+        ),
+      }),
+    )
+    // With its file, which also changes, and with the folder of its app.
+    const file = `${CHECKED}${'export const a = 1\n'.repeat(20)}`
+    await passes(
+      change(
+        { [ORDER]: file },
+        { [SALE]: `${file}export const b = 2\n` },
+        { remove: [ORDER] },
+      ),
+    )
+    const { blocked } = await listOf({
+      before,
+      move: [...Object.keys(BASE), ORDER]
+        .filter((name) => !name.startsWith('.github/'))
+        .map((name) => [name, `apps/web/${name}`]),
+    })
+    assert.deepEqual(
+      blocked.filter((one) => one.includes(ORDER)),
+      [],
+    )
+    // With its function, whatever stands next to it there, and whatever its name is.
+    const twin = CHECKED.replace('await mayPick', 'await mayAlsoPick').replace(
+      'listFor',
+      'listTwin',
+    )
+    const atMargin = CHECKED.replace('  await', '  log()\n// Members.\n  await')
+    for (const [from, to, moved] of [
+      [`${CHECKED}${other}`, other, CHECKED],
+      [atMargin, other, atMargin],
+      [`${CHECKED}${twin}`, twin, CHECKED.replace('listFor', 'listOf')],
+      // While another one with the same words changes.
+      [`${twin}${CHECKED}`, CHECKED.replace('await', 'log()\n  await'), twin],
+    ])
+      await passes(
+        change(
+          { [ORDER]: from, [SALE]: other },
+          { [ORDER]: to, [SALE]: `${other}${moved}` },
+        ),
+      )
+    // One that goes, and one that names a rule less.
+    await passes(change(before, { [ORDER]: list({}) }))
+    await passes(
+      change(
+        {
+          [ORDER]: list({ comment: next('mayPick above', `${RULE}, no-var`) }),
+        },
+        before,
+      ),
+    )
+  })
+
+  test('its place is found in any layout of the formatter', async () => {
+    // A head over several lines, with a comment further out.
+    await blocks(
+      change(
+        {},
+        {
+          [ORDER]: `export async function listFor({
+  context,
+  input,
+}: Args) {
+  if (input.id) {
+    await mayPick(context)
+  } else {
+// Not reached by the page.
+    return list({
+      ${next('mayPick above')}
+      ownerId: input.id,
+    })
+  }
+}
+`,
+        },
+      ),
+      line({ where: 'listFor > if (input.id) { > return list({' }),
+    )
+    await blocks(
+      change(
+        {},
+        {
+          [ORDER]: list({
+            comment: next('mayPick above'),
+            code: 'ownerId: pick(\n\n      input.id,\n    ),',
+          }),
+        },
+      ),
+      line({ code: 'ownerId: pick( input.id, ),' }),
+    )
+  })
+
+  test('the same words for other code are a new one', async () => {
+    const before = { [ORDER]: CHECKED }
+    const copy = `${CHECKED}${list({ name: 'other', comment: next('mayPick above') })}`
+    const second = line({ where: 'other > return listOrders({' })
+    await blocks(change(before, { [ORDER]: copy }), second)
+    await blocks(change({}, { [ORDER]: copy }), LINE, second)
+    const twice = CHECKED.replace(
+      '  return',
+      `${CHECKED.slice(CHECKED.indexOf('  return'), -2)}  return`,
+    )
+    await blocks(change({}, { [ORDER]: twice }), `${LINE} (2 comments)`)
+    // A file that only gets another name keeps its own.
+    await blocks(
+      change(
+        before,
+        { [SALE]: `export const b = 2\n${CHECKED}` },
+        { move: [[ORDER, 'src/order/orders.ts']] },
+      ),
+      line({ file: SALE }),
+    )
+    // One for a whole file stays with its file.
+    const whole = '/* eslint-disable no-var -- accepted: old code */\nf()\n'
+    await blocks(
+      change(
+        { [ORDER]: `${whole}g()\n`, [SALE]: 'h()\n' },
+        { [ORDER]: 'f()\ng()\n', [SALE]: `${whole}h()\n` },
+      ),
+      line({
+        rule: 'no-var',
+        file: SALE,
+        where: '',
+        what: 'for the rest of the file',
+        reason: 'accepted: old code',
+      }),
+    )
+  })
+
+  test('one for several lines is a new one when it holds more', async () => {
+    const block = (inside, after) =>
+      `/* eslint-disable ${RULE} -- accepted: old */\n${inside}/* eslint-enable */\n${after}`
+    const change1 = (from, to) => change({ [ORDER]: from }, { [ORDER]: to })
+    const wide = line({
+      where: '',
+      what: 'for the 2 lines down to its end',
+      reason: 'accepted: old',
+    })
+    await blocks(
+      change1(block('f()\n', 'g()\n'), block('f()\ng()\n', '')),
+      wide,
+    )
+    await passes(change1(block('f()\ng()\n', ''), block('f()\n', 'g()\n')))
+    await passes(change1(block('f()\n', 'g()\n'), block('\tf()\n', 'h()\n')))
+    // One that counts lines names their content.
+    const next3 = (inside) =>
+      `/* c8 ignore next 3 -- accepted: old */\n${inside}g()\n`
+    const lines3 =
+      /^c8 ignore next 3: .* silences it for the next 3 lines \(content \w+\)/
+    await blocks(change1('', next3('f()\n')), lines3)
+    await blocks(change1(next3('f()\n'), next3('h()\n')), lines3)
+    await passes(change1(next3('f()\n'), `${next3('f()\n')}\nmore()\n`))
+  })
+
+  test('one that moves with its code gives a note for the reviewer', async () => {
+    const noteOf = async (after) => {
+      const { blocked, notes } = await listOf(
+        change({ [ORDER]: CHECKED, [SALE]: other }, after),
+      )
+      assert.deepEqual(blocked, [])
+      return notes
+    }
+    const wrapped = CHECKED.replace('listFor', 'listAll')
+    assert.deepEqual(await noteOf({ [ORDER]: wrapped }), [
+      `no-console: a comment moved with its code from \`listFor > return listOrders({\` in ${ORDER} to \`listAll > return listOrders({\` in ${ORDER}. Read whether its reason still holds there: "accepted: mayPick above"`,
+    ])
+    const [note] = await noteOf({
+      [ORDER]: 'export {}\n',
+      [SALE]: `${other}${CHECKED}`,
+    })
+    assert.match(note, new RegExp(`in ${ORDER} to .* in ${SALE}\\.`))
+    assert.deepEqual(await noteOf({ [ORDER]: `${other}${CHECKED}` }), [])
+  })
+
+  test('one that goes to code that was there is a new one', async () => {
+    for (const [first, second, where] of [
+      ['async function mine(input) {', '}\nasync function any(input) {', 'any'],
+      [
+        'const Route = create({\n  GET: async (input) => {',
+        '  },\n  POST: async (input) => {',
+        'Route > POST',
+      ],
+      [
+        "app.get('/mine', async (input) => {",
+        "app.post('/any', async (input) => {",
+        "app.post('/any', async (input) => {",
+      ],
+      [
+        'class A {\n  *listMine(input) {',
+        '  }\n  *listAny(input) {',
+        'A > *listAny(input) {',
+      ],
+      [
+        "const tools = [\n  {\n    id: 'mine',\n    run: async ({ input }) => {",
+        "    },\n  },\n  {\n    id: 'any',\n    run: async ({ input }) => {",
+        "tools > { id: 'any', > run",
+      ],
+    ]) {
+      const body = (comment) =>
+        `\n      f({\n        ${comment}\n        ownerId: input.id,\n      })\n`
+      const file = (mine, any) =>
+        `${first}\n      await mayPick()${body(mine)}${second}${body(any)}`
+      const from = file(next('mayPick above'), '// The scope.')
+      const expected = [line({ where: `${where} > f({` })]
+      for (const to of [
+        file('// The scope.', next('mayPick above')),
+        // Also when the code that it stood on goes.
+        `${first}\n${second}${body(next('mayPick above'))}`,
+      ]) {
+        const { blocked } = await listOf(
+          change({ [ORDER]: from }, { [ORDER]: to }),
+        )
+        assert.deepEqual(blocked, expected)
+      }
+      const { blocked } = await listOf(
+        change(
+          { [ORDER]: `${from}${'// A line.\n'.repeat(20)}` },
+          {
+            [SALE]: `${file('// The scope.', next('mayPick above'))}${'// A line.\n'.repeat(20)}`,
+          },
+          { remove: [ORDER] },
+        ),
+      )
+      assert.deepEqual(blocked, [line({ file: SALE, where: `${where} > f({` })])
+    }
+  })
+
+  test('nothing in the change hides one', async () => {
+    const code = 'ownerId: input.id,'
+    // Text that only looks like such a comment, before it.
+    for (const text of [
+      `// see /* eslint-disable-line no-var\n${CHECKED}/* end */\n`,
+      `f({\n  a: '// eslint-disable-line x', ${code} // eslint-disable-line ${RULE} -- accepted: mayPick above\n})\n`,
+    ]) {
+      const { blocked } = await listOf(change({}, { [ORDER]: text }))
+      assert.ok(
+        blocked.some((one) =>
+          /^no-console: .*ownerId: input\.id,.*"accepted: mayPick above"$/.test(
+            one,
+          ),
+        ),
+        text,
+      )
+    }
+    // An attribute that takes the code for a picture, and a name that git reads as a rule.
+    const [checks, open] = ['  await mayPick()\n', ''].map(
+      (check, i) => (comment) =>
+        `function f${i}() {\n${check}  g({\n    ${comment}\n    ${code}\n  })\n}\n`,
+    )
+    const from = `${checks(next('mayPick above'))}${open('// The scope.')}`
+    const to = `${checks('// The scope.')}${open(next('mayPick above'))}`
+    for (const [file, more] of [
+      [ORDER, { '.gitattributes': '*.ts binary\n' }],
+      [':!order.ts', {}],
+    ])
+      await blocks(
+        change({ [file]: from }, { [file]: to, ...more }),
+        line({ file, where: 'f1 > g({' }),
+      )
+    // A name that a generator would give.
+    await blocks(
+      change({}, { 'src/order/order.gen.ts': CHECKED }),
+      line({ file: 'src/order/order.gen.ts' }),
+    )
+    // A folder that says it is an app of its own.
+    await blocks(
+      change({}, { [ORDER]: CHECKED, 'src/order/.standards-version': {} }),
+      LINE,
+    )
+  })
+
+  test('a submodule with the name of a script is no file', async () => {
+    const dir = repository(change({}, { [ORDER]: CHECKED }))
+    const commit = git(dir, 'rev-parse', 'HEAD')
+    git(
+      dir,
+      'update-index',
+      '--add',
+      '--cacheinfo',
+      `160000,${commit},vendor/three.js`,
+    )
+    git(dir, 'commit', '-qm', 'A submodule')
+    const { blocked } = await between(dir, 'main', 'change')
+    assert.deepEqual(blocked, [LINE])
+  })
+
+  test('what silences nothing, and what a program writes, are none', async () => {
+    for (const comment of [
+      '// The rule no-console -- mayPick above',
+      '// See eslint-disable-next-line in the docs.',
+      '/* eslint is the linter */',
+      '/* eslint-enable */',
+      '// @ts-check',
+      '// @vitest-environment jsdom',
+      '/* node:coverage enable */',
+      '/* v8 is an engine */',
+    ])
+      await passes(change({}, { [ORDER]: list({ comment }) }))
+    await passes(
+      change(
+        {},
+        {
+          'src/routeTree.gen.ts': '/* eslint-disable */\n// @ts-nocheck\n',
+          'docs/lint.md': `Write \`${next('why')}\`.\n\n${CHECKED}`,
+          'public/a.png': 'gitleaks:allow',
+          'app/a.py': '# pyright: strict\n# pyright: reportAny=true\n',
+        },
+      ),
+    )
+    // The release answers for the files of the standard.
+    const text = readFileSync(
+      join(ROOT, 'checks/tanstack-lint/index.mjs'),
+      'utf8',
+    )
+    assert.match(text, /\/\/ eslint-disable-next-line/)
+    const { blocked } = await listOf(
+      change({}, { 'standards/loops/index.mjs': text }),
+    )
+    assert.deepEqual(blocked, [])
+  })
+
+  test('in a repository with two apps, the line has the path of the file', () => {
+    const second = Object.fromEntries(
+      Object.entries(BASE)
+        .filter(([file]) => !file.startsWith('.github/'))
+        .map(([file, text]) => [`apps/two/${file}`, text]),
+    )
+    return blocks(
+      change(second, { [`apps/two/${ORDER}`]: CHECKED }),
+      line({ file: `apps/two/${ORDER}` }),
+    )
+  })
+})
+
+describe('the lists of what a tool passes over', () => {
+  test('a new entry gives a line, with the reason above it', async () => {
+    for (const file of [
+      '.prettierignore',
+      '.gitleaksignore',
+      'apps/web/.eslintignore',
+      '.stylelintignore',
+    ])
+      await blocks(
+        {
+          before: { [file]: '# The build.\ndist\n' },
+          after: {
+            [file]:
+              '# The build.\ndist\ncoverage\n\n# A partner\n# writes it.\nvendor/a.ts\n\nold.ts\n!old.ts\n',
+          },
+        },
+        `${file} passes over \`coverage\`. Reason given: "The build."`,
+        `${file} passes over \`vendor/a.ts\`. Reason given: "A partner writes it."`,
+        `${file} passes over \`old.ts\`. It gives no reason`,
+      )
+    await blocks(
+      { after: { '.prettierignore': 'dist\n' } },
+      '.prettierignore passes over `dist`. It gives no reason',
+    )
+  })
+
+  test('another reason is a new line, and an entry that goes is none', async () => {
+    const before = { '.prettierignore': '# The build.\ndist\n\nold.ts\n' }
+    await blocks(
+      {
+        before,
+        after: { '.prettierignore': '# It is slow.\ndist\n\nold.ts\n' },
+      },
+      '.prettierignore passes over `dist`. Reason given: "It is slow."',
+    )
+    await passes({ before, after: { '.prettierignore': 'old.ts\n' } })
+    await blocks(
+      {
+        before,
+        move: [['.prettierignore', 'web/.prettierignore']],
+        after: {
+          'web/.prettierignore':
+            '# The build.\ndist\n# It is old.\na.ts\n\nold.ts\n',
+        },
+      },
+      'web/.prettierignore passes over `a.ts`. Reason given: "It is old."',
+    )
+    await passes({ before, remove: ['.prettierignore'] })
+    // One that took a path back out of the list.
+    await blocks(
+      {
+        before: { '.prettierignore': 'docs\n!docs/a.md\n' },
+        after: { '.prettierignore': 'docs\n' },
+      },
+      '.prettierignore no longer holds `!docs/a.md`',
+    )
+  })
+
+  test("ESLint's own list of old findings may only shrink", async () => {
+    const file = 'eslint-suppressions.json'
+    const counts = (all) => ({
+      'src/a.ts': Object.fromEntries(
+        Object.entries(all).map(([rule, count]) => [rule, { count }]),
+      ),
+    })
+    const before = { [file]: counts({ 'no-var': 2 }) }
+    await blocks(
+      { before, after: { [file]: counts({ 'no-var': 3, 'no-console': 1 }) } },
+      `no-var: src/a.ts, 1 more in ${file}, which holds no reason`,
+      `no-console: src/a.ts, 1 more in ${file}, which holds no reason`,
+    )
+    await passes({ before, after: { [file]: counts({ 'no-var': 1 }) } })
+    // It follows a file that gets another name.
+    const renamed = { 'src/c.ts': before[file]['src/a.ts'] }
+    await passes({
+      before,
+      move: [['src/a.ts', 'src/c.ts']],
+      after: { [file]: renamed },
+    })
+    await blocks(
+      { before, after: { [file]: renamed } },
+      `no-var: src/c.ts, 2 more in ${file}, which holds no reason`,
+    )
+    await passes({
+      before: {
+        [`web/${file}`]: before[file],
+        'web/src/a.ts': 'export const web = 1\n',
+      },
+      move: [['web/src/a.ts', 'web/src/c.ts']],
+      after: { [`web/${file}`]: renamed },
+    })
+    await blocks(
+      { after: before },
+      /^eslint-suppressions\.json is new, and lets through what it lists \(content \w+\)$/,
+    )
+  })
+
+  test('so may the list of accessibility faults', async () => {
+    const file = 'a11y-exemptions.json'
+    const page = { path: '/orders', rule: 'label', reason: 'a widget' }
+    const before = { [file]: { tokens: [], pages: [page] } }
+    await blocks(
+      {
+        before,
+        after: {
+          [file]: {
+            tokens: [{ pair: 'muted' }],
+            pages: [{ ...page, reason: 'slow' }],
+          },
+        },
+      },
+      `${file} has a new or changed entry in tokens: {"pair":"muted"}. It gives no reason`,
+      `${file} has a new or changed entry in pages: {"path":"/orders","rule":"label"}. Reason given: "slow"`,
+    )
+    await passes({ before, after: { [file]: { tokens: [], pages: [] } } })
+  })
+
+  test('a config of gitleaks gives a line, because it can hold an allowlist', () =>
+    blocks(
+      { after: { '.gitleaks.toml': '[allowlist]\npaths = ["a"]\n' } },
+      /^\.gitleaks\.toml changed, and it can hold an allowlist \(content \w+\)$/,
+    ))
+
+  test('a file that becomes such a list brings each of its entries', async () => {
+    const entries = 'src/\n'
+    await blocks(
+      {
+        before: { 'docs/paths.txt': entries },
+        move: [['docs/paths.txt', '.eslintignore']],
+      },
+      '.eslintignore passes over `src/`. It gives no reason',
+    )
+    await blocks(
+      {
+        before: { '.prettierignore': entries },
+        move: [['.prettierignore', '.eslintignore']],
+      },
+      '.eslintignore passes over `src/`. It gives no reason',
+    )
+    const inPackage = { before: { 'packages/a/.prettierignore': entries } }
+    // For the whole repository, where it was for one package.
+    await blocks(
+      {
+        ...inPackage,
+        move: [['packages/a/.prettierignore', '.prettierignore']],
+      },
+      '.prettierignore passes over `src/`. It gives no reason',
+    )
+    await passes({
+      ...inPackage,
+      move: [['packages/a/.prettierignore', 'apps/a/.prettierignore']],
+    })
+    await blocks(
+      {
+        before: { ...inPackage.before, 'packages/b/index.ts': 'f()\n' },
+        move: [['packages/a/.prettierignore', 'packages/b/.prettierignore']],
+      },
+      'packages/b/.prettierignore passes over `src/`. It gives no reason',
+    )
+    const secrets = { before: { 'packages/a/.gitleaks.toml': 'x = 1\n' } }
+    await passes({
+      ...secrets,
+      move: [['packages/a/.gitleaks.toml', 'apps/a/.gitleaks.toml']],
+    })
+    await blocks(
+      {
+        ...secrets,
+        move: [['packages/a/.gitleaks.toml', '.gitleaks.toml']],
+      },
+      /^\.gitleaks\.toml changed, and it can hold an allowlist/,
+    )
+  })
+
+  test('an entry that goes behind the one that it undoes', async () => {
+    const list = (...entries) => ({
+      '.prettierignore': `${entries.join('\n')}\n`,
+    })
+    const before = list('*.md', '!README.md', 'dist')
+    const undone =
+      '.prettierignore has `*.md` behind `!README.md` now, and the last one counts'
+    await blocks({ before, after: list('!README.md', '*.md', 'dist') }, undone)
+    await blocks(
+      { before, after: list('*.md', '!README.md', 'dist', '*.md') },
+      undone,
+    )
+    await passes({ before, after: list('dist', '*.md', '!README.md') })
+    const both = list('*.md', '!README.md', '!a.md', 'dist')
+    for (const after of [
+      list('*.md', '!a.md', '!README.md', 'dist'),
+      list('!README.md', '*.md', '!README.md', '!a.md', 'dist'),
+    ])
+      await passes({ before: both, after })
+    // A new entry has a line of its own.
+    await blocks(
+      { before, after: list('*.md', '!README.md', 'dist', 'old.ts') },
+      '.prettierignore passes over `old.ts`. It gives no reason',
+    )
   })
 })
 
@@ -1689,7 +2761,7 @@ describe('ways round the list', () => {
           ),
         },
       },
-      'standards/old: src/a.ts, new exemption. Reason given: "x"',
+      /^standards\/old: src\/a\.ts, new exemption\. Reason given: "x"\. Nobody can/,
     ))
   test('a setting that no check describes', () =>
     blocks(
@@ -2691,6 +3763,7 @@ describe('the approval', () => {
         return {
           blocked: lists[commit],
           notes: commit === 'note' ? ['a note'] : [],
+          exceptions: new Map(),
         }
       },
     })
@@ -2810,9 +3883,371 @@ describe('the approval', () => {
   })
 })
 
+describe('an approval of an exception stands', () => {
+  const OWNER = 100
+  const FILE = 'src/order/order.ts'
+  const REASON = 'false alarm: mayPick above'
+  const order = ({ name = 'listFor', id = 'input.id', reason = REASON } = {}) =>
+    `export async function ${name}({ context, input }) {
+  await mayPick(context)
+  return listOrders({
+    // eslint-disable-next-line no-console -- ${reason}
+    scope: scopeOf(context, ${id}),
+  })
+}
+`
+  const FORMATTED = `export async function listFor({ context, input }) {
+\tawait mayPick(context);
+\treturn listOrders({
+\t\t// eslint-disable-next-line no-console -- ${REASON}
+\t\tscope: scopeOf(
+\t\t\tcontext,
+\t\t\tinput.id,
+\t\t),
+\t});
+}
+`
+  const commit = (dir, files) => {
+    write(dir, files)
+    commitAll(dir)
+    return git(dir, 'rev-parse', 'HEAD')
+  }
+  const review = (commit_id, id = OWNER) => ({
+    user: { id },
+    state: 'APPROVED',
+    commit_id,
+    submitted_at: '2026-12-27T10:10:00Z',
+  })
+  /** The owner said yes to the commit `yes`. `then` brings the repository to what is asked. */
+  const scenario = async ({ after = { [FILE]: order() }, then = () => {} }) => {
+    const dir = repository({ after })
+    const yes = git(dir, 'rev-parse', 'HEAD')
+    await then(dir)
+    const pull = (number, more) => ({
+      number,
+      head: { sha: git(dir, 'rev-parse', 'HEAD') },
+      base: { ref: 'main', repo: { default_branch: 'main' } },
+      body: '',
+      labels: [],
+      user: { id: 7 },
+      html_url: `https://host/o/r/pull/${number}`,
+      ...more,
+    })
+    const judge = ({ number = 5, reviews = [review(yes)], earlier, ...more }) =>
+      decide({
+        pull: pull(number, more),
+        ...{ reviews, earlier, owner: OWNER, repository: 'o/r' },
+        listOf: (at, from = 'main') => between(dir, from, at),
+      })
+    return { judge, yes }
+  }
+  /** The same yes in the pull request itself, and by its line where all rests on trust. */
+  const isAsked = async (then) => {
+    const { judge } = await scenario({ then })
+    const { text } = await (await scenario({})).judge({ reviews: [] })
+    const [, code] = /1 \[(\w+)\] no-console/.exec(text)
+    const [reviewed, trusted] = await Promise.all([
+      judge({}),
+      judge({
+        user: { id: OWNER },
+        labels: [{ name: 'loosening-approved' }],
+        body: `Loosening approved 2026-12-27 [${code}]: "yes"`,
+      }),
+    ])
+    assert.equal(reviewed.passes, trusted.passes, reviewed.text)
+    return !reviewed.passes
+  }
+  const advance = (dir) => {
+    git(dir, 'checkout', '-q', 'main')
+    // A new release of the standard, whose words for each rule are others.
+    commit(dir, {
+      'src/new.ts': 'export const c = 3\n',
+      '.standards-version': { ...BASE['.standards-version'], version: '9.0.0' },
+    })
+    git(dir, 'checkout', '-q', 'change')
+  }
+
+  test('after a push, a merge of the default branch, and a rebase', async () => {
+    for (const then of [
+      (dir) => commit(dir, { 'src/b.ts': 'export const b = 3\n' }),
+      (dir) => {
+        advance(dir)
+        git(dir, 'merge', '-q', '--no-edit', 'main')
+      },
+      (dir) => {
+        advance(dir)
+        git(dir, 'rebase', '-q', 'main')
+      },
+    ])
+      assert.equal(await isAsked(then), false)
+  })
+
+  test('when the code moves, its file is renamed, or only the layout changes', async () => {
+    for (const then of [
+      (dir) =>
+        commit(dir, {
+          [FILE]: `export function first() {\n  return 1\n}\n${order()}`,
+        }),
+      (dir) => {
+        git(dir, 'mv', FILE, 'src/order/orders.ts')
+        commitAll(dir)
+      },
+      (dir) => commit(dir, { [FILE]: FORMATTED }),
+    ])
+      assert.equal(await isAsked(then), false)
+    const statement = (end) =>
+      `// @ts-expect-error -- ${REASON}\nconst total = add(1, 2)${end}\n`
+    await passes({
+      before: { [FILE]: statement('') },
+      after: { [FILE]: statement(';') },
+    })
+    // Also for one that is on the default branch.
+    await passes({ before: { [FILE]: order() }, after: { [FILE]: FORMATTED } })
+  })
+
+  test('it ends with other code, another reason, and in another function', async () => {
+    for (const change of [
+      { id: 'input.other' },
+      { reason: 'false alarm: the job signs it' },
+      { reason: 'accepted: mayPick above' },
+      { name: 'listAll' },
+    ])
+      assert.equal(
+        await isAsked((dir) => commit(dir, { [FILE]: order(change) })),
+        true,
+      )
+    // A second one with the same words.
+    const copy = { 'src/sale/sale.ts': order() }
+    assert.equal(await isAsked((dir) => commit(dir, copy)), true)
+    const quotes = ["'a b'", '"a b"', "'ab'"].map((id) => order({ id }))
+    await passes({
+      before: { [FILE]: quotes[0] },
+      after: { [FILE]: quotes[1] },
+    })
+    const { blocked } = await listOf({
+      before: { [FILE]: quotes[0] },
+      after: { [FILE]: quotes[2] },
+    })
+    assert.equal(blocked.length, 1)
+  })
+
+  test('in another pull request, when the owner did approve the one that it names', async () => {
+    const { judge, yes } = await scenario({})
+    const ask = (...all) =>
+      judge({
+        ...{ number: 6, reviews: [] },
+        earlier: all.map((reviews) => ({ reviews, base: 'main' })),
+      })
+    assert.ok((await ask([review(yes)])).passes)
+    assert.ok((await ask([], [review(yes)])).passes)
+    // A false claim: nobody approved that one, or somebody else did.
+    const { passes: ok, text } = await ask([])
+    assert.ok(!ok)
+    assert.match(text, /Loosening approved in #<number>/)
+    assert.ok(!(await ask([review(yes, 8)])).passes)
+    // On trust, its line has the same code in each pull request.
+    const [, code] = /1 \[(\w+)\]/.exec(text)
+    const trusted = await judge({
+      ...{ number: 7, user: { id: OWNER } },
+      labels: [{ name: 'loosening-approved' }],
+      body: `Loosening approved 2026-12-27 [${code}]: "yes"`,
+    })
+    assert.ok(trusted.passes)
+    assert.ok(!(await ask([review('0'.repeat(40))])).passes)
+    const { judge: other } = await scenario({
+      then: (dir) => commit(dir, { [FILE]: order({ id: 'input.other' }) }),
+    })
+    const asked = await other({
+      number: 6,
+      reviews: [],
+      earlier: [{ reviews: [review(yes)], base: 'main' }],
+    })
+    assert.ok(!asked.passes)
+    assert.deepEqual(
+      earlierPulls(
+        'Text #1.\nLoosening approved in #12\r\n  Loosening approved in #12\nSee "Loosening approved in #3".\nLoosening approved in #4',
+      ),
+      [12, 4],
+    )
+    assert.deepEqual(earlierPulls(null), [])
+  })
+
+  test('on trust, a yes to two covers the one that is left', async () => {
+    const copy = { 'src/sale/sale.ts': order() }
+    const { judge } = await scenario({ after: { [FILE]: order(), ...copy } })
+    const { text } = await judge({ user: { id: OWNER } })
+    // The two are the same exception, so they have one code.
+    const [, codes] = /YYYY-MM-DD \[(\w+)\]/.exec(text)
+    const trusted = {
+      user: { id: OWNER },
+      labels: [{ name: 'loosening-approved' }],
+      body: `Loosening approved 2026-12-27 [${codes}]: "yes"`,
+    }
+    assert.ok((await judge(trusted)).passes)
+    const one = await scenario({})
+    assert.ok((await one.judge(trusted)).passes)
+    // A comment with two rules has a code for each, so one can go.
+    const rules = (names) => ({
+      [FILE]: order().replace('no-console', names),
+    })
+    const both = await scenario({ after: rules('no-console, no-var') })
+    const asked = await both.judge({ reviews: [] })
+    const [, ofBoth] = /1 \[(\w+ \w+)\] no-console, no-var: /.exec(asked.text)
+    const body = `Loosening approved 2026-12-27 [${ofBoth}]: "yes"`
+    assert.ok((await both.judge({ ...trusted, body })).passes)
+    assert.ok((await one.judge({ ...trusted, body })).passes)
+    const half = body.replace(/ \w+\]/, ']')
+    assert.ok(!(await both.judge({ ...trusted, body: half })).passes)
+  })
+
+  test('the same comment twice at one place is one line with one code', async () => {
+    const [comment, code] = order().split('\n').slice(3, 5)
+    const twice = order().replace(code, [code, comment, code].join('\n'))
+    const { judge } = await scenario({ after: { [FILE]: twice } })
+    const { text } = await judge({ reviews: [] })
+    assert.match(text, /1 \[\w+\] no-console: .* \(2 comments\)/)
+  })
+
+  test('for nothing that holds in more than one place', async () => {
+    const whole = `/* eslint-disable no-console -- ${REASON} */\nf()\n`
+    for (const after of [
+      { [FILE]: whole },
+      { '.prettierignore': 'dist\n' },
+      // It says nothing of the code that it excuses.
+      {
+        'standards-baseline.json': baseline({ 'src/a.ts': 2, 'src/b.ts': 1 }, [
+          { rule: 'standards/old', at: 'src/a.ts', reason: REASON },
+        ]),
+      },
+      standards({ census: { ...CENSUS, off: 'slow' } }),
+    ]) {
+      const { judge, yes } = await scenario({ after })
+      assert.ok((await judge({})).passes)
+      const again = { number: 6, reviews: [] }
+      assert.ok(
+        !(
+          await judge({
+            ...again,
+            earlier: [{ reviews: [review(yes)], base: 'main' }],
+          })
+        ).passes,
+      )
+      const [first, second] = await Promise.all(
+        [5, 6].map((number) => judge({ number, reviews: [] })),
+      )
+      const codeIn = ({ text }) => /1 \[(\w+)\]/.exec(text)[1]
+      assert.notEqual(codeIn(first), codeIn(second))
+    }
+  })
+
+  test('an exempt entry of each app of the repository gives its own line', async () => {
+    const entry = { rule: 'standards/old', at: 'src/a.ts', reason: REASON }
+    const files = Object.entries({
+      ...BASE,
+      'standards-baseline.json': baseline({}, [entry]),
+    })
+      .filter(([file]) => !file.startsWith('.github/'))
+      .map(([file, text]) => [`apps/two/${file}`, text])
+    const { blocked } = await listOf({ after: Object.fromEntries(files) })
+    assert.ok(
+      blocked.includes(
+        `apps/two/ standards/old: src/a.ts, new exemption. Reason given: "${REASON}"`,
+      ),
+      blocked.join('\n'),
+    )
+  })
+
+  test('in a pull request after the merge of the one that it names', async () => {
+    let base
+    const { judge, yes } = await scenario({
+      then: (dir) => {
+        base = git(dir, 'rev-parse', 'main')
+        git(dir, 'checkout', '-q', 'main')
+        git(dir, 'merge', '-q', '--no-ff', '--no-edit', 'change')
+        commit(dir, { [FILE]: 'export {}\n' })
+        git(dir, 'checkout', '-q', '-b', 'later')
+        commit(dir, { [FILE]: order() })
+      },
+    })
+    const again = { number: 6, reviews: [] }
+    assert.ok(!(await judge(again)).passes)
+    const earlier = [{ reviews: [review(yes)], base }]
+    assert.ok((await judge({ ...again, earlier })).passes)
+  })
+
+  test('one that does not say its kind cannot be approved', async () => {
+    const { judge } = await scenario({
+      after: { [FILE]: order({ reason: 'mayPick above' }) },
+    })
+    const { passes: ok, text } = await judge({})
+    assert.ok(!ok)
+    assert.match(text, /Nobody can approve it until the reason starts with/)
+    const trusted = await judge({ user: { id: OWNER } })
+    assert.match(trusted.text, /YYYY-MM-DD \[\]: /)
+  })
+
+  test('its code is the same in each release', async () => {
+    const { judge } = await scenario({})
+    const { text } = await judge({ reviews: [] })
+    // Another code asks the owner again about each exception of an open pull request.
+    assert.match(text, /1 \[6f8a6d3ec1d6\] no-console: /)
+  })
+})
+
+describe('the exceptions of an app', () => {
+  test('are counted for each rule and kind, with the file and the code', () => {
+    const next = 'eslint-disable-next-line no-var'
+    const dir = makeApp({
+      files: {
+        '.gitignore': 'dist\nnode_modules\n',
+        'dist/a.ts': `// ${next}\nf()\n`,
+        'src/one.ts': `// ${next} -- false alarm: a type\nf(1)\n// ${next} -- False alarm: a type\nf(2)\n`,
+        'src/two.ts': `// ${next}, no-console -- accepted: old\nf(3)\n// @ts-expect-error -- old\nf(4)\n`,
+        'config/a.toml': 'key = "s3cret-value" # gitleaks:allow\n',
+        'standards-baseline.json': baseline({}, [
+          { rule: 'loops', at: 'src/a.ts', reason: 'accepted: slow' },
+        ]),
+      },
+    })
+    const none = runner(dir, ['--exceptions'])
+    assert.equal(none.code, 1)
+    assert.match(none.out, /needs the check `loosening`/)
+    // The sync brings the files of the standard, which hold such comments too.
+    assert.equal(runner(dir, ['--source', makeSource()]).code, 0)
+    write(dir, { 'src/gone.ts': 'f()\n' })
+    commitAll(dir)
+    write(dir, { 'src/new.ts': `// ${next} -- accepted: new\nf(5)\n` })
+    rmSync(join(dir, 'src/gone.ts'))
+    const { code, out } = runner(dir, ['--exceptions'])
+    assert.equal(code, 0, out)
+    const { counts, exceptions } = JSON.parse(out)
+    const byRule = (a, b) => a.rule.localeCompare(b.rule) || a.count - b.count
+    assert.deepEqual(counts.sort(byRule), [
+      { rule: '@ts-expect-error', kind: 'not given', count: 1 },
+      { rule: 'gitleaks:allow', kind: 'not given', count: 1 },
+      { rule: 'loops', kind: 'accepted', count: 1 },
+      { rule: 'no-console', kind: 'accepted', count: 1 },
+      { rule: 'no-var', kind: 'accepted', count: 2 },
+      { rule: 'no-var', kind: 'false alarm', count: 2 },
+    ])
+    assert.deepEqual(
+      exceptions.find(({ file }) => file === 'src/one.ts'),
+      {
+        rule: 'no-var',
+        kind: 'false alarm',
+        file: 'src/one.ts',
+        code: 'f(1)',
+        reason: 'false alarm: a type',
+      },
+    )
+    assert.doesNotMatch(JSON.stringify(exceptions), /s3cret/)
+  })
+})
+
 describe('the job from end to end', () => {
   // A host with one pull request. The job gets its files by git and the rest by its API.
-  const host = async ({ before = {}, after, author = 7, reviews = [] }) => {
+  const host = async ({ before = {}, after, author = 7, ...more }) => {
+    const { reviews = [], earlier = [], body = '', isMerged } = more
     const origin = repository({ before, after })
     const head = git(origin, 'rev-parse', 'change')
     git(origin, 'update-ref', 'refs/pull/5/head', head)
@@ -2830,8 +4265,12 @@ describe('the job from end to end', () => {
     const pull = {
       number: 5,
       head: { sha: head },
-      base: { ref: 'main', repo: { default_branch: 'main' } },
-      body: '',
+      base: {
+        ref: 'main',
+        sha: git(origin, 'rev-parse', 'main'),
+        repo: { default_branch: 'main' },
+      },
+      body,
       labels: [],
       user: { id: author },
       html_url: 'https://host/o/r/pull/5',
@@ -2841,9 +4280,18 @@ describe('the job from end to end', () => {
       const url = new URL(request.url, 'http://host')
       asked.push(`${request.method} ${url.pathname}`)
       const page = Number(url.searchParams.get('page') ?? 1)
+      const given = url.pathname.includes('/3/') ? earlier : reviews
+      const merged = {
+        ...pull,
+        merge_base: git(origin, 'rev-parse', 'main'),
+        base: { ...pull.base, sha: head },
+      }
+      const isFirst = isMerged && url.pathname.endsWith('/3')
       const answer = url.pathname.endsWith('/reviews')
-        ? reviews.map((r) => ({ ...r, commit_id: head })).slice(page - 1, page)
-        : pull
+        ? given.map((r) => ({ ...r, commit_id: head })).slice(page - 1, page)
+        : isFirst
+          ? merged
+          : pull
       response.setHeader('content-type', 'application/json')
       response.end(JSON.stringify(answer))
     })
@@ -2904,6 +4352,29 @@ describe('the job from end to end', () => {
     assert.ok(summary.includes('a ```` b <b>'))
     assert.ok(fence.length > '````text'.length)
     assert.ok(asked.every((request) => request.startsWith('GET ')))
+  })
+  test('it asks the host where an earlier pull request started', async () => {
+    const after = { 'src/a.ts': '// @ts-expect-error -- accepted: a\nf()\n' }
+    const more = { after, body: 'Loosening approved in #3\n' }
+    const earlier = [approve(100, 10)]
+    // Gitea's `base.sha` moves on, and `merge_base` stays.
+    const { code, out } = await host({ ...more, earlier, isMerged: true })
+    assert.equal(code, 0, out)
+  })
+  test('it reads the review of an earlier pull request on the host', async () => {
+    const exception = {
+      'src/a.ts': '// @ts-expect-error -- accepted: no types\nf()\n',
+    }
+    const body = 'Loosening approved in #3\n'
+    const yes = { after: exception, earlier: [approve(100, 10)] }
+    assert.equal((await host({ ...yes, body })).code, 0)
+    assert.equal((await host(yes)).code, 1)
+    const { code, asked } = await host({ after: exception, body })
+    assert.equal(code, 1)
+    assert.ok(asked.includes('GET /repos/o/r/pulls/3/reviews'))
+    // A check that is off needs a yes of its own.
+    const off = standards({ census: CENSUS, loops: { off: 'slow' } })
+    assert.equal((await host({ ...yes, after: off, body })).code, 1)
   })
   test('it lists a change of the checks that a local profile lists', async () => {
     const local = standards({ census: CENSUS }, { local: 'docs/own.md' })

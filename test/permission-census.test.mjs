@@ -405,7 +405,14 @@ test('an exempt entry needs a real reason', () => {
         exempt: [{ rule, at: 'src/a.ts#saveFn', reason }],
       },
     })
-  for (const reason of ['TODO', 'todo: write why this is', 'public', '— – —'])
+  for (const reason of [
+    'TODO',
+    'todo: write why this is',
+    'public',
+    '— – —',
+    'false alarm: ok',
+    'accepted: todo write why this is',
+  ])
     assert.throws(
       () => judged(reason),
       /src\/a\.ts#saveFn without a real reason/,

@@ -109,7 +109,7 @@ passes scenarios against old code.
   with that reason.
 - **`agent-files`** counts the characters of `AGENTS.md`, `CLAUDE.md` and the rules that an agent
   loads ([§5.4](#54-agent-instructions)). [check: standards:check] No app switches it off.
-- **`loosening`** lists what a change loosens in these guards, for the owner's approval
+- **`loosening`** lists what a change loosens in these guards, and each new exception, for the owner's approval
   ([§12](#12-version-control-and-workflow)). [check: standards:check] No app switches it off.
 <!-- /slot -->
 

@@ -28,10 +28,13 @@ export function tryGit(dir, args) {
   }
 }
 
-/** The files of `commit` in the repository at `dir`: { files, read }. */
+/** The files of `commit` in the repository at `dir`: { files, read }. A submodule is none. */
 export function treeOf({ dir, commit, env }) {
-  const names = git(dir, ['ls-tree', '-r', '-z', '--name-only', commit], env)
-  const files = names.split('\0').filter(Boolean)
+  const entries = git(dir, ['ls-tree', '-r', '-z', commit], env).split('\0')
+  const files = entries.flatMap((entry) => {
+    const [, file] = /^\d+ blob \w+\t([^]+)$/.exec(entry) ?? []
+    return file ? [file] : []
+  })
   const known = new Set(files)
   const texts = new Map()
   const read = (file) => {

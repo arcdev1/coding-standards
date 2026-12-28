@@ -336,31 +336,43 @@ a constraint the types do not show. Comments describe the current state
   comment. Why: a compliant solution needs no comment, and the excuse leaves a known
   defect in place.
 - **A suppression or an exemption is the same kind of excuse.** [check: loosening; judgment] It is a defect until the
-  pull request shows that compliant code is not possible and says what was tried.
-  Declaring a deviation does not make it accepted. This applies to each one a change
-  adds or edits:
+  pull request shows that compliant code is not possible, or that the check is wrong, and
+  says what was tried. This applies to each one a change adds or edits:
   - a lint disable
   - a type suppression (`@ts-expect-error`, `@ts-ignore`, a cast that silences the
     checker)
-  - an entry in an allowlist or exemption file
+  - a comment that hides code from another tool, such as the formatter, the coverage or
+    the secret scan
+  - an entry in an allowlist, an ignore list or an exemption file
   - a "deviations kept" line
-- **If compliant code could avoid a deviation, only the project owner's decision settles
-  it.** [check: loosening; judgment: people] Record the decision in an ADR or the local profile, and link it from the pull
-  request. Why: the author who declares a deviation is the one asking for it.
+- **Only the project owner accepts an exception, for every check and every rule.** [check: loosening; judgment: people]
+  The author gives the reason and says what was tried. The reviewer checks that the reason
+  is true, and accepts nothing. The approval job asks for the owner's yes
+  ([§12](#12-local-gate)). Record a decision about an exception that no tool lists in an
+  ADR or the local profile, and link it from the pull request. Why: the author who declares
+  a deviation is the one asking for it.
+- **An approval stands.** [check: loosening; judgment] The owner is not asked twice about the same rule, the same code
+  and the same reason. The approval ends when the code changes in meaning or the reason
+  changes. When the rule finds nothing there any more, delete the comment or the entry.
+- **The reason in a comment, or in an entry of `standards-baseline.json`, starts with its
+  kind.** [check: loosening; judgment] The reviewer checks the kind too. Why: the count of each kind shows which
+  check is wrong too often.
+  - `false alarm:` the code follows the rule, and the check is wrong.
+  - `accepted:` the code breaks the rule, and the owner takes that.
 - **Never merge a `TODO` or `FIXME`.** [check: no-todo; waiting] Open an issue for the work and delete the
   comment. Why: an issue is assigned and closed, and nothing tracks a comment.
 - **An entry that excuses code from a rule is an exemption. An entry that records a fact
   is not.** [judgment] A list that classifies each table, or a list of the functions that use a
-  given guard, records facts. An entry for a tool's false positive says why the tool is
-  wrong. It needs no rewrite, since the code already complies.
+  given guard, records facts. An entry for a false alarm says why the check is wrong. The
+  code needs no rewrite, since it already complies.
 - **The change that first adopts a check may fill its exemption file with what the first
   run finds.** [check: standards:check; waiting] Every entry added after that change must meet the rules above. Why: the
   check can start guarding new code before the old findings are fixed.
 - **`standards-baseline.json` is the exemption file of the shipped checks.** [check: standards:check] Its seeded
   entries only shrink, and each `exempt` entry gives its reason.
 - **A suppression or an exemption entry with no reason fails the gate**, wherever the
-  stack's linter, or the test that reads the exemption file, can check it. [check: suppression-reason, standards:check] Why: a
-  reviewer can judge a stated reason, and a missing one is easy to overlook.
+  stack's linter, or the test that reads the exemption file, can check it. [check: suppression-reason, standards:check] Why: the
+  owner can judge a stated reason, and a missing one is easy to overlook.
 - **A module doc comment is optional.** [judgment] Write one only where the module's name, place,
   and exports leave its purpose unclear. First consider a rename or a restructure. Why:
   a module that needs a paragraph to explain it often has the wrong name or does two
@@ -392,6 +404,9 @@ of date when the code changes.
   When a tool can decide a part of the rule, that part gets a check. The rest stays a
   judgment. Why: a check reads every change, and a sentence works only when somebody
   remembers it.
+- **A false alarm is a fault of the check.** [judgment: people] It becomes an example in that check's tests,
+  without names from an app. A rule with two false alarms is fixed, narrowed, or made a
+  judgment before the next release adds a check.
 - **A new rule complies from its first day.** [waiting] An existing rule without a check waits,
   and no rule joins those that wait. In this standard the label `[waiting]` marks each
   one, and a project keeps no list of its own. A change that moves a waiting rule, or
@@ -758,9 +773,9 @@ the data-access layer. [note] It owns the rules that neither of them can.
     input type then names it, and the service checks that this caller may pick it, before
     it uses the id.
   - The lint rule reports that account too, because it cannot tell whether the right was
-    checked. Check the right, then disable the rule on that line, and give as the reason
-    where the right is checked. Only the owner approves such a comment. One without a
-    reason is refused.
+    checked. Check the right, then disable the rule on that line. The reason is
+    `false alarm:` and where the right is checked. Only the owner approves such a comment
+    ([§5.3](#53-comments)). One without a reason is refused.
   - An input type looks the same with that check and without it. The reviewer finds the
     check for each account id that an input type holds, and looks that each such reason is
     true.
@@ -1344,15 +1359,15 @@ describes.
   on the default branch, the production-aligned branch, or a branch someone else is
   building on.
 - **Only the owner approves a loosened guard.** [check: loosening; waiting] A guard is loosened by more allowed
-  violations, a check that is off or gone, a new exemption or setting, a changed gate
+  violations, a check that is off or gone, a new exemption or setting, a new comment or
+  list entry that hides a finding from a tool, a changed gate
   script, or a changed rule of the CI job. A change to the checks or references that a
   profile lists, or to the folder that it covers, needs the owner too: it decides which
   rules say `waiting` and are reviewed by hand. Making a guard tighter in another way needs
   nobody. No agent ever submits a review with the owner's account. Why: a guard that its
   own author can loosen guards nothing.
-- **A kept deviation blocks the merge when compliant code exists**, unless the owner's
-  recorded decision settles it ([§5.3](#53-comments)). [judgment] Why: the compliant version costs
-  least in the change that needs it.
+- **A kept deviation blocks the merge until the owner accepts it** ([§5.3](#53-comments)). [judgment] Why:
+  the compliant version costs least in the change that needs it.
 
 <!-- profile: 12 -->
 
@@ -1584,9 +1599,9 @@ too. Then read the diff against the other rules labelled `[waiting]` in the sect
 touches.
 
 1. **Gate green, and its exceptions true?** Do not review again what it catches
-   ([§2](#2-formatting-lint-and-types-automated)). Read the reason of every exemption,
-   suppression and setting that the change adds. Each one is unavoidable or links the
-   owner's decision ([§5.3](#53-comments)).
+   ([§2](#2-formatting-lint-and-types-automated)). For every exemption, suppression and
+   setting that the change adds, check that the reason and its kind are true. You accept
+   none. Only the owner does ([§5.3](#53-comments)).
 2. **Stack-first?** No hand-written version of a framework primitive, and no edited
    generated code ([§0](#0-first-principle-idiomatic-stack-first)).
 3. **Right permission?** A check sees that a guard is there. You see whether it asks for

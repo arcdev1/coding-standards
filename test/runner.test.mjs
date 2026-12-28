@@ -887,6 +887,7 @@ for (const [profile, names] of Object.entries({
     'postgres-schema',
     'import-loops',
     'dead-code',
+    'copied-code',
     'ci-workflows',
     'migrations',
     'permission-census',
@@ -903,6 +904,7 @@ for (const [profile, names] of Object.entries({
   'capacitor-pwa': [
     'import-loops',
     'dead-code',
+    'copied-code',
     'ci-workflows',
     'migrations',
     'indexed-access',

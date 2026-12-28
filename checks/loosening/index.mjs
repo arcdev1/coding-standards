@@ -9,6 +9,7 @@ import {
   ask,
   baseOf,
   changesBetween,
+  git,
   shortName,
   tipOf,
   treeOf,

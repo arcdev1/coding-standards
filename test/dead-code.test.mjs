@@ -1219,13 +1219,17 @@ each(
     }
     /** A new exception and another reason ask the owner. One that goes asks nobody. */
     const asksOnce = async (wayWith, lineWith) => {
-      await asks({}, wayWith('Old.'), lineWith('Old.', 'new exemption'))
       await asks(
-        wayWith('Old.'),
-        wayWith('New.'),
-        lineWith('New.', 'exemption with another reason'),
+        {},
+        wayWith('accepted: Old.'),
+        lineWith('accepted: Old.', 'new exemption'),
       )
-      await asks(wayWith('Old.'), {})
+      await asks(
+        wayWith('accepted: Old.'),
+        wayWith('accepted: New.'),
+        lineWith('accepted: New.', 'exemption with another reason'),
+      )
+      await asks(wayWith('accepted: Old.'), {})
     }
 
     for (const { rules } of Object.values(manifests))
@@ -1240,8 +1244,8 @@ each(
     const entry = (reason) => ({ files: ['src/jobs'], reason })
     await asks(
       {},
-      { dead: { entry: [entry('Old.')] } },
-      `dead-code: setting entry, added ${JSON.stringify(entry('Old.'))}`,
+      { dead: { entry: [entry('accepted: Old.')] } },
+      `dead-code: setting entry, added ${JSON.stringify(entry('accepted: Old.'))}`,
     )
     await asks(
       { dead: { entry: [entry('Old.')] } },

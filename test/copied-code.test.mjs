@@ -348,13 +348,13 @@ test('loosening asks the owner about each way past the rule', async () => {
   const exempt = (reason) => ({
     exempt: [{ rule: RULE, at: PAIR, count: 1, reason }],
   })
-  await asks({}, exempt('Old.'), [
-    `${RULE}: ${PAIR}, new exemption. Reason given: "Old."`,
+  await asks({}, exempt('accepted: Old.'), [
+    `${RULE}: ${PAIR}, new exemption. Reason given: "accepted: Old."`,
   ])
-  await asks(exempt('Old.'), exempt('New.'), [
-    `${RULE}: ${PAIR}, exemption with another reason. Reason given: "New."`,
+  await asks(exempt('accepted: Old.'), exempt('accepted: New.'), [
+    `${RULE}: ${PAIR}, exemption with another reason. Reason given: "accepted: New."`,
   ])
-  await asks(exempt('Old.'), {}, [])
+  await asks(exempt('accepted: Old.'), {}, [])
   await asks({}, { seeded: { [PAIR]: 1 } }, [`${RULE}: ${PAIR}, 1 more`])
   await asks({}, { off: 'slow' }, ['copied-code: off. Reason given: "slow"'])
 

@@ -41,14 +41,15 @@ every check, and an approval stands. Old faults stay in the baseline, so only ne
 **Then, when it suits the app:** set `"noUncheckedIndexedAccess": true`, fix what `typecheck` shows, and run
 `--baseline` again. Until the option is on, the framework's lint refuses the tests that it asks for.
 
-**An open pull request that adds an exception** gives its reason a kind, also when the owner approved it
-before this release: `false alarm:` or `accepted:`.
+**An open pull request that adds a comment or an `exempt` entry** gives its reason a kind, also when the owner
+approved it before this release: `false alarm:` or `accepted:`. What is on the default branch needs nothing.
 
 Added:
 
 - **Exceptions.** `loosening` lists each new or changed one, with its file, code and reason: a comment that
   silences a tool, an entry in a tool's ignore file or list of old findings, an `exempt` entry, an `entry` or
-  `env` of `dead-code`, and a hook for tests. The approval job accepts none without a kind.
+  `env` of `dead-code`, and a hook for tests. The approval job accepts no comment and no `exempt` entry whose
+  reason does not start with its kind.
   - **An approval stands** for the same rule, code and reason, also when the code moves, the file gets another
     name, or only the layout changes. Another pull request that brings the same comment names the earlier one
     with `Loosening approved in #<number>`.

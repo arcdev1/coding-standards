@@ -602,10 +602,10 @@ test('each way to switch it off again is on the list for the owner', () => {
         ...off,
         'standards-baseline.json': {
           ...clean,
-          exempt: [{ rule: NAME, at: AT, reason: 'too many errors' }],
+          exempt: [{ rule: NAME, at: AT, reason: 'accepted: too many errors' }],
         },
       },
-      `${NAME}: ${AT}, new exemption. Reason given: "too many errors"`,
+      `${NAME}: ${AT}, new exemption. Reason given: "accepted: too many errors"`,
     ],
   ]) {
     write(app, change)
@@ -651,26 +651,26 @@ test('the owner sees the code and the reason of each `!` that an exemption lets 
   })
   const check = () => runner(app, ['--check'])
 
-  write(app, { ...using('rows[0]!'), ...exempting('never empty') })
+  write(app, { ...using('rows[0]!'), ...exempting('false alarm: never empty') })
   const added = check()
   assert.equal(added.code, 0, added.out)
   assert.ok(
     added.out.includes(
-      `  - ${RULE}: ${FILE}#rows[0]!, new exemption. Reason given: "never empty"\n`,
+      `  - ${RULE}: ${FILE}#rows[0]!, new exemption. Reason given: "false alarm: never empty"\n`,
     ),
     added.out,
   )
   accept()
   assert.doesNotMatch(check().out, /needs? the owner|exemption/)
 
-  write(app, exempting('filled at the start'))
+  write(app, exempting('false alarm: filled at the start'))
   assert.match(
     check().out,
-    /#rows\[0\]!, exemption with another reason\. Reason given: "filled at the start"/,
+    /#rows\[0\]!, exemption with another reason\. Reason given: "false alarm: filled at the start"/,
   )
 
   // The approval is for that code, and for no other in the file.
-  write(app, { ...using('rows[1]!'), ...exempting('never empty') })
+  write(app, { ...using('rows[1]!'), ...exempting('false alarm: never empty') })
   const swapped = check()
   assert.equal(swapped.code, 1, swapped.out)
   assert.match(swapped.out, /order\.ts:2 `rows\[1\]!`/)

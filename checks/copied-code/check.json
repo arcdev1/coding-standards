@@ -4,5 +4,6 @@
   "files": ["index.mjs", "git-ignored.mjs"],
   "packages": ["jscpd@5.4.4"],
   "wiring": { "kind": "run" },
+  "settings": [],
   "rules": [{ "id": "standards/copied-code", "section": "5" }]
 }

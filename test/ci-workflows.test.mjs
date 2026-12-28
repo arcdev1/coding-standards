@@ -37,12 +37,17 @@ function repo(files) {
   return dir
 }
 
-/** The findings of exactly these files, as "rule thing" with the file left out. */
+/**
+ * The findings of exactly these files, as "rule thing" with the file left out. One about a
+ * schedule has its own test, because hardly any example here has one.
+ */
 const foundIn = (files, owner) =>
-  run({ app: repo(files), owner }).findings.map(
-    ({ rule, at }) =>
-      `${rule.replace('standards/', '')} ${at.slice(at.indexOf('#') + 1)}`,
-  )
+  run({ app: repo(files), owner })
+    .findings.map(
+      ({ rule, at }) =>
+        `${rule.replace('standards/', '')} ${at.slice(at.indexOf('#') + 1)}`,
+    )
+    .filter((name) => name !== 'ci-schedule schedule')
 
 /** The same, beside a workflow that gives each pull request its gate. */
 const found = (files, owner) =>
@@ -79,6 +84,9 @@ ${indent(steps, 6)}
 ${indent(jobs, 2)}
 `
 }
+
+const ON_NIGHTLY = "pull_request:\nschedule: [{ cron: '0 3 * * 1' }]"
+const NIGHTLY = workflow({ on: ON_NIGHTLY })
 
 const inCi = ({ files, owner, ...parts }) =>
   found({ [CI]: workflow(parts), ...files }, owner)
@@ -366,7 +374,10 @@ test('a called workflow that inherits the secrets is refused', () => {
     / {4}runs-on[^]*/,
     `    uses: a/b/.github/workflows/x.yml@${SHA}\n    secrets: inherit\n`,
   )
-  assert.deepEqual(found({ [CI]: text }), ['ci-secret secrets.*'])
+  assert.deepEqual(found({ [CI]: text }), [
+    'ci-secret secrets.*',
+    'ci-secret-outside-step build.secrets',
+  ])
 })
 
 // ---- ci-path-filter ----
@@ -723,7 +734,7 @@ test('a pull request with no secret scan is refused', () => {
 // ---- ci-smoke-check ----
 
 const deploy = (...last) => ({
-  on: 'push:\n  branches: [prod]',
+  on: "push:\n  branches: [prod]\n  paths-ignore: ['**.md']",
   steps: ['- run: ci/deploy.sh', ...last].join('\n'),
   files: { 'ci/deploy.sh': 'set -eu\naws s3 sync dist "s3://$BUCKET"\n' },
 })
@@ -750,11 +761,17 @@ refuses('a deploy that no smoke check ends', [
     'ci-smoke-check build',
   ],
   [
-    { on: 'push:', job: `environment: prod\n${GOOD.job}` },
+    {
+      on: "push: { paths-ignore: ['**.md'] }",
+      job: `environment: prod\n${GOOD.job}`,
+    },
     'ci-smoke-check build',
   ],
   [
-    { on: 'push:', steps: `- uses: azure/webapps-deploy@${SHA}` },
+    {
+      on: "push: { paths-ignore: ['**.md'] }",
+      steps: `- uses: azure/webapps-deploy@${SHA}`,
+    },
     'ci-smoke-check build',
   ],
 ])
@@ -817,7 +834,11 @@ test('a pipeline that git ignores is not read', () => {
   })
   rmSync(join(app, '.git'), { recursive: true })
   execFileSync('git', ['init', '-q'], { cwd: app })
-  assert.deepEqual(run({ app }).findings, [])
+  assert.ok(
+    run({ app }).findings.every(
+      ({ rule }) => rule !== 'standards/ci-smoke-check',
+    ),
+  )
 })
 
 // ---- ci-ready-mark, the check ----
@@ -1118,7 +1139,7 @@ test('the approval job is left out only while it equals the shipped file', () =>
   const text = workflow({ on: 'pull_request_target:' })
   const judge = (files) =>
     run({
-      app: join(repo({ [CI]: workflow(), 'app/x': '', ...files }), 'app'),
+      app: join(repo({ [CI]: NIGHTLY, 'app/x': '', ...files }), 'app'),
     }).findings.map(({ rule }) => rule)
   assert.deepEqual(judge({ [file]: text, [shipped]: text }), [])
   const TARGET = ['standards/ci-pull-request-target']
@@ -1146,7 +1167,10 @@ test('what a test run or a build leaves behind is not read', () => {
 
 test('both folders are read, from an app in a subfolder', () => {
   const root = repo({
-    '.github/workflows/a.yml': workflow({ job: 'runs-on: ubuntu-latest' }),
+    '.github/workflows/a.yml': workflow({
+      on: ON_NIGHTLY,
+      job: 'runs-on: ubuntu-latest',
+    }),
     '.gitea/workflows/b.yaml': workflow({ job: 'runs-on: ubuntu-latest' }),
     // Neither service reads these.
     '.github/workflows/old/c.yml': 'nonsense',
@@ -1247,4 +1271,159 @@ test('the runner holds it to a baseline that unrelated edits leave valid', () =>
   const { code, out } = runner(app, ['--check'])
   assert.equal(code, 1)
   assert.match(out, /ci\.yml:13 standards\/ci-action-pin: a\/b@v1/)
+})
+
+// ---- the patterns ----
+
+const PUSH = "push: { branches: [main], paths-ignore: ['**.md'] }"
+const DEPLOY = '- name: Smoke check\n  run: pnpm exec wrangler deploy'
+
+refuses('a deploy that a pull request starts', [
+  [
+    { steps: `${GOOD.steps}\n${DEPLOY}` },
+    'ci-deploy-on-pull-request build Smoke check',
+  ],
+])
+
+accepts('a deploy that no pull request starts, and one that ships nothing', [
+  { on: `pull_request:\n${PUSH}`, steps: DEPLOY },
+  { steps: '- run: pnpm exec wrangler deploy --dry-run' },
+  {
+    on: 'pull_request:\nworkflow_dispatch:',
+    steps: `${DEPLOY}\n  if: github.event_name == 'workflow_dispatch'`,
+  },
+])
+
+refuses('a setup action without a version', [
+  [{ steps: `- uses: actions/setup-go@${SHA}` }, 'ci-setup-version build go'],
+  [
+    { steps: `- uses: actions/setup-python@${SHA}\n  with: { cache: pip }` },
+    'ci-setup-version build python',
+  ],
+])
+
+accepts('a setup action that gets or finds its version', [
+  {
+    steps: `- uses: actions/setup-go@${SHA}\n  with: { go-version-file: go.mod }`,
+  },
+  {
+    steps: `- uses: actions/setup-python@${SHA}`,
+    files: { '.python-version': '3.14\n' },
+  },
+  {
+    steps: `- uses: astral-sh/setup-uv@${SHA}`,
+    files: { 'pyproject.toml': '[tool.uv]\nrequired-version = "==0.14.0"\n' },
+  },
+])
+
+const stepEnv = (env) => `- run: ./ship\n  env: { ${env} }`
+
+refuses('a stored key that stays valid', [
+  [
+    {
+      on: PUSH,
+      steps: stepEnv('AWS_SECRET_ACCESS_KEY: "${{ secrets.AWS_KEY }}"'),
+    },
+    'ci-long-lived-credential build AWS_SECRET_ACCESS_KEY',
+  ],
+  [
+    {
+      on: PUSH,
+      steps: `- uses: azure/login@${SHA}\n  with: { creds: "\${{ secrets.AZURE }}" }`,
+    },
+    'ci-long-lived-credential build creds',
+  ],
+])
+
+accepts('a short-lived key, and one that is made up', [
+  { on: PUSH, steps: stepEnv('AWS_SECRET_ACCESS_KEY: local') },
+  {
+    on: PUSH,
+    steps: stepEnv(
+      'AWS_SECRET_ACCESS_KEY: "${{ steps.login.outputs.secret-key }}"',
+    ),
+  },
+])
+
+refuses('a secret that more than one step can read', [
+  [
+    { on: PUSH, job: `env: { TOKEN: "\${{ secrets.TOKEN }}" }\n${GOOD.job}` },
+    'ci-secret-outside-step build.env.TOKEN',
+  ],
+  [
+    { on: PUSH, top: `${GOOD.top}\nenv: { T: "\${{ secrets['T'] }}" }` },
+    'ci-secret-outside-step env.T',
+  ],
+])
+
+accepts('a secret in its one step, and the token of the run', [
+  { on: PUSH, steps: stepEnv('TOKEN: "${{ secrets.TOKEN }}"') },
+  {
+    on: PUSH,
+    job: `env: { GH_TOKEN: "\${{ secrets.GITHUB_TOKEN }}" }\n${GOOD.job}`,
+  },
+])
+
+const last = (more) =>
+  `ci-ok:\n  needs: [build]\n${more}  runs-on: ubuntu-24.04\n  timeout-minutes: 5\n  steps: [{ run: 'true' }]`
+
+refuses('a required check that is skipped with the job before it', [
+  [{ jobs: last('') }, 'ci-last-job ci-ok'],
+  [{ jobs: last('  if: success()\n') }, 'ci-last-job ci-ok'],
+])
+
+accepts('a required check that always runs', [
+  { jobs: last('  if: always()\n') },
+  { jobs: last('  if: ${{ !cancelled() }}\n') },
+  { jobs: last('').replace('  needs: [build]\n', '') },
+  // The host sees another name.
+  { jobs: last('  name: last\n') },
+])
+
+refuses('a step that only reports', [
+  [
+    { steps: '- run: pnpm audit\n  continue-on-error: true' },
+    'ci-report-only build pnpm audit',
+  ],
+])
+
+accepts('a step whose outcome is read, and one of the schedule', [
+  {
+    steps:
+      "- id: try\n  run: ./try\n  continue-on-error: true\n- run: ./again\n  if: steps.try.outcome == 'failure'",
+  },
+  {
+    steps:
+      "- run: pnpm audit\n  continue-on-error: true\n  if: github.event_name == 'schedule'",
+  },
+])
+
+refuses('a deploy that every push starts', [
+  [{ on: 'push: { branches: [prod] }', steps: DEPLOY }, 'ci-deploy-paths push'],
+])
+
+accepts('a deploy that compares the change, and one of a tag', [
+  { on: PUSH, steps: DEPLOY },
+  { on: "push: { tags: ['v*'] }", steps: DEPLOY },
+  {
+    on: 'push: { branches: [prod] }',
+    steps: `- id: changes\n  run: ./changes\n${DEPLOY}\n  if: steps.changes.outputs.app == 'true'`,
+  },
+])
+
+test('the repository runs something on a schedule', () => {
+  const isFound = (files) =>
+    run({ app: repo(files) }).findings.some(
+      ({ rule }) => rule === 'standards/ci-schedule',
+    )
+  assert.equal(isFound({ [CI]: workflow() }), true)
+  assert.equal(isFound({ [CI]: NIGHTLY }), false)
+  // Another service runs it.
+  assert.equal(
+    isFound({
+      [CI]: workflow(),
+      'azure-pipelines.yml': "schedules: [{ cron: '0 3 * * 1' }]\nsteps: []\n",
+    }),
+    false,
+  )
 })

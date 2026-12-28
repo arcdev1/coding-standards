@@ -23,7 +23,7 @@ import {
 // ---- the steps ----
 
 /** Each step of the workflow with its job, those of the local actions it runs included. */
-function stepsWithJob({ workflow, actions }) {
+export function stepsWithJob({ workflow, actions }) {
   const inside = ({ step, path, source, seen, ...rest }) => {
     const own = { step, path, source, ...rest }
     if (typeof step.uses !== 'string' || !isLocal(step.uses)) return [own]
@@ -95,7 +95,7 @@ const folderOf = ({ step, job, workflow }) =>
   workflow.content.defaults?.run?.['working-directory'] ??
   '.'
 
-function linesRunBy({ item, root, appFolder, scripts }) {
+export function linesRunBy({ item, root, appFolder, scripts }) {
   const { step, job, workflow } = item
   if (typeof step.run !== 'string') return []
   const shell =
@@ -115,7 +115,7 @@ function linesRunBy({ item, root, appFolder, scripts }) {
 // ---- whether a step can fail the run ----
 
 /** A condition that is false on every pull request that goes well. */
-function neverMet(condition) {
+export function neverMet(condition) {
   if (!isSet(condition)) return false
   const text = dotted(String(condition).replace(/^\s*\$\{\{|\}\}\s*$/g, ''))
   if (text.includes('||')) return false
@@ -163,6 +163,13 @@ const TOOLS = {
 const SCANNER =
   /\b(gitleaks["']?\s+(\S+\s+)*?(git|dir|detect|protect)\b|trufflehog["']?\s+(\S+\s+)*?(git|github|filesystem)\b|ggshield\s+secret\s+scan|detect-secrets\s+scan|git\s+secrets\s+--scan)/
 const SCANNER_ACTION = /(^|\/)(gitleaks-action|trufflehog)@/
+
+/** Whether the line runs a tool of the gate, whose lost failure `gates` reports. */
+export const runsGate = ({ line, names }) =>
+  SCANNER.test(line) ||
+  Object.keys(TOOLS).some(
+    (name) => names.includes(name) || TOOLS[name].test(line),
+  )
 
 /**
  * The gate steps a pull request must run and does not, or runs without being stopped by
@@ -277,9 +284,9 @@ export const timeouts = ({ jobs, finding }) =>
 
 // ---- the smoke check ----
 
-const DEPLOYS =
+export const DEPLOYS =
   /\baws\s+(s3\s+(sync|cp)|lambda\s+update-function-code|cloudformation\s+deploy|ecs\s+update-service)\b|\baz\s+webapp\s+(deploy|deployment)\b|\baz\s+containerapp\s+(up|update)\b|\bswa\s+deploy\b|\bwrangler\s+(deploy|publish|pages\s+deploy)\b|\bazd\s+(up|deploy)\b|\bkubectl\s+(apply|set\s+image|rollout\s+restart)\b|\bhelm\s+upgrade\b|\bfly(ctl)?\s+deploy\b|\bvercel\s+(deploy|--prod)\b|\bnetlify\s+deploy\b/
-const DEPLOY_ACTION =
+export const DEPLOY_ACTION =
   /^azure\/(webapps-deploy|static-web-apps-deploy|container-apps-deploy-action|functions-action|k8s-deploy)@|^cloudflare\/wrangler-action@/i
 const SMOKE = /^smoke check\b/i
 
@@ -339,7 +346,7 @@ export function smokeChecks({ workflow, actions, root, appFolder, app }) {
 // ---- the deploy jobs of an Azure pipeline ----
 
 /** The files named like an Azure pipeline, wherever the repository keeps them. */
-function azurePipelines(root) {
+export function azurePipelines(root) {
   const { ignores } = gitIgnored(root)
   const walk = (folder) =>
     readdirSync(join(root, folder), { withFileTypes: true }).flatMap(
@@ -500,7 +507,7 @@ export function readyMark({ workflow, actions, owner }) {
 
 // ---- the name of the required check ----
 
-const CHECK = 'ci-ok'
+export const CHECK = 'ci-ok'
 const OUTPUT = /\b(steps|needs)\.([\w-]+)\.outputs\.([\w-]+)/g
 
 const textIn = (value) =>

@@ -22,6 +22,7 @@ import {
   startsOnCommit,
   timeouts,
 } from './gates.mjs'
+import { patterns, schedule } from './patterns.mjs'
 import {
   actionFolder,
   asList,
@@ -78,6 +79,7 @@ export function run({ app, owner }) {
       ...timeouts(workflow),
       ...smokeChecks({ workflow, actions, root, app, appFolder }),
       ...readyMark({ workflow, actions, owner }),
+      ...patterns({ workflow, actions, root, app, appFolder }),
     ]),
     ...[...actions.values()]
       .filter(Boolean)
@@ -88,6 +90,7 @@ export function run({ app, owner }) {
       ]),
     ...gates({ workflows, actions, root, app, appFolder }),
     ...azureSmokeChecks(root),
+    ...schedule({ workflows, root }),
   ]
   return { findings, explain }
 }

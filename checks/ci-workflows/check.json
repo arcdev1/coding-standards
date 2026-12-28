@@ -6,6 +6,7 @@
     "read.mjs",
     "commands.mjs",
     "gates.mjs",
+    "conditions.mjs",
     "ignore-reasons.mjs",
     "protected-stores.mjs",
     "patterns.mjs",

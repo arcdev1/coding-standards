@@ -7,13 +7,13 @@ import {
   azurePipelines,
   CHECK,
   DEPLOY_ACTION,
-  DEPLOYS,
+  isDeploy,
   linesRunBy,
-  neverMet,
   runsGate,
   stepsWithJob,
 } from './gates.mjs'
 import { packageScripts } from './commands.mjs'
+import { pullRequestReach } from './conditions.mjs'
 import {
   asList,
   asMap,
@@ -41,28 +41,25 @@ export function patterns({ workflow, actions, root, app, appFolder }) {
   const report = ({ rule, thing, path, message, source = workflow }) =>
     source.finding({ rule, thing, path, message })
   const onPullRequest = 'pull_request' in events
-  const skipsPullRequest = ({ step, job, callers }) =>
-    [job, step, ...callers].some((part) => neverOnPullRequest(part.if))
+  const linesOf = (item) => linesRunBy({ item, root, appFolder, scripts })
+  const isReached = pullRequestReach({ jobs, items, linesOf })
   const deploys = (item) =>
     DEPLOY_ACTION.test(item.step.uses ?? '') ||
-    linesRunBy({ item, root, appFolder, scripts }).some(
-      ({ line }) => DEPLOYS.test(line) && !/--dry-?run\b/i.test(line),
-    )
+    linesOf(item).some(({ line }) => isDeploy(line))
 
-  const deployOnPullRequest =
-    onPullRequest && !('push' in events)
-      ? items
-          .filter((item) => deploys(item) && !skipsPullRequest(item))
-          .map((item) =>
-            report({
-              rule: 'ci-deploy-on-pull-request',
-              thing: `${item.id} ${labelOf(item.step)}`,
-              path: item.path,
-              source: item.source,
-              message: `job ${item.id} deploys in a run that a pull request starts, so code that nobody has merged is shipped. Deploy from a push to the branch that ships.`,
-            }),
-          )
-      : []
+  const deployOnPullRequest = onPullRequest
+    ? items
+        .filter((item) => deploys(item) && isReached(item))
+        .map((item) =>
+          report({
+            rule: 'ci-deploy-on-pull-request',
+            thing: `${item.id} ${labelOf(item.step)}`,
+            path: item.path,
+            source: item.source,
+            message: `job ${item.id} deploys in a run that a pull request starts, so code that nobody has merged is shipped. Deploy from a push to the branch that ships, or give the job if: github.event_name == 'push'.`,
+          }),
+        )
+    : []
 
   const setupWithoutVersion = items.flatMap((item) => {
     const [, tool] =
@@ -129,13 +126,10 @@ export function patterns({ workflow, actions, root, app, appFolder }) {
     ...lastJob({ events, jobs, report }),
     ...(onPullRequest
       ? reportOnly({
-          items: items.filter(
-            (item) =>
-              !linesRunBy({ item, root, appFolder, scripts }).some(runsGate),
-          ),
+          items: items.filter((item) => !linesOf(item).some(runsGate)),
           report,
           texts,
-          skipsPullRequest,
+          isReached,
         })
       : []),
     ...deployWithoutPaths({ events, items, deploys, report }),
@@ -144,19 +138,11 @@ export function patterns({ workflow, actions, root, app, appFolder }) {
     ...(onPullRequest
       ? [
           ...stoppedChecks({ items, report }),
-          ...coverage({ events, items, report, skipsPullRequest }),
+          ...coverage({ events, items, report, isReached }),
         ]
       : []),
   ]
 }
-
-/** Whether every way to meet the condition needs another event than a pull request. */
-const neverOnPullRequest = (condition) =>
-  isSet(condition) &&
-  String(condition)
-    .replace(/^\s*\$\{\{|\}\}\s*$/g, '')
-    .split('||')
-    .every(neverMet)
 
 /** Whether the setup action finds the version in the repository without an input. */
 function readsItself({ tool, root }) {
@@ -197,11 +183,11 @@ const hasMark = (events) =>
   )
 
 /** A step whose outcome a later step or job reads does more than report. */
-const reportOnly = ({ items, report, texts, skipsPullRequest }) =>
+const reportOnly = ({ items, report, texts, isReached }) =>
   items
     .filter(({ step }) => step['continue-on-error'] === true)
     .filter(({ step }) => typeof step.run === 'string')
-    .filter((item) => !skipsPullRequest(item))
+    .filter((item) => isReached(item))
     .filter(
       ({ step, source }) =>
         !isSet(step.id) ||
@@ -321,7 +307,7 @@ function stoppedChecks({ items, report }) {
 }
 
 /** Coverage needs the whole suite, which a push to a pull request into the trunk does not run. */
-function coverage({ events, items, report, skipsPullRequest }) {
+function coverage({ events, items, report, isReached }) {
   const { branches } = asMap(events.pull_request)
   const isPromotion =
     isSet(branches) &&
@@ -335,7 +321,7 @@ function coverage({ events, items, report, skipsPullRequest }) {
     .filter(({ step }) =>
       commandsOf(step).some((line) => /\s--coverage\b/.test(line)),
     )
-    .filter((item) => !isFullRun(item) && !skipsPullRequest(item))
+    .filter((item) => !isFullRun(item) && isReached(item))
     .map((item) =>
       report({
         rule: 'ci-coverage',

@@ -51,13 +51,14 @@ function forgiven({ line, pipefail }) {
 }
 
 /**
- * Every command line `text` leads to, as { line, names, forgiven }. `names` are the
- * package scripts it runs. `forgiven` says why a failure of the line does not fail the
- * step, or is null.
+ * Every command line `text` leads to, as { line, names, via, forgiven }. `names` are the
+ * package scripts it runs, and `via` those that led to it, each as { name, line } with the
+ * line that calls it. `forgiven` says why a failure of the line does not fail the step, or is
+ * null.
  */
 export function commandLines({ text, root, folders, scripts, pipefail }) {
   const seen = new Set()
-  const visit = ({ body, excuse, piped }) => {
+  const visit = ({ body, excuse, piped, via }) => {
     const safe = piped || /\bpipefail\b/.test(body)
     return linesOf(body).flatMap((line) => {
       const why = excuse ?? forgiven({ line, pipefail: safe })
@@ -68,18 +69,19 @@ export function commandLines({ text, root, folders, scripts, pipefail }) {
         ...names.map((name) => ({
           name: `script ${name}`,
           text: scripts[name],
+          via: [...via, { name, line }],
         })),
-        ...shellScripts({ line, root, folders }),
+        ...shellScripts({ line, root, folders }).map((s) => ({ ...s, via })),
       ]
         // A script that calls itself ends here. The excuse is part of the key, so a
         // plain run of a script counts beside an excused one.
         .filter(({ name }) => !seen.has(`${name} ${why}`))
-        .flatMap(({ name, text: script }) => {
+        .flatMap(({ name, text: script, via: by }) => {
           seen.add(`${name} ${why}`)
-          return visit({ body: script, excuse: why, piped: false })
+          return visit({ body: script, excuse: why, piped: false, via: by })
         })
-      return [{ line, names, forgiven: why }, ...inside]
+      return [{ line, names, via, forgiven: why }, ...inside]
     })
   }
-  return visit({ body: text, excuse: null, piped: pipefail })
+  return visit({ body: text, excuse: null, piped: pipefail, via: [] })
 }

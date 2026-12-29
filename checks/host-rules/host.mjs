@@ -208,24 +208,25 @@ const gapOf = (rule) => ({
   unseen: [],
 })
 
-/** From this day on, a default branch that takes an outdated pull request fails the check. */
+// A rule about the host that no pull request of the app can close starts as a note with a day,
+// from which on it fails the check. Otherwise each app is red until its owner has time.
 const DUE = new Date('2027-02-01T00:00:00Z')
 
-/** That gap: a note before DUE. No pull request of the app can close it. */
-const outdatedGap = (now) =>
+/** The gap of such a rule: a note before DUE. */
+const ownersGap = ({ rule, now }) =>
   now >= DUE
-    ? gapOf('outdated')
+    ? gapOf(rule)
     : {
         gaps: [],
         notes: [
-          `${FIX.outdated}. Only the owner can, and from 2027-02-01 on this fails the check`,
+          `${FIX[rule]}. Only the owner can, and from ${DUE.toISOString().slice(0, 10)} on this fails the check`,
         ],
-        unseen: ['outdated'],
+        unseen: [rule],
       }
 const NOTHING = { gaps: [], notes: [], unseen: [] }
 
 /** Gitea's own answer is `1.26.1`, and Forgejo's `13.0.2+gitea-1.22.0`. */
-async function giteaVersion(get) {
+async function giteaVersion({ get, now }) {
   const answer = await get('/version', { without: [401, 403, 404] })
   const version = String(answer?.version ?? '')
   const major = Number(version.match(/^v?(\d+)\./)?.[1] ?? NaN)
@@ -237,7 +238,7 @@ async function giteaVersion(get) {
       ],
       unseen: ['host-version'],
     }
-  return major < 29 ? gapOf('host-version') : NOTHING
+  return major < 29 ? ownersGap({ rule: 'host-version', now }) : NOTHING
 }
 
 /** Every gap and note of the repository's branches. */
@@ -285,8 +286,8 @@ export async function judge(input) {
     })
     if (branch === trunk)
       for (const host of [
-        gitea ? await giteaVersion(get) : NOTHING,
-        found.isOutdatedTaken ? outdatedGap(now) : NOTHING,
+        gitea ? await giteaVersion({ get, now }) : NOTHING,
+        found.isOutdatedTaken ? ownersGap({ rule: 'outdated', now }) : NOTHING,
       ]) {
         found.gaps.push(...host.gaps)
         found.notes.push(...host.notes)

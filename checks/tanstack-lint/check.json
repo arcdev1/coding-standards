@@ -31,7 +31,7 @@
     "configModules: the files outside src/config/ that read the environment, such as [\"src/lib/config.ts\"].",
     "requestMiddleware: the app's own request middleware, which src/start.ts registers, when it is not [\"requestErrorMiddleware\"].",
     "errorMiddleware: the middleware that maps errors and runs first, when it is not \"errorMiddleware\".",
-    "ownerFields: the fields that hold an owner, which no input schema has, when they are not [\"ownerId\", \"organizationId\", \"tenantId\"].",
+    "ownerFields: the fields that hold an owner, which standards/owner-in-input of other-owner looks for in an input schema, when they are not [\"ownerId\", \"organizationId\", \"tenantId\"].",
     "roles: the role names of the permission matrix, such as [\"owner\", \"member\"]. Without them, standards/role-literal finds nothing.",
     "duplicateModule: the file that knows PostgreSQL's code for a duplicate, when it is not \"src/db/duplicate.ts\".",
     "transports: what reaches another system, as { \"context\": [\"mail\"], \"functions\": [\"sendMail\"], \"modules\": [\"nodemailer\"] }.",
@@ -402,11 +402,6 @@
       "id": "standards/columns-false",
       "section": "7.5",
       "probe": "src/order/order-repo.ts"
-    },
-    {
-      "id": "standards/owner-in-input",
-      "section": "8",
-      "probe": "src/order/order-validators.ts"
     },
     {
       "id": "standards/role-literal",

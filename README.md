@@ -158,7 +158,7 @@ to `standards/<name>/`. You import it, and never edit it.
 | `text-entries`      | Reads the app's own texts: legal text is quoted in a step, no text is empty                  | `typescript`                                            |
 | `statement-counts`  | A statement counter for tests, and a test for each representative request                    | `pg`, `typescript`                                      |
 | `bdd-coverage`      | Refuses a page that no scenario that runs, and no step, names                                | `typescript`                                            |
-| `other-owner`       | A test with somebody else's record for each entry that takes an id                           | `typescript` |
+| `other-owner`       | A test with somebody else's record for each entry that takes an id, or an owner in its input | `typescript` |
 | `owner-scope`       | No query on an owned table without its owner, and no input that nobody checks                | `typescript` |
 | `test-isolation`    | A test run sends nothing outside and runs on a database of its own                           | `typescript` |
 | `signed-in`         | A service knows who is acting, and every role has one shell                                  | `typescript` |
@@ -554,6 +554,8 @@ it('refuses the order of another account', async () => {
   its setup, and only its last lines change.
 - **An entry that takes an account needs a second one,** with `sends: 'account'`. There the other person sends
   the account of the owner.
+- **A schema that names an owner,** as `organizationId`, passes when each entry that takes it has that second test.
+  `ownerFields` of `tanstack-lint` lists the names that count. A schema that no entry takes is reported too.
 - **`entry` and `sends` are plain text,** because `standards:check` reads the tests and does not run them. A
   test that is skipped, or a call that nobody awaits, does not count.
 - **An entry that everyone may ask** gets an `exempt` entry: public data, data that all users share, an entry

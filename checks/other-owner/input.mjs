@@ -24,6 +24,9 @@ const LIST_METHODS =
 /** Methods of a text, a number, a list, a file or a date that lead to no key. */
 const PLAIN_METHODS =
   /^(trim|trimStart|trimEnd|to(Lower|Upper)Case|normalize|split|replace|replaceAll|startsWith|endsWith|includes|indexOf|match|test|padStart|padEnd|substring|charAt|join|toString|toFixed|toISOString|getTime|arrayBuffer|bytes|text|stream)$/
+/** Methods that make a schema of an object, from its fields or from another one. */
+const SHAPES =
+  /^(object|strictObject|looseObject|extend|safeExtend|merge|pick|omit)$/
 const PARSES = /^(safeParse|parse|assert|check)(Async)?$/
 
 export function inputReader({ ts, parse, fileOf, reader, accounts }) {
@@ -72,7 +75,8 @@ export function inputReader({ ts, parse, fileOf, reader, accounts }) {
   }
 
   /**
-   * Each key of a schema, at any depth: [{ name, isId, top }], or { why } for a part unread.
+   * Each key of a schema, at any depth: [{ name, isId, top, field }], or { why } for a part
+   * unread. `field` is the node that declares the key.
    * `top` is the key of the outermost object that it is in, which `pick` and `omit` name.
    */
   const keysOf = (written, from, seen = []) => {
@@ -88,7 +92,7 @@ export function inputReader({ ts, parse, fileOf, reader, accounts }) {
         if (name === undefined) return unknown(p)
         const value = p.initializer ?? p.name
         const isId = isIdSchema(value, source) && !RANDOM.test(name)
-        return [{ name, isId }, ...inside(value)].map((key) => ({
+        return [{ name, isId, field: p }, ...inside(value)].map((key) => ({
           ...key,
           top: name,
         }))
@@ -99,7 +103,8 @@ export function inputReader({ ts, parse, fileOf, reader, accounts }) {
     if (ts.isPropertyAccessExpression(node)) {
       const { expression: owner, name } = node
       // The key that gets `order.shape.note` has its own name.
-      if (owner.name?.text === 'shape') return []
+      if (owner.name?.text === 'shape')
+        return onlyFields(inside(owner).filter(({ top }) => top === name.text))
       if (['shape', 'element', 'options'].includes(name.text))
         return inside(owner)
       const held = resolve(owner, source)
@@ -119,6 +124,10 @@ export function inputReader({ ts, parse, fileOf, reader, accounts }) {
     }
     return ts.isLiteralExpression(node) || isKeyword(node) ? [] : unknown(node)
   }
+  /** Keys that say which field of a schema is taken, and nothing for the other rules. */
+  const onlyFields = (keys) =>
+    keys.flatMap(({ field, top }) => (field ? [{ field, top }] : []))
+  const isSaid = ({ name, why }) => name !== undefined || why !== undefined
   const isKeyword = ({ kind }) =>
     [
       ts.SyntaxKind.TrueKeyword,
@@ -135,6 +144,8 @@ export function inputReader({ ts, parse, fileOf, reader, accounts }) {
       if (!ts.isFunctionLike(made.node))
         return args.length > 0 ? parts.flatMap(inside) : unknown(node)
       const returned = returnedBy(made.node)
+      if (seen.includes(CODE) && !isShape(returned, made.source))
+        return parts.flatMap(inside)
       return [
         ...(returned ? keysOf(returned, made.source, seen) : unknown(node)),
         ...parts.flatMap(inside),
@@ -147,11 +158,17 @@ export function inputReader({ ts, parse, fileOf, reader, accounts }) {
       return returnedBy(args[0]) ? inside(returnedBy(args[0])) : unknown(node)
     const base = isOfPackage(target, source) ? [] : inside(target)
     if ((method === 'pick' || method === 'omit') && args[0]) {
-      const listed = new Set(inside(args[0]).map(({ name }) => name))
-      return base.filter(
-        ({ top }) =>
-          top === undefined || listed.has(top) === (method === 'pick'),
-      )
+      const mask = inside(args[0])
+      const listed = new Set(mask.map(({ name }) => name))
+      const isKept = ({ top }) =>
+        top === undefined || listed.has(top) === (method === 'pick')
+      return [
+        ...base.filter(isKept),
+        // A mask that cannot be read may name any of the others.
+        ...(method === 'pick' && mask.some(({ why }) => why)
+          ? onlyFields(base.filter((key) => !isKept(key)))
+          : []),
+      ]
     }
     const isDetail = [DETAILS, VALUE, ID_SCHEMA].some((names) =>
       names.test(method),
@@ -172,7 +189,63 @@ export function inputReader({ ts, parse, fileOf, reader, accounts }) {
           name: (el.propertyName ?? el.name).getText(),
         }))
       : keysOfBody({ node, source, data: name.text })
-    return keys.length > 0 ? keys : unknown(node)
+    return keys.some(isSaid) ? keys : [...keys, ...unknown(node)]
+  }
+
+  /**
+   * Stands in `seen` while schemasIn() reads code. It follows each function by itself, once.
+   * From here each call would be followed again, and mappers that call mappers have no end.
+   */
+  const CODE = {}
+  const isShape = (written, from) =>
+    written !== undefined &&
+    chainOf(resolve(written, from).node).some(
+      ({ method }) => SHAPES.test(method) || HOLDER.test(method),
+    )
+  const read = new Map()
+  /**
+   * The fields of each schema that a piece of code names, and the functions of the app that
+   * it calls. A schema that is made there counts as a whole, so that `omit` holds.
+   */
+  const schemasIn = ({ node, source }) => {
+    if (read.has(node)) return read.get(node)
+    const found = { fields: [], calls: [] }
+    read.set(node, found)
+    const visit = (part) => {
+      if (ts.isCallExpression(part)) {
+        const { expression, arguments: args } = part
+        const [last, ...rest] = chainOf(part)
+        found.fields.push(...onlyFields(keysOf(part, source, [CODE])))
+        // One without an argument, as getSession(), does not get the input.
+        // `withUser(postOrder)` calls what it gets.
+        if (args.length > 0)
+          found.calls.push(
+            ...[expression, ...args]
+              .map((one) => resolve(one, source))
+              .filter((one) => ts.isFunctionLike(one.node)),
+          )
+        if (SHAPES.test(last.method)) return
+        if (rest.some(({ method }) => SHAPES.test(method)))
+          return args.forEach(visit)
+      }
+      ts.forEachChild(part, visit)
+    }
+    visit(node)
+    return found
+  }
+  /** Those of the code, and of every function that it leads to. */
+  const fieldsFrom = (code) => {
+    const seen = new Set()
+    const next = [...code]
+    const fields = []
+    for (const one of next) {
+      if (seen.has(one.node)) continue
+      seen.add(one.node)
+      const { fields: own, calls } = schemasIn(one)
+      fields.push(...own)
+      next.push(...calls)
+    }
+    return fields.map(({ field }) => field)
   }
 
   /** What a body reads: `schema.parse(data)`, `data.get('id')` and `data.id`. */
@@ -651,8 +724,8 @@ export function inputReader({ ts, parse, fileOf, reader, accounts }) {
   /** The keys of a schema, and the schema itself where it is one value alone. */
   const keysOrBare = (node, source) => {
     const keys = keysOf(node, source)
-    return keys.length === 0 && isBare(node, source)
-      ? [{ name: node.getText().slice(0, 60), isId: true }]
+    return !keys.some(isSaid) && isBare(node, source)
+      ? [...keys, { name: node.getText().slice(0, 60), isId: true }]
       : keys
   }
   /** Not the name of a property: `x.request`, `{ request: 1 }`. */
@@ -685,17 +758,39 @@ export function inputReader({ ts, parse, fileOf, reader, accounts }) {
   /**
    * What an entry takes: { record, account }, each { name } or { why } for what cannot be
    * followed, or undefined when it takes none.
+   *
+   * `fields` are the fields of the schemas that it takes: of its validator, and of all that
+   * its code names where it cannot be followed to the end. `named` are those that the code
+   * of one that is followed names. It may parse a row of the database with them.
    */
   return (edge) => {
     const taken = edge.name === 'OPTIONS' ? [] : takenBy(edge)
     const isAccount = ({ name }) =>
       name !== undefined && (ACCOUNT.test(name) || accounts.includes(name))
+    const validators = (edge.serverFn && edge.takes ? edge.takes : [])
+      .map(({ node, source }) => resolve(node, source))
+      .filter(({ node }) => ts.isFunctionLike(node))
+    const named = edge.handler ? fieldsFrom([edge.handler]) : []
+    const isOpen = taken.some(({ why }) => why)
+    // `withBody({ schema }, handler)`, and `schema.parse({ organizationId })` with a value
+    // from the address.
+    const isTaken = (field) =>
+      isOpen ||
+      (!edge.serverFn &&
+        (ts.isCallExpression(edge.handler.node) ||
+          taken.some(({ name }) => name === keyOf(field))))
     return {
       record:
         taken.find(
           (key) => !isAccount(key) && (key.isId || ID.test(key.name ?? '')),
         ) ?? taken.find(({ why }) => why),
       account: taken.find(isAccount),
+      fields: new Set([
+        ...taken.flatMap(({ field }) => field ?? []),
+        ...fieldsFrom(validators),
+        ...named.filter(isTaken),
+      ]),
+      named: new Set(named),
     }
   }
 }

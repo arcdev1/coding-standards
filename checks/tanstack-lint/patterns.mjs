@@ -100,16 +100,6 @@ const PATTERNS = [
     ],
   },
   {
-    name: 'owner-in-input',
-    ...APP,
-    message:
-      'Take the owner from `context`: a client that sends it can write to another owner (§8). The fields that name an owner here are the "ownerFields" of tanstack-lint in .standards.json.',
-    selectors: (s) =>
-      when(s.ownerFields, [
-        `CallExpression[callee.property.name=/^(object|strictObject|looseObject|extend|safeExtend)$/] > ObjectExpression > Property[key.name=${any(s.ownerFields)}]`,
-      ]),
-  },
-  {
     name: 'role-literal',
     ...APP,
     ignores: [...TEST, 'src/authorization/**'],

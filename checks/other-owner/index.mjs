@@ -1,5 +1,5 @@
 // Each entry that takes the id of a record, an account or a person has a test with someone
-// else's (§11).
+// else's (§11). A schema names an owner only where every entry that takes it has that test (§8).
 //
 // A test proves it with assertOthersRefused() from refusal.mjs, under the entry's name. The
 // entries are the server functions and route handlers that the permission census reads too.
@@ -9,6 +9,11 @@
 // - Whether the call in the test is the entry that it names, or the service that the entry
 //   only passes the input to.
 // - Whether the other person is refused for the record, and not for a role that they lack.
+// - What an entry does with a schema that its code names, where the entry cannot be followed.
+//   It counts as one that takes each owner in that schema, also where it only reads a row of
+//   the database with it.
+// - That the handler of a server function parses what it reads by itself with a schema, when
+//   another entry takes that schema and has the test.
 // - An id under a name that does not say so, such as a slug, and one that a handler of a
 //   server function reads from the request itself.
 
@@ -16,6 +21,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { findEdges, readApp } from './edges.mjs'
+import { gitIgnored } from './git-ignored.mjs'
 import { inputReader } from './input.mjs'
 import { callsInTests } from './test-calls.mjs'
 
@@ -23,6 +29,12 @@ const RULES = {
   record: 'standards/other-record',
   account: 'standards/other-account',
 }
+const IN_INPUT = 'standards/owner-in-input'
+const SCHEMA = /^(object|strictObject|looseObject|extend|safeExtend)$/
+// The code that tanstack-lint reads, where this rule was until 6.9.0.
+const APP_CODE =
+  /^src\/(?!components\/ui\/).*(?<!\.(test|spec|test-d|gen))\.tsx?$/
+const TEST_CODE = /\/(__tests__|test|test-support|testsupport|devsupport)\//
 const HELPER = 'assertOthersRefused'
 const MODULE = /(^|\/)standards\/other-owner\/refusal\.mjs$/
 
@@ -43,12 +55,30 @@ export function run({ app, settings }) {
   const { proven, refused } = provenEntries(app)
   const isHeld = baselineOf(app)
   const takenBy = inputReader({ ts, parse, fileOf, reader, accounts })
+  // Each field of a schema → the entries that take it without a test. `named` is for one
+  // that no entry takes, as far as this check can tell.
+  const untested = new Map()
+  const named = new Map()
+  // The census checks that a test endpoint is closed outside tests. So a field that only
+  // such an endpoint takes needs no test.
+  const inTests = new Set(
+    edges
+      .filter(({ forTests }) => forTests)
+      .map(takenBy)
+      .flatMap((taken) => [...taken.fields, ...taken.named]),
+  )
   const findings = edges
-    // The census checks that a test endpoint is closed outside tests.
     .filter(({ forTests }) => !forTests)
     .filter((edge) => !isAuthLibrary({ ts, reader, edge }))
     .flatMap((edge) => {
       const taken = takenBy(edge)
+      const open = proven.has(`account ${edge.at}`) ? [] : [edge.at]
+      for (const [map, fields] of [
+        [untested, taken.fields],
+        [named, taken.named],
+      ])
+        for (const field of fields)
+          map.set(field, [...(map.get(field) ?? []), ...open])
       // Before 6.7.0, an account in the body of a route was reported as a record, and the
       // message asked for a test without `sends`.
       const wasRecord = taken.account?.read === true
@@ -79,7 +109,66 @@ export function run({ app, settings }) {
         ? found.slice(0, 1).map((one) => ({ ...one, rule: RULES.record }))
         : found
     })
-  return { findings, explain: (fresh) => fresh.map(explain) }
+  const inInput = ownerFields({ ts, app, files, parse, reader })
+    .map((one) => ({
+      ...one,
+      untested:
+        untested.get(one.field) ??
+        named.get(one.field) ??
+        (inTests.has(one.field) ? [] : undefined),
+    }))
+    // No entry takes it, or one that no test proves.
+    .filter((one) => one.untested?.length !== 0)
+  return {
+    findings: [...findings, ...inInput],
+    explain: (fresh) =>
+      fresh.map((one) =>
+        one.rule === IN_INPUT ? explainInput(one) : explain(one),
+      ),
+  }
+}
+
+/** Each field of a schema that names an owner, by the names that tanstack-lint has for one. */
+function ownerFields({ ts, app, files, parse, reader }) {
+  const file = join(app, '.standards.json')
+  const { checks } = existsSync(file)
+    ? JSON.parse(readFileSync(file, 'utf8'))
+    : {}
+  const names = checks?.['tanstack-lint']?.ownerFields ?? [
+    'ownerId',
+    'organizationId',
+    'tenantId',
+  ]
+  const { ignores } = gitIgnored(app)
+  return files
+    .filter(({ path }) => APP_CODE.test(path) && !TEST_CODE.test(path))
+    .filter(({ text }) => names.some((name) => text.includes(name)))
+    .filter(({ path }) => !ignores(path))
+    .flatMap(({ path }) => {
+      const source = parse(path)
+      const found = []
+      const visit = (node) => {
+        if (
+          ts.isCallExpression(node) &&
+          ts.isPropertyAccessExpression(node.expression) &&
+          SCHEMA.test(node.expression.name.text)
+        )
+          for (const field of node.arguments
+            .filter((arg) => ts.isObjectLiteralExpression(arg))
+            .flatMap((arg) => [...arg.properties]))
+            if (field.name && names.includes(reader.keyOf(field)))
+              found.push({
+                rule: IN_INPUT,
+                at: path,
+                ...reader.place(field, source),
+                name: reader.keyOf(field),
+                field,
+              })
+        ts.forEachChild(node, visit)
+      }
+      visit(source.node)
+      return found
+    })
 }
 
 /**
@@ -231,6 +320,13 @@ function explain({ rule, at, path, line, sends, taken, lost }) {
   const whose = sends === 'record' ? 'a record' : 'the id'
   const more = sends === 'record' ? '' : " sends: 'account',"
   return `${path}:${line} ${name} ${takes}, and no test shows that it refuses ${whose} of somebody else (${rule}, §11). ${lost ? `${lost}. ` : ''}In a test on the test database, make a record as one person and ask for it as another, with ${HELPER}() from standards/other-owner/refusal.mjs: \`await ${HELPER}({ entry: '${at}',${more} owner, other, run: (person) => … })\`. If everyone may have the answer, add { "rule": "${rule}", "at": "${at}", "reason": "accepted: …" } to "exempt" in standards-baseline.json, which the owner approves.`
+}
+
+function explainInput({ path, line, name, untested }) {
+  const why = untested
+    ? `${untested.join(' and ')} ${untested.length > 1 ? 'take' : 'takes'} it with no test that somebody else's is refused`
+    : 'no server function and no route that this check can follow takes it'
+  return `${path}:${line} \`${name}\` names an owner in an input, and ${why} (${IN_INPUT}, §8). Take the owner from \`context\`: a client that sends it can write to another owner. Where the caller may pick an account, prove it for every function that takes the field, with ${HELPER}({ …, sends: 'account' }) from standards/other-owner/refusal.mjs.`
 }
 
 /** Whether the app's baseline holds a rule at a place, as an old gap or as an exception. */

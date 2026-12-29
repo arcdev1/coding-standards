@@ -64,17 +64,6 @@ export const patternExamples = {
     fail: ['db.query.user.findMany({ columns: { password: false } })'],
     pass: ['db.query.user.findMany({ columns: { id: true, name: true } })'],
   },
-  'owner-in-input': {
-    file: 'src/order/order-validators.ts',
-    fail: [
-      'const orderCreateSchema = z.object({ title: z.string(), organizationId: z.uuid() })',
-      'const a = base.extend({ ownerId: z.string() })',
-    ],
-    pass: [
-      'const orderCreateSchema = z.object({ title: z.string() })',
-      'const row = { organizationId }',
-    ],
-  },
   'role-literal': {
     file: 'src/order/order-card.tsx',
     fail: [

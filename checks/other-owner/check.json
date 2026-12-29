@@ -19,6 +19,7 @@
   ],
   "tightens": { "accounts": "added" },
   "rules": [
+    { "id": "standards/owner-in-input", "section": "8" },
     { "id": "standards/other-record", "section": "11" },
     { "id": "standards/other-account", "section": "11" }
   ]

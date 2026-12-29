@@ -88,7 +88,7 @@ export function inputReader({ ts, parse, fileOf, reader, accounts }) {
         if (name === undefined) return unknown(p)
         const value = p.initializer ?? p.name
         const isId = isIdSchema(value, source) && !RANDOM.test(name)
-        return [{ name, isId }, ...inside(value)].map((key) => ({
+        return [{ name, isId, field: p }, ...inside(value)].map((key) => ({
           ...key,
           top: name,
         }))
@@ -684,7 +684,7 @@ export function inputReader({ ts, parse, fileOf, reader, accounts }) {
 
   /**
    * What an entry takes: { record, account }, each { name } or { why } for what cannot be
-   * followed, or undefined when it takes none.
+   * followed, or undefined when it takes none. `fields` are the fields of its schemas.
    */
   return (edge) => {
     const taken = edge.name === 'OPTIONS' ? [] : takenBy(edge)
@@ -696,6 +696,7 @@ export function inputReader({ ts, parse, fileOf, reader, accounts }) {
           (key) => !isAccount(key) && (key.isId || ID.test(key.name ?? '')),
         ) ?? taken.find(({ why }) => why),
       account: taken.find(isAccount),
+      fields: new Set(taken.flatMap(({ field }) => field ?? [])),
     }
   }
 }

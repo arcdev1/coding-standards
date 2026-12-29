@@ -11,7 +11,9 @@
 // - Whether the other person is refused for the record, and not for a role that they lack.
 // - What an entry does with a schema that its code names, where the entry cannot be followed.
 //   It counts as one that takes each owner in that schema, also where it only reads a row of
-//   the database with it. A schema that a package picks out by itself is not seen.
+//   the database with it.
+// - That the handler of a server function parses what it reads by itself with a schema, when
+//   another entry takes that schema and has the test.
 // - An id under a name that does not say so, such as a slug, and one that a handler of a
 //   server function reads from the request itself.
 

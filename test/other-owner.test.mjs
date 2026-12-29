@@ -956,6 +956,7 @@ test('an owner in an input passes when each function that takes it is proven', (
   // One that leaves the field out needs no proof for it.
   for (const cancel of [
     'orderOwnerSchema.omit({ organizationId: true })',
+    'orderOwnerSchema.omit({ organizationId: true, ...others })',
     '(data) => orderOwnerSchema.omit({ organizationId: true }).parse(data)',
   ])
     assert.deepEqual(inInput({ cancel }), [], cancel)
@@ -1005,12 +1006,14 @@ test('a route takes the schema that it parses with, or hands to a helper', () =>
     'withBody({ schema: orderOwnerSchema }, async ({ body }) => save(body))',
     `({ request }) => { const organizationId = new URL(request.url).searchParams.get('organizationId'); return save(orderOwnerSchema.safeParse({ organizationId })) }`,
     'async ({ request }) => save(await readBody(request))',
+    'withUser(postOrder)',
   ]) {
     const more = {
       'src/routes/api/orders.ts':
         IMPORTS +
         `import { orderOwnerSchema } from '../../order/order-validators'
-async function readBody(request) { return orderOwnerSchema.parse(await request.json()) }\n` +
+async function readBody(request) { return orderOwnerSchema.parse(await request.json()) }
+const postOrder = async ({ request }) => save(await readBody(request))\n` +
         route('/api/orders', handler).replace('GET', 'POST'),
     }
     namesOnly(inInput({ cancel: '', more }), POST, handler)

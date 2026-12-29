@@ -163,7 +163,7 @@ export function inputReader({ ts, parse, fileOf, reader, accounts }) {
       return [
         ...base.filter(isKept),
         // A mask that cannot be read may name any of the others.
-        ...(mask.some(({ why }) => why)
+        ...(method === 'pick' && mask.some(({ why }) => why)
           ? onlyFields(base.filter((key) => !isKept(key)))
           : []),
       ]
@@ -205,8 +205,13 @@ export function inputReader({ ts, parse, fileOf, reader, accounts }) {
         const [last, ...rest] = chainOf(part)
         found.fields.push(...onlyFields(keysOf(part, source)))
         // One without an argument, as getSession(), does not get the input.
-        const called = args.length > 0 && resolve(expression, source)
-        if (called && ts.isFunctionLike(called.node)) found.calls.push(called)
+        // `withUser(postOrder)` calls what it gets.
+        if (args.length > 0)
+          found.calls.push(
+            ...[expression, ...args]
+              .map((one) => resolve(one, source))
+              .filter((one) => ts.isFunctionLike(one.node)),
+          )
         if (SHAPES.test(last.method)) return
         if (rest.some(({ method }) => SHAPES.test(method)))
           return args.forEach(visit)

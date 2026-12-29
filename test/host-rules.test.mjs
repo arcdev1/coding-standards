@@ -317,8 +317,17 @@ cpSync(join(ROOT, 'node_modules/yaml'), join(PACKAGES, 'yaml'), {
   dereference: true,
 })
 
+/** The flag that starts a program with its clock at `day`. */
+const clockAt = (day) =>
+  `--import=data:text/javascript,${encodeURIComponent(
+    `globalThis.Date = class extends Date {
+      constructor(...of) { super(...(of.length ? of : ['${day}'])) }
+    }`,
+  )}`
+
 /** Runs host.mjs as a workflow would, against a host that serves `answers`. */
-async function ask({ answers, files, config, api = '', token = 't0ken' }) {
+async function ask({ answers, files, config, api = '', ...more }) {
+  const { token = 't0ken', day } = more
   const server = createServer((request, response) => {
     const path = request.url.replace(/\?.*/, '').replace(api, '')
     const found =
@@ -339,7 +348,8 @@ async function ask({ answers, files, config, api = '', token = 't0ken' }) {
   const own = join(app, 'standards/host-rules')
   cpSync(join(ROOT, 'checks/host-rules'), own, { recursive: true })
   symlinkSync(PACKAGES, join(app, 'node_modules'))
-  const child = spawn(process.execPath, [join(own, 'host.mjs')], {
+  const flags = day ? [clockAt(day)] : []
+  const child = spawn(process.execPath, [...flags, join(own, 'host.mjs')], {
     env: {
       PATH: process.env.PATH,
       GITHUB_REPOSITORY: 'o/r',
@@ -665,6 +675,21 @@ test('a host that shows no version is a note', async () => {
     assert.equal(code, 0)
     assert.match(notes.join('\n'), /cannot tell whether a pull request can/)
   }
+})
+
+test('a host that is too old fails the step from its day on, and not before', async () => {
+  const old = {
+    answers: gitea({ version: '28.4.0' }),
+    config: config(),
+    api: '/api/v1',
+  }
+  const before = await ask({ ...old, day: '2027-01-31T23:59:59Z' })
+  assert.equal(before.code, 0, before.out)
+  assert.deepEqual(before.errors, [])
+  assert.match(before.notes.join('\n'), /^Note, main: is on a Gitea older/)
+  const after = await ask({ ...old, day: '2027-02-01T00:00:00Z' })
+  assert.equal(after.code, 1, after.out)
+  assert.deepEqual(after.errors, ['main: host-version'])
 })
 
 test('Gitea’s branch protection is read in the same way', async () => {

@@ -13,6 +13,17 @@ app records what it already has with `--baseline`, so none of its existing code 
 code is held to the check. `standards:check` still fails between the sync and that first
 `--baseline`, so both go in one pull request.
 
+## 6.10.0 — 2026-12-28
+
+A Gitea that is too old no longer fails an app at once.
+
+**What an app does:** sync.
+
+**Changed: `host-version` of `host-rules` is a note until 2027-01-31,** and fails the scheduled step from 2027-02-01 on,
+as `outdated` does. No pull request of an app can close it: the owner updates the host to Gitea 29.0.0 or later.
+Until then a pull request there can pass the approval job without the owner. An app that has the gap under
+`"accepted"` keeps its entry.
+
 ## 6.9.0 — 2026-12-28
 
 An owner in an input passes when a test proves that somebody else's is refused.

@@ -59,25 +59,26 @@ export function run({ app, settings }) {
   // that no entry takes, as far as this check can tell.
   const untested = new Map()
   const named = new Map()
-  const takenAt = (edge, needsTest) => {
-    const taken = takenBy(edge)
-    const open = needsTest && !proven.has(`account ${edge.at}`) ? [edge.at] : []
-    for (const [map, fields] of [
-      [untested, taken.fields],
-      [named, taken.named],
-    ])
-      for (const field of fields)
-        map.set(field, [...(map.get(field) ?? []), ...open])
-    return taken
-  }
-  // The census checks that a test endpoint is closed outside tests.
-  for (const edge of edges.filter(({ forTests }) => forTests))
-    takenAt(edge, false)
+  // The census checks that a test endpoint is closed outside tests. So a field that only
+  // such an endpoint takes needs no test.
+  const inTests = new Set(
+    edges
+      .filter(({ forTests }) => forTests)
+      .map(takenBy)
+      .flatMap((taken) => [...taken.fields, ...taken.named]),
+  )
   const findings = edges
     .filter(({ forTests }) => !forTests)
     .filter((edge) => !isAuthLibrary({ ts, reader, edge }))
     .flatMap((edge) => {
-      const taken = takenAt(edge, true)
+      const taken = takenBy(edge)
+      const open = proven.has(`account ${edge.at}`) ? [] : [edge.at]
+      for (const [map, fields] of [
+        [untested, taken.fields],
+        [named, taken.named],
+      ])
+        for (const field of fields)
+          map.set(field, [...(map.get(field) ?? []), ...open])
       // Before 6.7.0, an account in the body of a route was reported as a record, and the
       // message asked for a test without `sends`.
       const wasRecord = taken.account?.read === true
@@ -111,7 +112,10 @@ export function run({ app, settings }) {
   const inInput = ownerFields({ ts, app, files, parse, reader })
     .map((one) => ({
       ...one,
-      untested: untested.get(one.field) ?? named.get(one.field),
+      untested:
+        untested.get(one.field) ??
+        named.get(one.field) ??
+        (inTests.has(one.field) ? [] : undefined),
     }))
     // No entry takes it, or one that no test proves.
     .filter((one) => one.untested?.length !== 0)

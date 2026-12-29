@@ -144,6 +144,8 @@ export function inputReader({ ts, parse, fileOf, reader, accounts }) {
       if (!ts.isFunctionLike(made.node))
         return args.length > 0 ? parts.flatMap(inside) : unknown(node)
       const returned = returnedBy(made.node)
+      if (seen.includes(CODE) && !isShape(returned, made.source))
+        return parts.flatMap(inside)
       return [
         ...(returned ? keysOf(returned, made.source, seen) : unknown(node)),
         ...parts.flatMap(inside),
@@ -190,6 +192,16 @@ export function inputReader({ ts, parse, fileOf, reader, accounts }) {
     return keys.some(isSaid) ? keys : [...keys, ...unknown(node)]
   }
 
+  /**
+   * Stands in `seen` while schemasIn() reads code. It follows each function by itself, once.
+   * From here each call would be followed again, and mappers that call mappers have no end.
+   */
+  const CODE = {}
+  const isShape = (written, from) =>
+    written !== undefined &&
+    chainOf(resolve(written, from).node).some(
+      ({ method }) => SHAPES.test(method) || HOLDER.test(method),
+    )
   const read = new Map()
   /**
    * The fields of each schema that a piece of code names, and the functions of the app that
@@ -203,7 +215,7 @@ export function inputReader({ ts, parse, fileOf, reader, accounts }) {
       if (ts.isCallExpression(part)) {
         const { expression, arguments: args } = part
         const [last, ...rest] = chainOf(part)
-        found.fields.push(...onlyFields(keysOf(part, source)))
+        found.fields.push(...onlyFields(keysOf(part, source, [CODE])))
         // One without an argument, as getSession(), does not get the input.
         // `withUser(postOrder)` calls what it gets.
         if (args.length > 0)

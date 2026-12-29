@@ -1096,6 +1096,43 @@ test('an owner that only an endpoint for tests takes needs no proof', () => {
   assert.deepEqual(second(OTHER, files), [])
 })
 
+test('an endpoint for tests that leads to the same service hides no entry', () => {
+  const files = {
+    'src/order/other-service.ts': `import { other } from './other'\nexport async function createOther(input) { const own = other.parse(input); return own }\n`,
+    'src/order/other-fns.ts':
+      IMPORTS +
+      `import { createOther } from './other-service'\nexport const createOtherFn = createServerFn().handler(async () => createOther(await getRequest().json()))\n`,
+    'src/routes/api/test/seed.ts':
+      IMPORTS +
+      `import { createOther } from '../../../order/other-service'\n` +
+      route(
+        '/api/test/seed',
+        'async ({ request }) => createOther(await request.json())',
+      ),
+  }
+  const at = 'src/order/other-fns.ts#createOtherFn'
+  const [message, ...rest] = second(OTHER, files)
+  assert.deepEqual(rest, [])
+  assert.ok(message.includes(`${at} takes it`), message)
+  assert.deepEqual(second(OTHER, { ...files, tests: proves(at) }), [])
+})
+
+test('functions that call each other in many places are read once', () => {
+  const deep = 24
+  const views = Array.from(
+    { length: deep },
+    (_, i) =>
+      `const view${i} = (row) => ({ a: view${i + 1}(row.a), b: view${i + 1}(row.b) })\n`,
+  ).join('')
+  const more = {
+    'src/order/views.ts': `${IMPORTS}import { orderOwnerSchema } from './order-validators'
+const view${deep} = (row) => orderOwnerSchema.parse(row)
+${views}export const viewFn = createServerFn().validator(z.object({ note: z.string() })).handler(({ data }) => view0(load(data)))\n`,
+  }
+  // Read again for each call, this takes minutes or ends the check.
+  assert.deepEqual(inInput({ tests: proves(LIST, CANCEL), more }), [])
+})
+
 test('the names of an owner are those of tanstack-lint', () => {
   const checks = { 'tanstack-lint': { ownerFields: ['companyId'] } }
   const messages = inInput({

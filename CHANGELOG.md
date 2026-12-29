@@ -13,6 +13,33 @@ app records what it already has with `--baseline`, so none of its existing code 
 code is held to the check. `standards:check` still fails between the sync and that first
 `--baseline`, so both go in one pull request.
 
+## 6.9.0 — 2026-12-28
+
+An owner in an input passes when a test proves that somebody else's is refused.
+
+**What an app does,** in one pull request:
+
+1. **Sync,** then run `node scripts/standards-sync.mjs --baseline`. An entry of the baseline for
+   `standards/owner-in-input` still counts, for the same file, and the owner approves nothing again.
+2. **Delete what is left over.** A comment that switches `standards/owner-in-input` off never counted, and names no
+   lint rule any more. An `exempt` entry for the rule goes once a test proves the field.
+
+**Changed: `owner-in-input` moves from `tanstack-lint` to `other-owner`.** It keeps its name, the code that it reads
+and the setting `ownerFields` of `tanstack-lint`. The editor no longer shows the finding. `standards:check` does.
+
+- A field of a schema that names an owner passes when every server function and route that takes it has a test with
+  `assertOthersRefused({ …, sends: 'account' })`. An administrator, or a member of several organizations, may pick an
+  account that way.
+- It is reported when one of them has no such test or a skipped one, and the message names that one. It is also
+  reported when no server function and no route that the check can follow takes the field.
+- An `exempt` entry for `other-account` is no proof.
+- An entry that hands its schema to a helper counts as one that takes each owner in that schema.
+
+**This can give a new finding,** which `--baseline` does not record: an owner under a quoted key, as
+`'organizationId': z.uuid()`. The lint rule did not see it.
+
+An app that has `other-owner` switched off no longer has this rule.
+
 ## 6.8.0 — 2026-12-28
 
 An app may begin its migrations again, once, before it has data to keep.

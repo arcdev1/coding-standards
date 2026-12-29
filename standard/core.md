@@ -810,7 +810,7 @@ the data-access layer. [note] It owns the rules that neither of them can.
 - **Take the owner from `context`, never from the payload.** [check: owner-from-request, owner-in-input; judgment] The input
   type carries no owner id. The service takes it from the session on `context`, so a client
   cannot assign ownership by editing its request.
-  - The lint rule finds a value from the request that goes into the `context` of a call. It
+  - `owner-from-request` finds a value from the request that goes into the `context` of a call. It
     does not see an owner that goes on as a plain argument or in `query`.
   - An administrator, or a member of several organizations, may pick another account. The
     input type then names it, and the service checks that this caller may pick it, before

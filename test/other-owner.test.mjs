@@ -2,14 +2,17 @@
 // throwaway apps.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, symlinkSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
+import { compare } from '../checks/loosening/compare.mjs'
+import { changesBetween, treeOf } from '../checks/loosening/tree.mjs'
 import { run } from '../checks/other-owner/index.mjs'
 import { assertOthersRefused } from '../checks/other-owner/refusal.mjs'
 import {
   ROOT,
+  commitAll,
   makeApp as makeSyncedApp,
   makeSource,
   only,
@@ -179,6 +182,7 @@ test('a call that says too little fails', async () => {
 
 const RECORD = 'standards/other-record'
 const ACCOUNT = 'standards/other-account'
+const IN_INPUT = 'standards/owner-in-input'
 const IMPORTS = `import { createServerFn } from '@tanstack/react-start'
 import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
@@ -203,9 +207,11 @@ function makeApp(files) {
 }
 const judge = (files, settings = {}) => run({ app: makeApp(files), settings })
 const listed = ({ findings }) => findings.map(({ rule, at }) => `${rule} ${at}`)
-/** What the check says of one file, src/a.ts. */
+/** What the check says of the entries of one file, src/a.ts. */
 const found = (code, more = {}, settings) =>
-  listed(judge({ 'src/a.ts': IMPORTS + code, ...more }, settings))
+  listed(judge({ 'src/a.ts': IMPORTS + code, ...more }, settings)).filter(
+    (one) => !one.startsWith(IN_INPUT),
+  )
 const fn = (input, name = 'saveFn') =>
   `export const ${name} = createServerFn({ method: 'POST' })${input && `.validator(${input})`}.handler(({ data }) => save(data))\n`
 const record = [`${RECORD} src/a.ts#saveFn`]
@@ -903,4 +909,267 @@ test('a sync leaves the entry that an older version wrote in the baseline', () =
   assert.deepEqual(seeded[RECORD], { [routeAt]: 1 })
   assert.equal(seeded[ACCOUNT], undefined)
   ok(['--check'])
+})
+
+// ---- an owner in an input (§8) ----
+
+const SCHEMAS = 'src/order/order-validators.ts'
+const FNS = 'src/order/order-fns.ts'
+const LIST = `${FNS}#listOrdersFn`
+const CANCEL = `${FNS}#cancelOrderFn`
+const POST = 'src/routes/api/orders.ts#POST'
+const proof = (at, more = " sends: 'account',", it = 'it') =>
+  `${it}('refuses', async () => { ${call(at, more)} })\n`
+const proves = (...entries) => entries.map((at) => proof(at)).join('')
+/** An app where two functions take a schema with an owner, and only the first is proven. */
+const ownerApp = ({
+  schema = 'z.object({ organizationId: z.uuid() })',
+  cancel = 'orderOwnerSchema',
+  helpers = '',
+  tests = proves(LIST),
+  more = {},
+} = {}) => ({
+  [SCHEMAS]: `import { z } from 'zod'\nexport const orderOwnerSchema = ${schema}\n`,
+  [FNS]:
+    IMPORTS +
+    `import { orderOwnerSchema } from './order-validators'\n${helpers}\n` +
+    fn('orderOwnerSchema', 'listOrdersFn') +
+    (cancel && fn(cancel, 'cancelOrderFn')),
+  'src/order/order.test.ts': testFile(tests),
+  ...more,
+})
+/** What the check says of the owners in the inputs. */
+const inInput = (options) => {
+  const { findings, explain } = judge(ownerApp(options))
+  return explain(findings.filter(({ rule }) => rule === IN_INPUT))
+}
+/** One finding, at the schema, that names `at` and not the function that is proven. */
+const namesOnly = (messages, at, about) => {
+  assert.equal(messages.length, 1, about)
+  assert.ok(messages[0].startsWith(`${SCHEMAS}:2 `), messages[0])
+  assert.ok(messages[0].includes(at), `${about}: ${messages[0]}`)
+  assert.ok(!messages[0].includes(LIST), messages[0])
+}
+
+test('an owner in an input passes when each function that takes it is proven', () => {
+  assert.deepEqual(inInput({ tests: proves(LIST, CANCEL) }), [])
+  // One that leaves the field out needs no proof for it.
+  for (const cancel of [
+    'orderOwnerSchema.omit({ organizationId: true })',
+    '(data) => orderOwnerSchema.omit({ organizationId: true }).parse(data)',
+  ])
+    assert.deepEqual(inInput({ cancel }), [], cancel)
+})
+
+test('an owner in an input is found when one function that takes it is not proven', () => {
+  const exempt = [{ rule: ACCOUNT, at: CANCEL, reason: 'accepted: for now' }]
+  for (const [about, options] of Object.entries({
+    'no test': {},
+    'a test of a record': { tests: proves(LIST) + proof(CANCEL, '') },
+    'a skipped test': {
+      tests: proves(LIST) + proof(CANCEL, undefined, 'it.skip'),
+    },
+    'an exempt other-account': {
+      more: { 'standards-baseline.json': JSON.stringify({ exempt }) },
+    },
+  }))
+    namesOnly(inInput(options), CANCEL, about)
+})
+
+test('a validator that is followed only in part takes the schemas that it names', () => {
+  const helpers = `const pageSchema = z.object({ page: z.number() })
+const readOwner = (data) => orderOwnerSchema.parse(data)`
+  for (const cancel of [
+    'orderOwnerSchema.extend({ reason: z.string() })',
+    'orderOwnerSchema.pick(fields)',
+    '(data: { note: string }) => orderOwnerSchema.parse(data)',
+    '(data: { organizationId: string }) => z.parse(orderOwnerSchema, data)',
+    '(data) => ({ ...pageSchema.parse(data), ...readOwner(data) })',
+    '(data) => { check(orderOwnerSchema, data); return data.note }',
+    '(data) => check({ schema: orderOwnerSchema, data })',
+  ]) {
+    namesOnly(inInput({ cancel, helpers }), CANCEL, cancel)
+    const tests = proves(LIST, CANCEL)
+    assert.deepEqual(inInput({ cancel, helpers, tests }), [], cancel)
+  }
+  // One that cannot be followed, and names another schema.
+  const cancel = '(data) => check(pageSchema, data)'
+  assert.deepEqual(inInput({ cancel, helpers }), [])
+})
+
+test('a route takes the schema that it parses with, or hands to a helper', () => {
+  for (const handler of [
+    'async ({ request }) => save(orderOwnerSchema.parse(await request.json()))',
+    'async ({ request }) => withBody(request, { orgAccess: true, schema: orderOwnerSchema }, async (body) => save(body))',
+    'withBody({ schema: orderOwnerSchema }, async ({ request }) => save(await request.json()))',
+    'withBody({ schema: orderOwnerSchema }, async ({ body }) => save(body))',
+    `({ request }) => { const organizationId = new URL(request.url).searchParams.get('organizationId'); return save(orderOwnerSchema.safeParse({ organizationId })) }`,
+    'async ({ request }) => save(await readBody(request))',
+  ]) {
+    const more = {
+      'src/routes/api/orders.ts':
+        IMPORTS +
+        `import { orderOwnerSchema } from '../../order/order-validators'
+async function readBody(request) { return orderOwnerSchema.parse(await request.json()) }\n` +
+        route('/api/orders', handler).replace('GET', 'POST'),
+    }
+    namesOnly(inInput({ cancel: '', more }), POST, handler)
+    const tests = proves(LIST, POST)
+    assert.deepEqual(inInput({ cancel: '', more, tests }), [], handler)
+  }
+})
+
+/** An app with a second schema, which only `entry` may take. */
+const second = (path, { tests = '', ...files } = {}) =>
+  inInput({
+    tests: proves(LIST, CANCEL) + tests,
+    more: {
+      [path]: `import { z } from 'zod'\nexport const other = z.object({ tenantId: z.uuid() })\n`,
+      ...files,
+    },
+  })
+const OTHER = 'src/order/other.ts'
+
+test('a handler that is followed takes a schema that no other entry takes', () => {
+  const path = 'src/routes/api/orders.ts'
+  const files = {
+    [path]:
+      IMPORTS +
+      `import { other } from '../../order/other'\n` +
+      route(
+        '/api/orders',
+        `({ request }) => { const tenantId = new URL(request.url).searchParams.get('tenantId'); return save(other.safeParse({ tenantId })) }`,
+      ),
+  }
+  const [message, ...rest] = second(OTHER, files)
+  assert.deepEqual(rest, [])
+  assert.ok(message.includes(`${path}#GET takes it`), message)
+  assert.deepEqual(
+    second(OTHER, { ...files, tests: proves(`${path}#GET`) }),
+    [],
+  )
+  // One that reads a row with a schema that another entry takes, and is proven for.
+  const rows = {
+    'src/order/rows.ts':
+      IMPORTS +
+      `import { orderOwnerSchema } from './order-validators'\nexport const rowsFn = createServerFn().handler(async () => orderOwnerSchema.parse(await rows()))\n`,
+  }
+  assert.deepEqual(inInput({ tests: proves(LIST, CANCEL), more: rows }), [])
+})
+
+test('an owner in a schema that no entry takes is found, in the code that lint read', () => {
+  const [message] = second(OTHER)
+  assert.match(
+    message,
+    /`tenantId`.*no server function and no route that this check can follow takes it/,
+  )
+  const importsIt = (from) => ({
+    'src/order/uses.ts': `export { other } from '${from}'\n`,
+  })
+  for (const [path, files] of [
+    ['src/testsupport/other.ts'],
+    ['src/order/__tests__/other.ts'],
+    ['src/order/other.spec.ts'],
+    ['src/order/other.test-d.ts'],
+    ['src/order/other.gen.ts'],
+    ['src/components/ui/other.tsx'],
+    ['src/order/other.js'],
+    ['src/order/other.mts'],
+    ['shared/other.ts', importsIt('../../shared/other')],
+  ])
+    assert.deepEqual(second(path, files), [], path)
+})
+
+test('an owner that only an endpoint for tests takes needs no proof', () => {
+  const files = {
+    'src/routes/api/test/seed.ts':
+      IMPORTS +
+      `import { other } from '../../../order/other'\n` +
+      route(
+        '/api/test/seed',
+        'async ({ request }) => save(other.parse(await request.json()))',
+      ),
+  }
+  assert.deepEqual(second(OTHER, files), [])
+})
+
+test('the names of an owner are those of tanstack-lint', () => {
+  const checks = { 'tanstack-lint': { ownerFields: ['companyId'] } }
+  const messages = inInput({
+    schema: 'z.object({ organizationId: z.uuid(), companyId: z.uuid() })',
+    more: { '.standards.json': JSON.stringify({ checks }) },
+  })
+  assert.equal(messages.length, 1)
+  assert.match(messages[0], /`companyId`/)
+})
+
+test('an entry that the lint rule of 6.8.0 wrote still counts, and loosens nothing', () => {
+  const files = ownerApp({
+    more: {
+      // A client that a build makes, which lint did not read either.
+      '.gitignore': 'node_modules/\nsrc/made/\n',
+      'src/made/other.ts': `import { z } from 'zod'\nexport const other = z.object({ tenantId: z.uuid() })\n`,
+      'src/order/uses.ts': `export { other } from '../made/other'\n`,
+    },
+  })
+  const app = makeSyncedApp({
+    files: {
+      '.standards.json': { checks: only({ 'other-owner': {} }) },
+      ...Object.fromEntries(
+        ['zod', '@tanstack/react-start', '@tanstack/react-router'].map(
+          (name) => [`node_modules/${name}/index.js`, ''],
+        ),
+      ),
+      ...files,
+    },
+  })
+  const ok = (args) => {
+    const { code, out } = runner(app, args)
+    assert.equal(code, 0, out)
+  }
+  const git = (...args) =>
+    execFileSync('git', ['-C', app, ...args], { encoding: 'utf8' }).trim()
+  ok(['--source', makeSource()])
+  ok(['--baseline'])
+  const held = readJson(app, 'standards-baseline.json')
+  // As eslint counts them: by the path of the file.
+  assert.deepEqual(held.seeded[IN_INPUT], { [SCHEMAS]: 1 })
+
+  // Before the sync, tanstack-lint had the rule.
+  const [path, lintPath] = ['other-owner', 'tanstack-lint'].map(
+    (name) => `standards/${name}/check.json`,
+  )
+  const synced = readFileSync(join(app, path), 'utf8')
+  const owner = JSON.parse(synced)
+  const lint = readJson(ROOT, 'checks/tanstack-lint/check.json')
+  const isMoved = ({ id }) => id === IN_INPUT
+  write(app, {
+    [path]: { ...owner, rules: owner.rules.filter((r) => !isMoved(r)) },
+    [lintPath]: { ...lint, rules: [...lint.rules, owner.rules.find(isMoved)] },
+  })
+  commitAll(app)
+  const before = git('rev-parse', 'HEAD')
+
+  write(app, { [path]: synced })
+  rmSync(join(app, 'standards/tanstack-lint'), { recursive: true })
+  ok(['--check'])
+  ok(['--baseline'])
+  assert.deepEqual(readJson(app, 'standards-baseline.json'), held)
+  commitAll(app)
+  const after = git('rev-parse', 'HEAD')
+  assert.notEqual(after, before)
+  return compare({
+    before: treeOf({ dir: app, commit: before }),
+    after: treeOf({ dir: app, commit: after }),
+    changes: changesBetween({ dir: app, before, after }),
+  }).then(({ blocked }) => {
+    assert.deepEqual(blocked, [])
+    // One more in the same file is new.
+    write(app, {
+      [SCHEMAS]: `${files[SCHEMAS]}export const more = z.object({ tenantId: z.uuid() })\n`,
+    })
+    const { code, out } = runner(app, ['--check'])
+    assert.equal(code, 1, out)
+    assert.match(out, /owner-in-input/)
+  })
 })

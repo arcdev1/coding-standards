@@ -325,7 +325,8 @@ The sync copies these checks into `standards/`, beside this file: [note]
 - **`statement-counts`** ships a counter that a test calls, and refuses a listed request that no test
   counts.
 - **`other-owner`** refuses a server function or route handler that takes an id, when no test shows
-  that it refuses the record or the account of somebody else. It ships the assertion.
+  that it refuses the record or the account of somebody else, and a schema that names an owner
+  without that test. It ships the assertion.
 - **`owner-scope`** refuses a query on an owned table that names no owner, and an entry whose input
   nobody checks.
 - **`bdd-coverage`** refuses a page that no scenario that runs, and no step, names.
@@ -1186,7 +1187,7 @@ the data-access layer. [note] It owns the rules that neither of them can.
 - **Take the owner from `context`, never from the payload.** [check: owner-from-request, owner-in-input; judgment] The input
   type carries no owner id. The service takes it from the session on `context`, so a client
   cannot assign ownership by editing its request.
-  - The lint rule finds a value from the request that goes into the `context` of a call. It
+  - `owner-from-request` finds a value from the request that goes into the `context` of a call. It
     does not see an owner that goes on as a plain argument or in `query`.
   - An administrator, or a member of several organizations, may pick another account. The
     input type then names it, and the service checks that this caller may pick it, before

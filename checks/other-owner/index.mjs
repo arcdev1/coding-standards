@@ -9,8 +9,9 @@
 // - Whether the call in the test is the entry that it names, or the service that the entry
 //   only passes the input to.
 // - Whether the other person is refused for the record, and not for a role that they lack.
-// - That an entry takes the field of a schema which its validator hands to a helper. That
-//   entry is reported as one that cannot be followed, and the field may pass.
+// - What an entry does with a schema that its code names, where the entry cannot be followed.
+//   It counts as one that takes each owner in that schema, also where it only reads a row of
+//   the database with it. A schema that a package picks out by itself is not seen.
 // - An id under a name that does not say so, such as a slug, and one that a handler of a
 //   server function reads from the request itself.
 
@@ -18,6 +19,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { findEdges, readApp } from './edges.mjs'
+import { gitIgnored } from './git-ignored.mjs'
 import { inputReader } from './input.mjs'
 import { callsInTests } from './test-calls.mjs'
 
@@ -27,7 +29,10 @@ const RULES = {
 }
 const IN_INPUT = 'standards/owner-in-input'
 const SCHEMA = /^(object|strictObject|looseObject|extend|safeExtend)$/
-const TEST_CODE = /(^|\/)(__tests__|test|test-support|testsupport|devsupport)\//
+// The code that tanstack-lint reads, where this rule was until 6.9.0.
+const APP_CODE =
+  /^src\/(?!components\/ui\/).*(?<!\.(test|spec|test-d|gen))\.tsx?$/
+const TEST_CODE = /\/(__tests__|test|test-support|testsupport|devsupport)\//
 const HELPER = 'assertOthersRefused'
 const MODULE = /(^|\/)standards\/other-owner\/refusal\.mjs$/
 
@@ -48,19 +53,29 @@ export function run({ app, settings }) {
   const { proven, refused } = provenEntries(app)
   const isHeld = baselineOf(app)
   const takenBy = inputReader({ ts, parse, fileOf, reader, accounts })
-  // Each field of a schema → the entries that take it without a test.
+  // Each field of a schema → the entries that take it without a test. `named` is for one
+  // that no entry takes, as far as this check can tell.
   const untested = new Map()
+  const named = new Map()
+  const takenAt = (edge, needsTest) => {
+    const taken = takenBy(edge)
+    const open = needsTest && !proven.has(`account ${edge.at}`) ? [edge.at] : []
+    for (const [map, fields] of [
+      [untested, taken.fields],
+      [named, taken.named],
+    ])
+      for (const field of fields)
+        map.set(field, [...(map.get(field) ?? []), ...open])
+    return taken
+  }
+  // The census checks that a test endpoint is closed outside tests.
+  for (const edge of edges.filter(({ forTests }) => forTests))
+    takenAt(edge, false)
   const findings = edges
-    // The census checks that a test endpoint is closed outside tests.
     .filter(({ forTests }) => !forTests)
     .filter((edge) => !isAuthLibrary({ ts, reader, edge }))
     .flatMap((edge) => {
-      const taken = takenBy(edge)
-      for (const field of taken.fields)
-        untested.set(field, [
-          ...(untested.get(field) ?? []),
-          ...(proven.has(`account ${edge.at}`) ? [] : [edge.at]),
-        ])
+      const taken = takenAt(edge, true)
       // Before 6.7.0, an account in the body of a route was reported as a record, and the
       // message asked for a test without `sends`.
       const wasRecord = taken.account?.read === true
@@ -92,7 +107,10 @@ export function run({ app, settings }) {
         : found
     })
   const inInput = ownerFields({ ts, app, files, parse, reader })
-    .map((one) => ({ ...one, untested: untested.get(one.field) }))
+    .map((one) => ({
+      ...one,
+      untested: untested.get(one.field) ?? named.get(one.field),
+    }))
     // No entry takes it, or one that no test proves.
     .filter((one) => one.untested?.length !== 0)
   return {
@@ -115,9 +133,11 @@ function ownerFields({ ts, app, files, parse, reader }) {
     'organizationId',
     'tenantId',
   ]
+  const { ignores } = gitIgnored(app)
   return files
-    .filter(({ path }) => !TEST_CODE.test(path))
+    .filter(({ path }) => APP_CODE.test(path) && !TEST_CODE.test(path))
     .filter(({ text }) => names.some((name) => text.includes(name)))
+    .filter(({ path }) => !ignores(path))
     .flatMap(({ path }) => {
       const source = parse(path)
       const found = []
@@ -299,7 +319,7 @@ function explain({ rule, at, path, line, sends, taken, lost }) {
 function explainInput({ path, line, name, untested }) {
   const why = untested
     ? `${untested.join(' and ')} ${untested.length > 1 ? 'take' : 'takes'} it with no test that somebody else's is refused`
-    : 'no server function and no route takes it'
+    : 'no server function and no route that this check can follow takes it'
   return `${path}:${line} \`${name}\` names an owner in an input, and ${why} (${IN_INPUT}, §8). Take the owner from \`context\`: a client that sends it can write to another owner. Where the caller may pick an account, prove it for every function that takes the field, with ${HELPER}({ …, sends: 'account' }) from standards/other-owner/refusal.mjs.`
 }
 

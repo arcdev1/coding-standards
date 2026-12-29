@@ -1,6 +1,6 @@
 {
   "name": "other-owner",
-  "title": "Each entry that takes an id has a test with someone else's record",
+  "title": "Each entry that takes an id, or an owner in its input, has a test with someone else's",
   "files": [
     "edges.mjs",
     "files.mjs",

@@ -10,10 +10,16 @@ on:
 permissions:
   contents: read
 
+# A new commit of a pull request cancels the run of the one before it. A push to main has
+# a group of its own, so each commit there is tested to the end.
+concurrency:
+  group: check-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
-  build:
+  files:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,6 +37,44 @@ jobs:
       # same config (.prettierrc.json), so a drift here fails their sync PR.
       - name: The vendored files are prettier-clean
         run: pnpm check
-      # The schema tests start their own cluster from the runner image's PostgreSQL.
+
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      # One shard that fails does not hide what the others would say.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # `pnpm test`, cut into as many parts as the matrix has. The options stand before the
+      # files, because Node reads none after them. The schema tests start their own cluster
+      # from the runner image's PostgreSQL.
       - name: Each check accepts and refuses its examples
-        run: pnpm test
+        run: node --test --test-shard=${{ matrix.shard }}/${{ strategy.job-total }} test/*.test.mjs
+
+  # The required check. It always runs, because GitHub counts a skipped one as passed, and
+  # it is red when a job before it failed, was cancelled or was skipped.
+  build:
+    needs: [files, test]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every job before this one ran and passed
+        env:
+          FILES: ${{ needs.files.result }}
+          SHARDS: ${{ needs.test.result }}
+        run: |
+          echo "files: $FILES, shards: $SHARDS"
+          test "$FILES" = success
+          test "$SHARDS" = success
